@@ -1,0 +1,50 @@
+# Applies new SQL migrations (and the seed) to the production Supabase project
+# whenever they land on main. Vercel deploys the app from main on its own.
+#
+# Repository secrets (GitHub > Settings > Secrets and variables > Actions):
+#   SUPABASE_ACCESS_TOKEN  personal access token from supabase.com/dashboard/account/tokens
+#   SUPABASE_PROJECT_REF   the project ref (the id in the dashboard URL)
+name: Supabase migrations
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/seed.sql'
+      - '.github/workflows/supabase-migrations.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: supabase-production
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      SUPABASE_YES: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # The first migration was applied by hand in the SQL Editor on 2026-12-17.
+      # If its tables exist, mark it as applied so it isn't run twice.
+      - name: Record hand-applied initial migration
+        run: |
+          if npx supabase db query --remote="$REF" --read-only \
+               "select 'HAS_SCHEMA' where to_regclass('public.footballers') is not null" | grep -q HAS_SCHEMA; then
+            npx supabase migration repair --status applied 20261217000000 --remote="$REF" --yes
+          fi
+
+      - name: Preview
+        run: npx supabase db push --remote="$REF" --include-seed --dry-run
+
+      - name: Apply to production
+        run: npx supabase db push --remote="$REF" --include-seed --yes

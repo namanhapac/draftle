@@ -47,3 +47,10 @@ npm run dev
 ```
 
 Or run Supabase locally with Docker: `npx supabase start` then `npx supabase db reset` (applies the migration and seed).
+
+## Shipping changes (production workflow)
+
+Everything merged or pushed to `main` goes live:
+
+- **App:** Vercel builds and deploys `main` to production (www.draf-tle.com). A failed build never replaces the live site.
+- **Database:** `.github/workflows/supabase-migrations.yml` applies any new file in `supabase/migrations/` (and `seed.sql`) to the production Supabase project. Never edit a migration that has shipped; add a new one (`npx supabase migration new <name>`).
