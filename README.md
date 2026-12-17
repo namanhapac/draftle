@@ -1,36 +1,49 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DRAFTLE
 
-## Getting Started
+Multiplayer football draft. Next.js on Vercel, Supabase (Postgres, Auth, Realtime), Polar for payments. The UI here is a bare placeholder; the pixel-art design is done separately.
 
-First, run the development server:
+## What is where
+
+| Path | What it does |
+| --- | --- |
+| `supabase/migrations/20261217000000_init.sql` | Schema, RLS, game actions (`create_game`, `join_game`, `start_draft`, `make_pick`, `auto_pick`), round robin fixtures, Realtime |
+| `supabase/seed.sql` | Placeholder player pool: the 35 GPT League players plus 130 fictional `Test Player` rows so a 4 x 18 draft can run. Regenerate with `node --experimental-strip-types scripts/generate-seed.ts > supabase/seed.sql` |
+| `src/lib/engine/` | The match engine (copied from the `draftle-engine` prototype, no dependencies) |
+| `src/lib/engine-server/` | Team sheets from DB rows, auto XI, fictional prices, the server-side match runner |
+| `src/app/api/fixtures/[id]/play` | Plays a fixture on the server and stores seed + team sheets + event ledger + stats in `matches` |
+| `src/app/api/checkout`, `api/portal`, `api/webhooks/polar` | Polar checkout, customer portal, webhook that keeps `subscriptions` and `profiles.plan` in sync |
+| `src/app/api/jobs/import-ratings` + `vercel.json` | Nightly ratings import on a Vercel Schedule (04:00 UTC). Stub for now: it only logs a row in `import_runs` |
+| `src/proxy.ts` | Refreshes the Supabase session cookie |
+
+## How the data fits together
+
+- An account (`auth.users` + `profiles`) can be in many games. Each game is its own universe with one club per manager (`clubs`).
+- Clients only read through RLS. Every change to game state goes through a Postgres function that checks the rules (your turn, budget, squad size, host only), so nobody can cheat from the browser.
+- Budget rule: after each pick a club must still afford its remaining slots at the cheapest available prices.
+- Auto pick: when the 45 second clock runs out, the draft room calls `auto_pick`, which takes the best player within a fair share of the budget (a goalkeeper first if the club has none).
+- When the last pick is made the game moves to `in_season` and fixtures are generated (double round robin for leagues, single for tournament and quick games until those formats are decided).
+- Matches: the engine is deterministic, so `seed`, `engine_version` and both team sheets are enough to re-run a match and redraw every frame. Only the event ledger (~40 KB) is stored, not frames.
+
+## Set up (one time)
+
+1. **Supabase**: create a project. Then:
+   ```bash
+   npx supabase login
+   npx supabase link --project-ref <ref>
+   npx supabase db push            # runs the migration
+   psql "<connection string>" -f supabase/seed.sql   # placeholder players
+   ```
+   - Auth > Providers: Email is on by default (keep "Confirm email" on). Enable Google with a Google Cloud OAuth client.
+   - Auth > URL Configuration: Site URL = your Vercel domain; add `https://<domain>/auth/callback` and `http://localhost:3000/auth/callback` to Redirect URLs.
+2. **Vercel**: import the GitHub repo, framework Next.js. Add the env vars from `.env.example`. Vercel Schedules is in beta: if the first deploy fails on the `schedules` key, enable Schedules for the team or remove the `schedules` and `functions` blocks from `vercel.json` for now.
+3. **Polar**: start in a sandbox org. Create a product (for example "DRAFTLE Pro"), put its id in `POLAR_PRO_PRODUCT_ID`, create an access token, and add a webhook to `https://<domain>/api/webhooks/polar` (subscription.* and order.paid). Put the secret in `POLAR_WEBHOOK_SECRET`. Switch `POLAR_SERVER=production` at launch.
+
+## Local dev
 
 ```bash
+npm install
+cp .env.example .env.local      # fill in
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Or run Supabase locally with Docker: `npx supabase start` then `npx supabase db reset` (applies the migration and seed).

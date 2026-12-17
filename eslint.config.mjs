@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // the match engine is kept in step with the standalone prototype
+    "src/lib/engine/**",
   ]),
 ]);
 

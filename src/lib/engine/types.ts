@@ -1,0 +1,159 @@
+// Core data types for the DRAFTLE match engine prototype.
+
+export type Line = 'GK' | 'DEF' | 'MID' | 'ATT';
+export type Lane = 'L' | 'C' | 'R';
+export type Role = 'GK' | 'LB' | 'CB' | 'RB' | 'DM' | 'CM' | 'AM' | 'LW' | 'RW' | 'ST';
+export type Competition = 'league' | 'europe' | 'international';
+export type Mentality = 'defensive' | 'balanced' | 'attacking';
+
+/** The six attribute groups, each on a 1 to 20 scale. */
+export interface Attributes {
+  attacking: number; // finishing, shot quality, movement in the box
+  creativity: number; // passing, chance creation, vision
+  defending: number; // tackling, positioning, interceptions
+  physical: number; // pace, strength, stamina
+  mental: number; // composure, decisions, work rate
+  goalkeeping: number; // shot stopping, handling (only meaningful for GKs)
+}
+
+/** A spell at a club or national team, used to build chemistry links. */
+export interface Spell {
+  team: string; // club or national team name
+  from: number; // first season year, e.g. 2019
+  to: number; // last season year (inclusive)
+}
+
+/**
+ * How a player rates in each competition type, as a difference from his
+ * overall level (e.g. +0.4 means a bit better than usual), plus how many
+ * matches that is based on. Small samples are shrunk toward zero.
+ */
+export interface CompetitionSplit {
+  delta: number;
+  matches: number;
+}
+
+export interface Player {
+  id: string;
+  number?: number; // kit number
+  name: string;
+  shortName: string; // used in commentary, e.g. "Pedri"
+  nation: string;
+  roles: Role[]; // first one is his natural role
+  attrs: Attributes;
+  form: number; // -3..+3 from recent real matches
+  splits?: Partial<Record<Competition, CompetitionSplit>>;
+  spells: Spell[];
+  /** Optional hand-set pair bonuses/penalties, e.g. a famous partnership. */
+  manualLinks?: Record<string, number>;
+}
+
+export type Level3<A extends string, B extends string, C extends string> = A | B | C;
+
+/** Team instructions. All default to the middle option. */
+export interface Tactics {
+  mentality: Mentality;
+  pressing: Level3<'low', 'mid', 'high'>;
+  tempo: Level3<'slow', 'normal', 'fast'>;
+  width: Level3<'narrow', 'normal', 'wide'>;
+  line: Level3<'deep', 'normal', 'high'>;
+}
+
+/** One touch of the ball, for the pitch viewer. x, y are absolute pitch coords 0..100 (team 0 attacks towards x = 100). */
+export interface Touch {
+  id: string | null; // null = the ball on its own (e.g. into the net or out of play)
+  x: number;
+  y: number;
+  action: 'pass' | 'carry' | 'cross' | 'through' | 'shot' | 'tackle' | 'intercept' | 'foul' | 'corner' | 'save' | 'block' | 'goal' | 'wide' | 'offside' | 'header' | 'kickoff';
+}
+
+/** One possession: what happened on the ball, and which ledger events it produced. */
+export interface Possession {
+  team: 0 | 1;
+  dt: number; // match minutes it took
+  touches: Touch[];
+  firstEvent: number; // index into events
+  lastEvent: number; // exclusive
+  highlight: boolean;
+}
+
+export interface Slot {
+  role: Role;
+  line: Line;
+  lane: Lane;
+}
+
+export interface TeamSheet {
+  name: string;
+  short: string; // 3-letter code
+  players: Player[]; // whole squad
+  formation: string; // e.g. "4-3-3"
+  startingXI: string[]; // player ids, same order as formation slots
+  bench: string[]; // player ids
+  mentality: Mentality;
+  tactics?: Partial<Tactics>;
+  setPieceTaker?: string; // player id
+  penaltyTaker?: string; // player id
+}
+
+export interface MatchOptions {
+  seed: number;
+  competition?: Competition; // which split applies
+  bigGame?: boolean; // a final or knockout: splits apply even in league mode
+  homeAdvantage?: boolean; // home team = first team
+  autoSubs?: boolean; // Quick mode
+  pauseAt?: number[]; // minutes where the engine stops (e.g. [45])
+}
+
+export type EventKind =
+  | 'kickoff'
+  | 'halftime'
+  | 'fulltime'
+  | 'possession' // a quiet spell, for the text feed
+  | 'interception'
+  | 'tackle'
+  | 'foul'
+  | 'yellow'
+  | 'red'
+  | 'offside'
+  | 'corner'
+  | 'shot'
+  | 'goal'
+  | 'penalty'
+  | 'injury'
+  | 'sub'
+  | 'dribble';
+
+export type ShotOutcome = 'goal' | 'saved' | 'off_target' | 'blocked';
+export type ChanceType = 'open_play' | 'through_ball' | 'cutback' | 'cross' | 'dribble' | 'long_shot' | 'corner' | 'free_kick' | 'penalty';
+
+export interface MatchEvent {
+  minute: number; // 1..90 (+ stoppage shown as 45/90 + extra)
+  extra?: number; // stoppage-time minutes, e.g. 90+3
+  team: 0 | 1;
+  kind: EventKind;
+  players: string[]; // ids, main actor first
+  /** 0 = filler, 1 = minor, 2 = notable, 3 = highlight (viewer slows down). */
+  importance: 0 | 1 | 2 | 3;
+  /** Rough pitch position 0..100 (x = towards opponent goal, y = left to right) for the viewer. */
+  pos?: { x: number; y: number };
+  shot?: { xg: number; outcome: ShotOutcome; chance: ChanceType; assist?: string; onTarget: boolean };
+  injuryGames?: number;
+  subOut?: string;
+  text?: string; // commentary filled in later
+  t?: number; // spatial engine: elapsed seconds when it happened
+  tEnd?: number; // spatial engine: when the outcome is visible (e.g. shot reaches goal)
+}
+
+export interface PlayerMatchState {
+  id: string;
+  team: 0 | 1;
+  slot: Slot | null; // null when not on the pitch
+  energy: number; // 100 at kick-off
+  yellow: number;
+  sentOff: boolean;
+  injured: boolean;
+  minutesOn: number; // minute he came on (0 for starters)
+  minutesOff: number | null; // minute he went off
+  appeared: boolean;
+}
