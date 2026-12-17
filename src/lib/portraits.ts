@@ -1,6 +1,6 @@
 // Pixel portraits for real players, keyed by footballer id. For each id in
 // the set, public/portraits/ holds <id>.png (card, 104 x 130) and
-// <id>-face.png (icon, 40 x 40), both palette C.
+// <id>-face.png (icon, 32 x 32), both palette C.
 export const PORTRAITS = new Set<string>([
   'kylian-mbappe-1998',
   'lionel-messi-1987',

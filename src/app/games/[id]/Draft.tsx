@@ -133,7 +133,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
                       <tr key={f.id} onClick={() => setSelId(f.id)} style={{ cursor: 'pointer', background: sel?.id === f.id ? 'var(--ground-2)' : undefined }}>
                         <td>
                           <div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
-                            <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={40} />
+                            <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={32} />
                             <div style={{ minWidth: 0 }}>
                               <div style={{ fontWeight: 700 }}>{f.name}</div>
                               <div className="muted" style={{ fontSize: 12 }}>{f.club ?? 'Free agent'} · {f.nation}</div>

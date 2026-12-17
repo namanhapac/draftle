@@ -205,7 +205,7 @@ export function Lineup({ club, squad, onSaved, readOnly }: { club: Club; squad: 
                       background: slot !== null && xi[slot] === s.id ? '#f3d9c4' : 'transparent', textAlign: 'left', cursor: slot === null ? 'default' : 'pointer', color: 'var(--ink)',
                     }}
                   >
-                    <PlayerFace id={s.id} name={s.name} role={s.roles[0]} portrait={portraitUrl(s.id)} size={40} />
+                    <PlayerFace id={s.id} name={s.name} role={s.roles[0]} portrait={portraitUrl(s.id)} size={32} />
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <span style={{ display: 'block', fontWeight: 700, fontSize: 14 }}>{s.name}</span>
                       <span className="mono muted" style={{ fontSize: 11 }}>{s.roles.join(' ')}{fit < 0.9 ? ' · off role' : ''}</span>
