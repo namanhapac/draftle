@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { buildSheet, type ClubRow, type FootballerRow } from '@/lib/engine-server/sheet';
 import { ENGINE_VERSION, newSeed, simulate } from '@/lib/engine-server/run';
+import { shootout } from '@/lib/engine-server/penalties';
 
 // Plays a fixture on the server so nobody can tamper with the result.
 // Any manager in the game can trigger it; replaying returns the stored match.
@@ -15,7 +16,7 @@ export async function POST(_req: Request, ctx: RouteContext<'/api/fixtures/[id]/
   if (!auth?.claims) return NextResponse.json({ error: 'Sign in first' }, { status: 401 });
   const { data: fixture } = await supabase
     .from('fixtures')
-    .select('id, game_id, matchday, home_club_id, away_club_id, status')
+    .select('id, game_id, matchday, home_club_id, away_club_id, status, stage')
     .eq('id', id)
     .maybeSingle();
   if (!fixture) return NextResponse.json({ error: 'Fixture not found' }, { status: 404 });
@@ -65,6 +66,13 @@ export async function POST(_req: Request, ctx: RouteContext<'/api/fixtures/[id]/
 
     const seed = newSeed();
     const result = simulate(sheets[0], sheets[1], seed);
+    const [hs, as] = result.score;
+    const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
+    const pens = knockout && hs === as ? shootout(sheets[0], sheets[1], seed) : null;
+    const winner =
+      hs > as || (pens && pens.score[0] > pens.score[1]) ? fixture.home_club_id
+      : as > hs || (pens && pens.score[1] > pens.score[0]) ? fixture.away_club_id
+      : null;
 
     const match = {
       fixture_id: id,
@@ -73,26 +81,32 @@ export async function POST(_req: Request, ctx: RouteContext<'/api/fixtures/[id]/
       engine_version: ENGINE_VERSION,
       home_sheet: sheets[0],
       away_sheet: sheets[1],
-      home_score: result.score[0],
-      away_score: result.score[1],
+      home_score: hs,
+      away_score: as,
+      home_pens: pens?.score[0] ?? null,
+      away_pens: pens?.score[1] ?? null,
       events: result.events,
-      stats: result.stats,
+      stats: pens ? { ...result.stats, shootout: pens.kicks } : result.stats,
       player_lines: result.playerLines,
     };
     const { error: insErr } = await admin.from('matches').insert(match);
     if (insErr) throw insErr;
     await admin
       .from('fixtures')
-      .update({ status: 'played', home_score: result.score[0], away_score: result.score[1], played_at: new Date().toISOString() })
+      .update({
+        status: 'played',
+        home_score: hs,
+        away_score: as,
+        home_pens: pens?.score[0] ?? null,
+        away_pens: pens?.score[1] ?? null,
+        winner_club_id: winner,
+        played_at: new Date().toISOString(),
+      })
       .eq('id', id);
 
-    // last fixture played: the season is over
-    const { count: left } = await admin
-      .from('fixtures')
-      .select('id', { count: 'exact', head: true })
-      .eq('game_id', fixture.game_id)
-      .neq('status', 'played');
-    if (left === 0) await admin.from('games').update({ status: 'finished' }).eq('id', fixture.game_id);
+    // round complete: create the next knockout round, or end the game
+    const { error: advErr } = await admin.rpc('advance_game', { p_game_id: fixture.game_id });
+    if (advErr) console.error('advance_game failed', advErr);
 
     return NextResponse.json({ match });
   } catch (err) {

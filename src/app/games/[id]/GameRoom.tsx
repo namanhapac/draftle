@@ -1,15 +1,16 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { Lineup, type SquadPlayer } from './Lineup';
 
 // Lobby, draft room and season in one bare-bones page. Realtime pushes every
 // pick and status change to everyone in the game. Placeholder UI only.
 
 interface Game { id: string; name: string; mode: string; status: string; host_id: string; lobby_code: string; min_players: number; squad_size: number; pick_no: number; pick_deadline: string | null; budget_m: number }
-interface Club { id: string; name: string; short_code: string; owner_id: string; draft_position: number | null; budget_left_m: number; primary_color: string }
+interface Club { id: string; name: string; short_code: string; owner_id: string; draft_position: number | null; budget_left_m: number; primary_color: string; formation: string; starting_xi: string[]; bench: string[]; mentality: string; tactics: Record<string, string> | null }
 interface Pick { id: number; club_id: string; footballer_id: string; pick_no: number; price_m: number; auto: boolean }
 interface Footballer { id: string; name: string; roles: string[]; price_m: number; club: string | null; overall: number | null; position: string | null }
-interface Fixture { id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null }
+interface Fixture { id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null; stage: string; group_label: string | null; home_pens: number | null; away_pens: number | null; winner_club_id: string | null }
 
 const snake = (p: number, n: number) => (Math.floor(p / n) % 2 === 0 ? p % n : n - 1 - (p % n));
 
@@ -23,13 +24,14 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const [err, setErr] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [filter, setFilter] = useState('');
+  const [squad, setSquad] = useState<SquadPlayer[]>([]);
 
   const load = useCallback(async () => {
     const [g, c, p, f] = await Promise.all([
       supabase.from('games').select('*').eq('id', gameId).maybeSingle(),
-      supabase.from('clubs').select('id, name, short_code, owner_id, draft_position, budget_left_m, primary_color').eq('game_id', gameId),
+      supabase.from('clubs').select('id, name, short_code, owner_id, draft_position, budget_left_m, primary_color, formation, starting_xi, bench, mentality, tactics').eq('game_id', gameId),
       supabase.from('draft_picks').select('id, club_id, footballer_id, pick_no, price_m, auto').eq('game_id', gameId).order('pick_no'),
-      supabase.from('fixtures').select('id, matchday, home_club_id, away_club_id, status, home_score, away_score').eq('game_id', gameId).order('matchday'),
+      supabase.from('fixtures').select('id, matchday, home_club_id, away_club_id, status, home_score, away_score, stage, group_label, home_pens, away_pens, winner_club_id').eq('game_id', gameId).order('matchday'),
     ]);
     if (g.error || !g.data) return setErr('Game not found, or you are not in it.');
     setGame(g.data);
@@ -77,6 +79,20 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const onClock = game && game.status === 'drafting' ? clubs.find((c) => c.draft_position === snake(game.pick_no, clubs.length)) : undefined;
   const secondsLeft = game?.pick_deadline ? Math.max(0, Math.ceil((new Date(game.pick_deadline).getTime() - now) / 1000)) : null;
 
+  const myClub = clubs.find((c) => c.owner_id === userId);
+  const myPickIds = useMemo(
+    () => picks.filter((p) => p.club_id === myClub?.id).map((p) => p.footballer_id).sort().join(','),
+    [picks, myClub?.id],
+  );
+  useEffect(() => {
+    if (game?.status !== 'in_season' || !myPickIds) return;
+    supabase
+      .from('footballers')
+      .select('id, name, short_name, nation, roles, attrs, overall')
+      .in('id', myPickIds.split(','))
+      .then(({ data }) => setSquad(data ?? []));
+  }, [supabase, game?.status, myPickIds]);
+
   // when the clock runs out, any manager's page asks the server to auto pick
   useEffect(() => {
     if (game?.status === 'drafting' && secondsLeft === 0) {
@@ -100,20 +116,35 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   if (err && !game) return <p className="err">{err}</p>;
   if (!game) return <p className="muted">Loading…</p>;
 
-  const table = clubs
-    .map((c) => {
-      const row = { club: c, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
-      for (const f of fixtures) {
-        if (f.status !== 'played' || (f.home_club_id !== c.id && f.away_club_id !== c.id)) continue;
-        const home = f.home_club_id === c.id;
-        const gf = (home ? f.home_score : f.away_score) ?? 0;
-        const ga = (home ? f.away_score : f.home_score) ?? 0;
-        row.p++; row.gf += gf; row.ga += ga;
-        if (gf > ga) { row.w++; row.pts += 3; } else if (gf === ga) { row.d++; row.pts += 1; } else row.l++;
-      }
-      return row;
-    })
-    .sort((a, b) => b.pts - a.pts || b.gf - b.ga - (a.gf - a.ga) || b.gf - a.gf);
+  const tableFor = (members: Club[], group: string | null) =>
+    members
+      .map((c) => {
+        const row = { club: c, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
+        for (const f of fixtures) {
+          if (f.status !== 'played' || (f.stage !== 'league' && f.stage !== 'group') || f.group_label !== group) continue;
+          if (f.home_club_id !== c.id && f.away_club_id !== c.id) continue;
+          const home = f.home_club_id === c.id;
+          const gf = (home ? f.home_score : f.away_score) ?? 0;
+          const ga = (home ? f.away_score : f.home_score) ?? 0;
+          row.p++; row.gf += gf; row.ga += ga;
+          if (gf > ga) { row.w++; row.pts += 3; } else if (gf === ga) { row.d++; row.pts += 1; } else row.l++;
+        }
+        return row;
+      })
+      .sort((a, b) => b.pts - a.pts || b.gf - b.ga - (a.gf - a.ga) || b.gf - a.gf || (a.club.draft_position ?? 0) - (b.club.draft_position ?? 0));
+  const groupLabels = [...new Set(fixtures.filter((f) => f.stage === 'group').map((f) => f.group_label as string))].sort();
+  const tables = groupLabels.length
+    ? groupLabels.map((g) => ({
+        title: `Group ${g}`,
+        rows: tableFor(clubs.filter((c) => fixtures.some((f) => f.group_label === g && (f.home_club_id === c.id || f.away_club_id === c.id))), g),
+      }))
+    : [{ title: 'Table', rows: tableFor(clubs, null) }];
+  const final = fixtures.find((f) => f.stage === 'final' && f.status === 'played');
+  const champion = game.status === 'finished' ? (final ? clubById.get(final.winner_club_id ?? '') : tables[0].rows[0]?.club) : undefined;
+  const stageLabel = (f: Fixture) =>
+    f.stage === 'final' ? 'Final' : f.stage === 'semi' ? 'Semi-final' : f.stage === 'group' ? `Group ${f.group_label} · MD${f.matchday}` : `MD${f.matchday}`;
+  const scoreLabel = (f: Fixture) =>
+    f.status !== 'played' ? 'v' : `${f.home_score} - ${f.away_score}${f.home_pens != null ? ` (${f.home_pens}-${f.away_pens} pens)` : ''}`;
   const nextMatchday = fixtures.find((f) => f.status !== 'played')?.matchday;
 
   return (
@@ -170,22 +201,32 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
 
       {fixtures.length > 0 && (
         <>
-          <div className="card">
-            <h2>Table</h2>
-            <table>
-              <thead><tr><th>Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr></thead>
-              <tbody>{table.map((r) => <tr key={r.club.id}><td>{r.club.name}</td><td>{r.p}</td><td>{r.w}</td><td>{r.d}</td><td>{r.l}</td><td>{r.gf - r.ga}</td><td>{r.pts}</td></tr>)}</tbody>
-            </table>
-          </div>
+          {champion && (
+            <div className="card">
+              <h2>Champions: {champion.name}</h2>
+            </div>
+          )}
+          {game.status === 'in_season' && myClub && squad.length >= 11 && (
+            <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} />
+          )}
+          {tables.map((t) => (
+            <div className="card" key={t.title}>
+              <h2>{t.title}</h2>
+              <table>
+                <thead><tr><th>Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr></thead>
+                <tbody>{t.rows.map((r) => <tr key={r.club.id}><td>{r.club.name}</td><td>{r.p}</td><td>{r.w}</td><td>{r.d}</td><td>{r.l}</td><td>{r.gf - r.ga}</td><td>{r.pts}</td></tr>)}</tbody>
+              </table>
+            </div>
+          ))}
           <div className="card">
             <h2>Fixtures</h2>
             <table>
               <tbody>
                 {fixtures.map((f) => (
                   <tr key={f.id}>
-                    <td>MD{f.matchday}</td>
+                    <td>{stageLabel(f)}</td>
                     <td>{clubById.get(f.home_club_id)?.name}</td>
-                    <td>{f.status === 'played' ? `${f.home_score} - ${f.away_score}` : 'v'}</td>
+                    <td>{scoreLabel(f)}</td>
                     <td>{clubById.get(f.away_club_id)?.name}</td>
                     <td>{f.status === 'scheduled' && f.matchday === nextMatchday && <button onClick={() => play(f.id)}>Play</button>}</td>
                   </tr>

@@ -23,6 +23,8 @@ Multiplayer football draft. Next.js on Vercel, Supabase (Postgres, Auth, Realtim
 - Budget rule: after each pick a club must still afford its remaining slots at the cheapest available prices.
 - Auto pick: when the 45 second clock runs out, the draft room calls `auto_pick`, which takes the best player within a fair share of the budget (a goalkeeper first if the club has none).
 - When the last pick is made the game moves to `in_season` and fixtures are generated (double round robin for leagues, single for tournament and quick games until those formats are decided).
+- Formats: League = double round robin, Quick game = single round robin, Tournament = group stage (one group for 4-5 clubs, two for 6-8) then semi-finals and a final; knockout draws go to a penalty shootout (`src/lib/engine-server/penalties.ts`, seeded from the match). `advance_game()` runs after every fixture and creates the next round or ends the game.
+- Lineups: managers set formation, starting XI, mentality and instructions on their club row; the match runner uses them at kickoff and falls back to the best XI if the saved one is invalid.
 - Matches: the engine is deterministic, so `seed`, `engine_version` and both team sheets are enough to re-run a match and redraw every frame. Only the event ledger (~40 KB) is stored, not frames.
 
 ## Set up (one time)

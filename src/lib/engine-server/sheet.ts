@@ -74,16 +74,33 @@ export function autoXI(players: Player[], formation: string): string[] {
   return xi;
 }
 
+// Only known instructions reach the engine; anything else falls back to the middle option.
+export const TACTIC_OPTIONS = {
+  pressing: ['low', 'mid', 'high'],
+  tempo: ['slow', 'normal', 'fast'],
+  width: ['narrow', 'normal', 'wide'],
+  line: ['deep', 'normal', 'high'],
+} as const;
+
+function cleanTactics(t: Record<string, string> | null): TeamSheet['tactics'] {
+  const out: Record<string, string> = {};
+  for (const [k, opts] of Object.entries(TACTIC_OPTIONS)) {
+    const v = t?.[k];
+    if (v && (opts as readonly string[]).includes(v)) out[k] = v;
+  }
+  return out as TeamSheet['tactics'];
+}
+
 /** Build a team sheet from a club and its drafted players. */
 export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
   const players = squad.map(toPlayer);
   if (players.length < 11) throw new Error(`${club.name} has only ${players.length} players`);
   const ids = new Set(players.map((p) => p.id));
   const formation = FORMATIONS[club.formation] ? club.formation : '4-3-3';
-  const chosen = club.starting_xi.filter((id) => ids.has(id));
+  const chosen = (club.starting_xi ?? []).filter((id) => ids.has(id));
   const startingXI = chosen.length === 11 && new Set(chosen).size === 11 ? chosen : autoXI(players, formation);
   const onPitch = new Set(startingXI);
-  const bench = (club.bench.length ? club.bench : players.map((p) => p.id)).filter((id) => ids.has(id) && !onPitch.has(id)).slice(0, 9);
+  const bench = (club.bench?.length ? club.bench : players.map((p) => p.id)).filter((id) => ids.has(id) && !onPitch.has(id)).slice(0, 9);
   const mentality = (['defensive', 'balanced', 'attacking'].includes(club.mentality) ? club.mentality : 'balanced') as Mentality;
   return {
     name: club.name,
@@ -93,6 +110,6 @@ export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
     startingXI,
     bench,
     mentality,
-    tactics: club.tactics as TeamSheet['tactics'],
+    tactics: cleanTactics(club.tactics),
   };
 }
