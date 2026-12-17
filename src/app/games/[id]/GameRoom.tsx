@@ -8,7 +8,7 @@ import { createClient } from '@/lib/supabase/client';
 interface Game { id: string; name: string; mode: string; status: string; host_id: string; lobby_code: string; min_players: number; squad_size: number; pick_no: number; pick_deadline: string | null; budget_m: number }
 interface Club { id: string; name: string; short_code: string; owner_id: string; draft_position: number | null; budget_left_m: number; primary_color: string }
 interface Pick { id: number; club_id: string; footballer_id: string; pick_no: number; price_m: number; auto: boolean }
-interface Footballer { id: string; name: string; roles: string[]; price_m: number; club: string | null }
+interface Footballer { id: string; name: string; roles: string[]; price_m: number; club: string | null; overall: number | null; position: string | null }
 interface Fixture { id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null }
 
 const snake = (p: number, n: number) => (Math.floor(p / n) % 2 === 0 ? p % n : n - 1 - (p % n));
@@ -42,7 +42,21 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     // load() only sets state after its queries resolve
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
-    supabase.from('footballers').select('id, name, roles, price_m, club').order('price_m', { ascending: false }).then(({ data }) => setPool(data ?? []));
+    (async () => {
+      // The API returns at most 1000 rows per request, so page through the pool.
+      const all: Footballer[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data } = await supabase
+          .from('footballers')
+          .select('id, name, roles, price_m, club, overall, position')
+          .order('price_m', { ascending: false })
+          .order('id')
+          .range(from, from + 999);
+        all.push(...(data ?? []));
+        if (!data || data.length < 1000) break;
+      }
+      setPool(all);
+    })();
     const ch = supabase
       .channel(`game:${gameId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'games', filter: `id=eq.${gameId}` }, load)
@@ -126,14 +140,14 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
           <p>On the clock: <strong>{onClock?.name}</strong> · {secondsLeft}s {onClock?.owner_id === userId && '· your pick!'}</p>
           <input placeholder="Search players" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <table>
-            <thead><tr><th>Player</th><th>Pos</th><th>Price</th><th /></tr></thead>
+            <thead><tr><th>Player</th><th>Club</th><th>Pos</th><th>OVR</th><th>Price</th><th /></tr></thead>
             <tbody>
               {pool
-                .filter((f) => !taken.has(f.id) && f.name.toLowerCase().includes(filter.toLowerCase()))
+                .filter((f) => !taken.has(f.id) && `${f.name} ${f.club ?? ''} ${f.position ?? ''}`.toLowerCase().includes(filter.toLowerCase()))
                 .slice(0, 40)
                 .map((f) => (
                   <tr key={f.id}>
-                    <td>{f.name}</td><td>{f.roles.join('/')}</td><td>{f.price_m}M</td>
+                    <td>{f.name}</td><td>{f.club}</td><td>{f.roles.join('/')}</td><td>{f.overall}</td><td>{f.price_m}M</td>
                     <td>{onClock?.owner_id === userId && <button onClick={() => call('make_pick', { p_game_id: gameId, p_footballer_id: f.id })}>Pick</button>}</td>
                   </tr>
                 ))}

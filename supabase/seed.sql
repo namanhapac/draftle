@@ -168,3 +168,7 @@ insert into public.footballers (id, name, short_name, nation, club, league, role
 ('test-129', 'Test Player 129', 'Test129', 'Testland', 'Test FC 10', 'Test pool (fictional)', array['ST']::text[], '{"attacking":10,"creativity":4,"defending":1,"physical":9,"mental":7,"goalkeeping":1}'::jsonb, 1, null, '[{"team":"Test FC 10","from":2022,"to":2026}]'::jsonb, null, 2),
 ('test-130', 'Test Player 130', 'Test130', 'Testland', 'Test FC 12', 'Test pool (fictional)', array['ST']::text[], '{"attacking":15,"creativity":11,"defending":7,"physical":14,"mental":10,"goalkeeping":1}'::jsonb, 1, null, '[{"team":"Test FC 12","from":2022,"to":2026}]'::jsonb, null, 14)
 on conflict (id) do nothing;
+
+-- The real pool (migration 20261217100000_real_players) replaced these.
+update public.footballers set active = false
+where league in ('GPT League (placeholder ratings)', 'Test pool (fictional)');

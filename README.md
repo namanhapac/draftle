@@ -7,7 +7,8 @@ Multiplayer football draft. Next.js on Vercel, Supabase (Postgres, Auth, Realtim
 | Path | What it does |
 | --- | --- |
 | `supabase/migrations/20261217000000_init.sql` | Schema, RLS, game actions (`create_game`, `join_game`, `start_draft`, `make_pick`, `auto_pick`), round robin fixtures, Realtime |
-| `supabase/seed.sql` | Placeholder player pool: the 35 GPT League players plus 130 fictional `Test Player` rows so a 4 x 18 draft can run. Regenerate with `node --experimental-strip-types scripts/generate-seed.ts > supabase/seed.sql` |
+| `supabase/migrations/*_real_players.sql` | Real draft pool (2,838 players: top 5 leagues plus anyone rated 82+ elsewhere) from the EA FC 27 launch ratings in `data/sources/`. Regenerate with `node --experimental-strip-types scripts/import-fc-snapshot.ts data/sources/fc27-2026-09-12.csv > supabase/migrations/<new timestamp>_real_players.sql` (new file, never edit a shipped one). Form starts at 0 until the FotMob/Sofascore form import exists |
+| `supabase/seed.sql` | Old placeholder pool (inactive): the 35 GPT League players plus 130 fictional `Test Player` rows so a 4 x 18 draft can run. Regenerate with `node --experimental-strip-types scripts/generate-seed.ts > supabase/seed.sql` |
 | `src/lib/engine/` | The match engine (copied from the `draftle-engine` prototype, no dependencies) |
 | `src/lib/engine-server/` | Team sheets from DB rows, auto XI, fictional prices, the server-side match runner |
 | `src/app/api/fixtures/[id]/play` | Plays a fixture on the server and stores seed + team sheets + event ledger + stats in `matches` |
