@@ -51,7 +51,7 @@ export function Squads({ game, clubs, picks, pool, managers, userId }: { game: G
               <tr key={p.id}>
                 <td>
                   <div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
-                    <PlayerFace id={p.footballer_id} name={f?.name ?? p.footballer_id} role={f?.roles[0] ?? 'CM'} portrait={portraitUrl(p.footballer_id)} size={30} />
+                    <PlayerFace id={p.footballer_id} name={f?.name ?? p.footballer_id} role={f?.roles[0] ?? 'CM'} portrait={portraitUrl(p.footballer_id)} size={40} />
                     <div>
                       <div style={{ fontWeight: 700 }}>{f?.name ?? p.footballer_id}</div>
                       <div className="muted" style={{ fontSize: 12 }}>{f?.club} · {f?.nation}</div>

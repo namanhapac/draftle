@@ -7,8 +7,8 @@ import { Icon, Sprite, Wordmark } from '@/components/ui';
 
 // Landing: a two-card draft face-off as the hook, then Start a draft or join with a code.
 const FACEOFF = [
-  { name: 'Bellingham', club: 'Real Madrid', pos: 'MID', tag: 'MID', ovr: 90, price: 55, img: 'portrait-5.png', shadow: '6px 6px 0 var(--ink)' },
-  { name: 'Salah', club: 'Trabzonspor', pos: 'FWD', tag: 'FWD', ovr: 87, price: 21, img: 'portrait-1.png', shadow: '-6px 6px 0 var(--ink)' },
+  { name: 'Mbappé', club: 'Real Madrid', pos: 'FWD', tag: 'FWD', ovr: 91, price: 60, img: '/portraits/kylian-mbappe-1998.png', shadow: '6px 6px 0 var(--ink)' },
+  { name: 'Haaland', club: 'Manchester City', pos: 'FWD', tag: 'FWD', ovr: 91, price: 60, img: '/portraits/erling-haaland-2000.png', shadow: '-6px 6px 0 var(--ink)' },
 ];
 
 export default function Landing() {
@@ -57,7 +57,7 @@ export default function Landing() {
               )}
               <Link href="/games/new" className="hero-card" style={{ boxShadow: p.shadow }} aria-label={`Start a draft and take ${p.name}`}>
                 <div style={{ position: 'relative', height: 290, overflow: 'hidden' }}>
-                  <Sprite src={p.img} w={320} h={400} style={{ position: 'absolute', left: -3, top: -6, width: 320, height: 400 }} />
+                  <Sprite src={p.img} w={312} h={390} style={{ position: 'absolute', left: 4, top: 0, width: 312, height: 390 }} />
                   <span className={`tag ${p.tag}`} style={{ position: 'absolute', left: 12, top: 12, fontSize: 11 }}>{p.pos}</span>
                   <span className="px" style={{ position: 'absolute', right: 12, top: 10, fontSize: 34, lineHeight: 1, background: 'var(--card)', padding: '2px 6px', border: '2px solid var(--ink)', borderRadius: 2 }}>{p.ovr}</span>
                 </div>

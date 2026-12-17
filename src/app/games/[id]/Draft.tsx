@@ -133,7 +133,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
                       <tr key={f.id} onClick={() => setSelId(f.id)} style={{ cursor: 'pointer', background: sel?.id === f.id ? 'var(--ground-2)' : undefined }}>
                         <td>
                           <div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
-                            <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={32} />
+                            <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={40} />
                             <div style={{ minWidth: 0 }}>
                               <div style={{ fontWeight: 700 }}>{f.name}</div>
                               <div className="muted" style={{ fontSize: 12 }}>{f.club ?? 'Free agent'} · {f.nation}</div>
@@ -181,7 +181,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
             {sel && (
               <section className="panel shadow" aria-label="Selected player">
                 <div className="row" style={{ padding: 18, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-                  <PlayerFace id={sel.id} name={sel.name} role={sel.roles[0]} portrait={portraitUrl(sel.id)} size={72} />
+                  <PlayerFace id={sel.id} name={sel.name} role={sel.roles[0]} portrait={portraitUrl(sel.id)} size={104} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="px" style={{ fontSize: 22, lineHeight: 1.1 }}>{sel.name}</div>
                     <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{sel.club ?? 'Free agent'} · {sel.nation}</div>

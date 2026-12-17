@@ -95,7 +95,7 @@ export function Crest({ primary, secondary = '#EADCBE', size = 24, label }: { pr
 
 export function Sprite({ src, w, h, alt = '', style }: { src: string; w: number; h: number; alt?: string; style?: React.CSSProperties }) {
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={`/sprites/${src}`} width={w} height={h} alt={alt} aria-hidden={alt ? undefined : true} className="px-img" style={{ width: w, height: h, flexShrink: 0, ...style }} />;
+  return <img src={src.startsWith('/') ? src : `/sprites/${src}`} width={w} height={h} alt={alt} aria-hidden={alt ? undefined : true} className="px-img" style={{ width: w, height: h, flexShrink: 0, ...style }} />;
 }
 
 export function Wordmark({ size = 26, dark = false }: { size?: number; dark?: boolean }) {
@@ -141,13 +141,16 @@ export const initials = (name: string) =>
 
 const LINE_COLOUR = { GK: '#E9A426', DEF: '#1D3557', MID: '#13563B', FWD: '#C42E24' } as const;
 
-/** A player's face: their pixel portrait when we have one, else a shirt badge. */
+/** A player's face: their pixel portrait when we have one, else a shirt badge.
+ * Small sizes use the square face icon, large ones the card portrait (4:5). */
 export function PlayerFace({ id, name, role, size = 32, portrait }: { id: string; name: string; role: string; size?: number; portrait: string | null }) {
   if (portrait) {
+    const card = size > 48;
+    const src = card ? portrait : portrait.replace(/\.png$/, '-face.png');
     return (
-      <span style={{ width: size, height: size, flexShrink: 0, overflow: 'hidden', border: '2px solid var(--ink)', borderRadius: 4, background: 'var(--card)' }} data-player={id}>
+      <span style={{ width: size, height: card ? Math.round(size * 1.25) : size, flexShrink: 0, overflow: 'hidden', border: '2px solid var(--ink)', borderRadius: 4, background: 'var(--card)', display: 'inline-block' }} data-player={id}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={portrait} alt="" className="px-img" style={{ width: size, height: size * 1.25, objectFit: 'cover', objectPosition: 'top' }} />
+        <img src={src} alt="" className="px-img" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       </span>
     );
   }

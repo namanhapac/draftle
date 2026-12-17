@@ -1,5 +1,14 @@
-// Pixel portraits for real players, keyed by footballer id. Drop
-// public/portraits/<id>.png (80 x 100, palette C) and add the id here.
-export const PORTRAITS = new Set<string>([]);
+// Pixel portraits for real players, keyed by footballer id. For each id in
+// the set, public/portraits/ holds <id>.png (card, 104 x 130) and
+// <id>-face.png (icon, 40 x 40), both palette C.
+export const PORTRAITS = new Set<string>([
+  'kylian-mbappe-1998',
+  'lionel-messi-1987',
+  'virgil-van-dijk-1991',
+  'erling-haaland-2000',
+  'harry-kane-1993',
+  'raphinha-1996',
+]);
 
 export const portraitUrl = (id: string) => (PORTRAITS.has(id) ? `/portraits/${id}.png` : null);
+export const faceUrl = (id: string) => (PORTRAITS.has(id) ? `/portraits/${id}-face.png` : null);
