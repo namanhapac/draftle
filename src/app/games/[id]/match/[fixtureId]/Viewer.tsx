@@ -1,0 +1,433 @@
+'use client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { createClient } from '@/lib/supabase/client';
+import { SpatialMatch, FRAME_HEAD } from '@/lib/engine/spatial';
+import { clock, describe } from '@/lib/engine/commentary';
+import { Rng } from '@/lib/engine/rng';
+import { ENGINE_VERSION } from '@/lib/engine-server/run';
+import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
+import { Crest, Icon, Wordmark } from '@/components/ui';
+import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, type Club, type Fixture } from '../../types';
+
+// Match viewer. Matches are simulated on the server and stored as seed +
+// team sheets; the engine is deterministic, so the browser re-runs it from
+// those to draw every frame, then plays it back with live text and stats.
+
+export interface MatchRow {
+  seed: number; engine_version: string; home_sheet: TeamSheet; away_sheet: TeamSheet;
+  home_score: number; away_score: number; home_pens: number | null; away_pens: number | null;
+  stats: [Stat, Stat] & { shootout?: unknown }; player_lines: { id: string; name: string; team: 0 | 1; goals: number; assists: number; rating: number | null; minutes: number }[];
+}
+interface Stat { shots: number; onTarget: number; xg: number; corners: number; fouls: number; possession: number; yellows: number }
+interface Line { at: number; end: number; lead: string; tail?: string; e: MatchEvent }
+
+type Speed = 'slow' | 'normal' | 'fast';
+// Match seconds per real second: open play, minor moments, big moments.
+const SPEEDS: Record<Speed, { base: number; mid: number; hl: number }> = {
+  slow: { base: 10, mid: 3, hl: 1 }, normal: { base: 30, mid: 6, hl: 2 }, fast: { base: 75, mid: 15, hl: 4.5 },
+};
+const KEY = ['kickoff', 'halftime', 'fulltime'];
+const noEmoji = (s: string) => s.replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/\s{2,}/g, ' ').trim();
+
+function hexDist(a: string, b: string) {
+  const p = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+
+export function Viewer({ gameId, fixtureId }: { gameId: string; fixtureId: string }) {
+  const supabase = useMemo(() => createClient(), []);
+  const [fixture, setFixture] = useState<Fixture | null>(null);
+  const [clubs, setClubs] = useState<[Club, Club] | null>(null);
+  const [row, setRow] = useState<MatchRow | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [kicking, setKicking] = useState(false);
+  const [m, setM] = useState<SpatialMatch | null>(null);
+  const [replayable, setReplayable] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      const { data: f } = await supabase.from('fixtures').select(FIXTURE_COLUMNS).eq('id', fixtureId).maybeSingle();
+      if (!f) return setErr('Match not found, or you are not in this game.');
+      setFixture(f as Fixture);
+      const { data: cs } = await supabase.from('clubs').select(CLUB_COLUMNS).in('id', [f.home_club_id, f.away_club_id]);
+      const h = cs?.find((c) => c.id === f.home_club_id);
+      const a = cs?.find((c) => c.id === f.away_club_id);
+      if (h && a) setClubs([h as Club, a as Club]);
+      if (f.status === 'played') {
+        const { data } = await supabase.from('matches').select('*').eq('fixture_id', fixtureId).maybeSingle();
+        if (data) setRow(data as MatchRow);
+      }
+    })();
+  }, [supabase, fixtureId]);
+
+  // Rebuild every frame from the stored seed and sheets.
+  useEffect(() => {
+    if (!row) return;
+    const t = setTimeout(() => {
+      if (row.engine_version !== ENGINE_VERSION) return setReplayable(false);
+      const sim = new SpatialMatch(structuredClone(row.home_sheet), structuredClone(row.away_sheet), { seed: Number(row.seed), homeAdvantage: true, autoSubs: true }).run();
+      if (sim.score[0] !== row.home_score || sim.score[1] !== row.away_score) return setReplayable(false);
+      setM(sim);
+    }, 30);
+    return () => clearTimeout(t);
+  }, [row]);
+
+  async function kickOff() {
+    setKicking(true);
+    setErr(null);
+    const res = await fetch(`/api/fixtures/${fixtureId}/play`, { method: 'POST' });
+    const body = await res.json();
+    setKicking(false);
+    if (!res.ok) return setErr(body.error ?? 'The match could not be played');
+    setFixture((f) => (f ? { ...f, status: 'played' } : f));
+    setRow(body.match as MatchRow);
+  }
+
+  const appbar = (
+    <header className="appbar">
+      <Wordmark size={20} dark />
+      <span className="sep" />
+      <Link href={`/games/${gameId}`} className="row" style={{ gap: 8, fontWeight: 700 }}><Icon name="back" /> Back to game</Link>
+    </header>
+  );
+
+  if (err && !fixture) return <>{appbar}<div className="narrow"><div className="empty">{err}</div></div></>;
+  if (!fixture || !clubs) return <>{appbar}<div className="page"><span className="lbl">Loading</span></div></>;
+
+  if (fixture.status !== 'played') {
+    const [h, a] = clubs;
+    return (
+      <>
+        {appbar}
+        <div className="narrow" style={{ maxWidth: 640, textAlign: 'center' }}>
+          <span className="lbl">{stageLabel(fixture)}</span>
+          <div className="row" style={{ justifyContent: 'center', gap: 32, margin: '28px 0 36px', flexWrap: 'nowrap' }}>
+            {[h, a].map((c, i) => (
+              <div key={c.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, width: 180, order: i * 2 }}>
+                <Crest primary={c.primary_color} secondary={c.secondary_color} size={88} />
+                <span className="px" style={{ fontSize: 22 }}>{c.name}</span>
+              </div>
+            ))}
+            <span className="px" style={{ fontSize: 40, color: 'var(--red)', order: 1 }}>VS</span>
+          </div>
+          <button className="btn primary large" onClick={kickOff} disabled={kicking || fixture.status === 'playing'}>
+            <Icon name="ball" /> {kicking ? 'Simulating' : 'Kick off'}
+          </button>
+          {err && <p className="err" style={{ marginTop: 16 }}>{err}</p>}
+        </div>
+      </>
+    );
+  }
+
+  if (!row || (replayable && !m)) return <>{appbar}<div className="page"><span className="lbl">Loading match</span></div></>;
+  return <>{appbar}<Playback m={m} row={row} clubs={clubs} fixture={fixture} /></>;
+}
+
+export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; row: MatchRow; clubs: [Club, Club]; fixture: Fixture }) {
+  const [home, away] = clubs;
+  const awayColour = hexDist(home.primary_color, away.primary_color) < 120 ? away.secondary_color : away.primary_color;
+  const colours = [home.primary_color, awayColour];
+
+  const frames = useMemo(() => m?.frames ?? [], [m]);
+  const lastT = frames.length ? frames[frames.length - 1][0] : 0;
+  const [vt, setVt] = useState(m ? 0 : lastT);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<Speed>('normal');
+  const vtRef = useRef(vt);
+
+  // Commentary lines, written once in ledger order so the wording is stable.
+  const lines = useMemo<Line[]>(() => {
+    if (!m) return [];
+    const rng = new Rng(Number(row.seed) + 7);
+    const out: Line[] = [];
+    for (const e of m.events) {
+      if (e.importance < 1 && !KEY.includes(e.kind)) continue;
+      const raw = describe(m, e, rng);
+      if (!raw) continue;
+      const [lead, tail] = raw.split('|||');
+      const t = e.t ?? 0;
+      out.push({ at: e.shot ? t - 1.2 : t, end: e.tEnd ?? t, lead: noEmoji(lead), tail: tail && noEmoji(tail), e });
+    }
+    return out;
+  }, [m, row.seed]);
+
+  // Cumulative open-play possession per frame.
+  const poss = useMemo(() => {
+    const c = new Float32Array(frames.length * 2);
+    let a = 0, b = 0;
+    frames.forEach((f, i) => {
+      if (f[5] !== 3) { if (f[6] === 0) a++; else b++; }
+      c[2 * i] = a; c[2 * i + 1] = b;
+    });
+    return c;
+  }, [frames]);
+
+  // Last frame at or before t.
+  const frameIndex = useCallback((t: number) => {
+    let lo = 0, hi = frames.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (frames[mid][0] <= t) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  }, [frames]);
+
+  const moment = useCallback((t: number) => {
+    if (!m) return 0;
+    let lvl = 0;
+    for (const e of m.events) {
+      const et = e.t ?? 0;
+      if (et > t + 6) break;
+      const end = (e.tEnd ?? et) + 2.5;
+      if (end < t) continue;
+      const imp = e.kind === 'possession' ? 0 : e.kind === 'corner' ? 1 : e.shot ? Math.max(2, e.importance) : e.importance;
+      if (t >= et - (e.shot ? 5 : 2.5)) lvl = Math.max(lvl, imp >= 2 ? 2 : imp >= 1 ? 1 : 0);
+    }
+    return lvl;
+  }, [m]);
+
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0, last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const sp = SPEEDS[speed];
+      const t = vtRef.current;
+      const lvl = moment(t);
+      const dead = frames[frameIndex(t)]?.[5] === 3;
+      const rate = lvl >= 2 ? sp.hl : lvl === 1 ? sp.mid : sp.base * (dead ? 3 : 1);
+      const next = Math.min(lastT, t + dt * rate);
+      vtRef.current = next;
+      setVt(next);
+      if (next >= lastT) { setPlaying(false); return; }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, speed, moment, frames, frameIndex, lastT]);
+
+  const done = vt >= lastT;
+  const started = vt > 0;
+  function skip() { vtRef.current = lastT; setVt(lastT); setPlaying(false); }
+  function restart() { vtRef.current = 0; setVt(0); setPlaying(true); }
+
+  // ----- what is on screen at vt -----
+  const events = m?.events ?? [];
+  const seen = (e: MatchEvent) => (e.tEnd ?? e.t ?? 0) <= vt;
+  const goals = m ? events.filter((e) => e.kind === 'goal' && seen(e)) : [];
+  const score = m ? [goals.filter((g) => g.team === 0).length, goals.filter((g) => g.team === 1).length] : [row.home_score, row.away_score];
+  const fi = frames.length ? frameIndex(vt) : 0;
+  const stats = m
+    ? ([0, 1] as const).map((t) => {
+        const own = events.filter((e) => e.team === t && seen(e));
+        const shots = own.filter((e) => e.shot);
+        const total = (poss[2 * fi] + poss[2 * fi + 1]) || 1;
+        return {
+          possession: Math.round((100 * poss[2 * fi + t]) / total),
+          shots: shots.length,
+          onTarget: shots.filter((e) => e.shot!.onTarget).length,
+          xg: Math.round(shots.reduce((s, e) => s + e.shot!.xg, 0) * 100) / 100,
+          corners: own.filter((e) => e.kind === 'corner').length,
+          fouls: own.filter((e) => e.kind === 'foul' || e.kind === 'penalty').length,
+        };
+      })
+    : [row.stats[0], row.stats[1]];
+  if (m && !started) { stats[0].possession = 50; stats[1].possession = 50; }
+
+  const ht = events.find((e) => e.kind === 'halftime');
+  const minute = frames.length ? frames[fi][7] : 90;
+  const second = ht ? vt > (ht.t ?? 0) : false;
+  const clockText = done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
+    : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
+  const big = playing && moment(vt) >= 2;
+  const feed = lines.filter((l) => l.at <= vt).reverse();
+  const shown = done && row.home_pens != null;
+
+  return (
+    <>
+      <section style={{ background: 'var(--ink)', color: 'var(--ground)', borderTop: '2px solid #3a3e40' }} aria-label="Score">
+        <div className="page" style={{ padding: '20px 24px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px 1fr', alignItems: 'center', gap: 24 }}>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 14, flexWrap: 'nowrap' }}>
+              <span className="px" style={{ fontSize: 26, textAlign: 'right' }}>{home.name}</span>
+              <Crest primary={home.primary_color} secondary={home.secondary_color} size={48} />
+            </div>
+            <div style={{ textAlign: 'center' }}>
+              <div className="px" style={{ fontSize: 56, lineHeight: 1 }} aria-live="polite">{score[0]} – {score[1]}</div>
+              <div className="px" style={{ fontSize: 22, color: done ? 'var(--gold)' : 'var(--red-l)', marginTop: 8 }}>{clockText}</div>
+              {shown && <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>{row.home_pens}–{row.away_pens} on penalties</div>}
+            </div>
+            <div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
+              <Crest primary={away.primary_color} secondary={away.secondary_color} size={48} />
+              <span className="px" style={{ fontSize: 26 }}>{away.name}</span>
+            </div>
+          </div>
+          {goals.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px 1fr', gap: 24, marginTop: 12, fontSize: 13 }}>
+              {[0, 1].map((t) => (
+                <div key={t} style={{ textAlign: t === 0 ? 'right' : 'left', gridColumn: t === 0 ? 1 : 3, color: 'var(--muted)' }}>
+                  {goals.filter((g) => g.team === t).map((g, i) => (
+                    <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: t === 0 ? 14 : 0, marginRight: t === 1 ? 14 : 0 }}>
+                      <Icon name="ball" size={10} /> {m?.byId.get(g.players[0])?.shortName} {clock(g)}
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <div className="page" style={{ paddingTop: 24 }}>
+        <div className="match-grid">
+          <aside className="match-stats stack" style={{ gap: 16 }}>
+            <section className="panel" aria-label="Match stats">
+              <div className="panel-head"><span className="lbl">Stats</span><span className="row" style={{ gap: 6 }}><Crest primary={home.primary_color} secondary={home.secondary_color} size={14} /><Crest primary={away.primary_color} secondary={away.secondary_color} size={14} /></span></div>
+              <div className="pad stack" style={{ gap: 14 }}>
+                {([
+                  ['Possession', 'possession', '%'], ['Shots', 'shots', ''], ['On target', 'onTarget', ''], ['xG', 'xg', ''], ['Corners', 'corners', ''], ['Fouls', 'fouls', ''],
+                ] as const).map(([label, k, unit]) => {
+                  const a = Number(stats[0][k] ?? 0), b = Number(stats[1][k] ?? 0);
+                  const share = a + b ? a / (a + b) : 0.5;
+                  return (
+                    <div key={k}>
+                      <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+                        <span className="px" style={{ fontSize: 17 }}>{k === 'xg' ? a.toFixed(2) : a}{unit}</span>
+                        <span className="lbl">{label}</span>
+                        <span className="px" style={{ fontSize: 17 }}>{k === 'xg' ? b.toFixed(2) : b}{unit}</span>
+                      </div>
+                      <div style={{ display: 'flex', height: 8, border: '2px solid var(--ink)', borderRadius: 2, overflow: 'hidden', marginTop: 4 }}>
+                        <span style={{ width: `${share * 100}%`, background: colours[0] }} />
+                        <span style={{ flex: 1, background: colours[1] }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+            {done && (
+              <section className="panel" aria-label="Player ratings">
+                <div className="panel-head"><span className="lbl">Top ratings</span><Icon name="star" /></div>
+                {[...row.player_lines].filter((l) => l.rating != null).sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 6).map((l) => {
+                  const c = l.team === 0 ? home : away;
+                  return (
+                    <div key={l.id} className="row" style={{ padding: '8px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
+                      <Crest primary={c.primary_color} secondary={c.secondary_color} size={16} />
+                      <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{l.name}</span>
+                      <span className="px" style={{ fontSize: 18, color: (l.rating ?? 0) >= 8 ? 'var(--pitch)' : 'var(--ink)' }}>{l.rating?.toFixed(1)}</span>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+          </aside>
+
+          <div className="stack" style={{ gap: 14 }}>
+            <div style={{ position: 'relative', border: '2px solid var(--ink)', borderRadius: 4, overflow: 'hidden', boxShadow: '4px 4px 0 var(--ink)' }}>
+              {m ? <Pitch m={m} vt={vt} fi={fi} colours={colours} /> : (
+                <div className="empty" style={{ margin: 16 }}>{home.name} {row.home_score} – {row.away_score} {away.name}</div>
+              )}
+              {big && (
+                <div style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', background: 'var(--red)', color: 'var(--on-red)', border: '2px solid var(--ink)', borderRadius: 4, padding: '6px 14px', boxShadow: '3px 3px 0 var(--ink)' }}>
+                  <span className="px" style={{ fontSize: 18 }}>Big chance</span>
+                </div>
+              )}
+              {goals.length > 0 && !done && (
+                <div key={goals.length} className="goal-flash">
+                  <span className="px" style={{ fontSize: 96, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>GOAL</span>
+                </div>
+              )}
+            </div>
+            {m && (
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <div className="row">
+                  {done ? (
+                    <button className="btn dark" onClick={restart}><Icon name="play" /> Watch again</button>
+                  ) : (
+                    <button className="btn primary" onClick={() => setPlaying(!playing)}>
+                      <Icon name={playing ? 'pause' : 'play'} /> {playing ? 'Pause' : started ? 'Resume' : 'Kick off'}
+                    </button>
+                  )}
+                  <div className="seg" role="group" aria-label="Speed">
+                    {(['slow', 'normal', 'fast'] as const).map((s) => (
+                      <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)}>{s[0].toUpperCase() + s.slice(1)}</button>
+                    ))}
+                  </div>
+                </div>
+                {!done && <button className="btn" onClick={skip}><Icon name="skip" /> Skip to result</button>}
+              </div>
+            )}
+          </div>
+
+          <section className="panel" aria-label="Commentary">
+            <div className="panel-head"><span className="lbl">Commentary</span><span className="lbl" style={{ color: 'var(--ink)' }}>{stageLabel(fixture)}</span></div>
+            {feed.length ? (
+              <ol className="feed">
+                {feed.map((l, i) => {
+                  const ended = l.end <= vt;
+                  const goal = l.e.kind === 'goal' && ended;
+                  return (
+                    <li key={feed.length - i} className={goal ? 'goal' : KEY.includes(l.e.kind) ? 'key' : l.e.importance >= 2 ? 'big' : undefined}>
+                      <span className="m">{clock(l.e)}</span>
+                      <span>{l.lead}{l.tail && ended ? ` ${l.tail}` : ''}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>}
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Pitch({ m, vt, fi, colours }: { m: SpatialMatch; vt: number; fi: number; colours: string[] }) {
+  const F = m.frames;
+  const a = F[fi], b = F[Math.min(F.length - 1, fi + 1)];
+  const k = b[0] > a[0] ? Math.max(0, Math.min(1, (vt - a[0]) / (b[0] - a[0]))) : 0;
+  const lerp = (i: number) => a[i] + (b[i] - a[i]) * k;
+  const bx = lerp(1), by = lerp(2), bz = lerp(3);
+  const owner = a[5] === 0 ? a[4] : -1;
+  const stripes = Array.from({ length: 10 }, (_, i) => <rect key={i} x={i * 10.5} y={0} width={10.5} height={68} fill={i % 2 ? '#13563B' : '#1F7350'} />);
+  return (
+    <svg viewBox="-3 -3 111 74" style={{ display: 'block', width: '100%', background: '#13563B' }} role="img" aria-label="Pitch">
+      {stripes}
+      <g stroke="#FFF7E8" strokeOpacity=".6" strokeWidth=".3" fill="none">
+        <rect x={0} y={0} width={105} height={68} />
+        <line x1={52.5} y1={0} x2={52.5} y2={68} />
+        <circle cx={52.5} cy={34} r={9.15} />
+        <rect x={0} y={13.84} width={16.5} height={40.32} /><rect x={88.5} y={13.84} width={16.5} height={40.32} />
+        <rect x={0} y={24.84} width={5.5} height={18.32} /><rect x={99.5} y={24.84} width={5.5} height={18.32} />
+        <path d="M16.5 26.7a9.15 9.15 0 0 1 0 14.6M88.5 26.7a9.15 9.15 0 0 0 0 14.6" />
+      </g>
+      <rect x={-1.2} y={30.34} width={1.2} height={7.32} fill="#FFF7E8" /><rect x={105} y={30.34} width={1.2} height={7.32} fill="#FFF7E8" />
+      {m.roster.map((id, i) => {
+        const x0 = a[FRAME_HEAD + 2 * i];
+        if (Number.isNaN(x0)) return null;
+        let x1 = b[FRAME_HEAD + 2 * i], y1 = b[FRAME_HEAD + 2 * i + 1];
+        const y0 = a[FRAME_HEAD + 2 * i + 1];
+        if (Number.isNaN(x1)) { x1 = x0; y1 = y0; }
+        const x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k;
+        const p = m.byId.get(id)!;
+        const team = m.states.get(id)!.team;
+        const gk = p.roles[0] === 'GK';
+        return (
+          <g key={id} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
+            {owner === i && <circle r={2.6} fill="none" stroke="#E9A426" strokeWidth={0.5} />}
+            <circle r={1.8} fill={gk ? (team === 0 ? '#E9A426' : '#22201C') : colours[team]} stroke="#22201C" strokeWidth={0.35} />
+            <text y={0.62} textAnchor="middle" fontSize={1.7} fontWeight={700} fill={gk && team === 0 ? '#22201C' : '#FFF7E8'} style={{ fontFamily: 'var(--px)' }}>{p.number ?? ''}</text>
+            <text y={3.9} textAnchor="middle" fontSize={1.4} fill="#FFF7E8" opacity={0.9} style={{ fontFamily: 'var(--ui)' }}>{p.shortName}</text>
+          </g>
+        );
+      })}
+      <g transform={`translate(${bx.toFixed(2)} ${by.toFixed(2)})`}>
+        <ellipse rx={1.1} ry={0.5} cy={1} fill="#0005" opacity={Math.max(0.25, 1 - bz * 0.08)} />
+        <circle cy={-bz * 0.45} r={0.95 + bz * 0.04} fill="#FFF7E8" stroke="#22201C" strokeWidth={0.25} />
+      </g>
+    </svg>
+  );
+}

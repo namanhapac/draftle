@@ -1,0 +1,64 @@
+// Shapes the game room reads from Supabase, plus small shared helpers.
+import type { Player } from '@/lib/engine/types';
+
+export interface Game {
+  id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished';
+  host_id: string; lobby_code: string; min_players: number; max_players: number; squad_size: number; budget_m: number;
+  draft_type: string; pick_seconds: number; pick_no: number; pick_deadline: string | null;
+}
+export interface Club {
+  id: string; name: string; short_code: string; owner_id: string; draft_position: number | null; budget_left_m: number;
+  primary_color: string; secondary_color: string; home_ground: string | null; formation: string; starting_xi: string[]; bench: string[];
+  mentality: string; tactics: Record<string, string> | null;
+}
+export interface Pick { id: number; club_id: string; footballer_id: string; pick_no: number; price_m: number; auto: boolean }
+export interface Footballer { id: string; name: string; short_name: string; nation: string; roles: string[]; price_m: number; club: string | null; overall: number | null; position: string | null }
+export interface Fixture {
+  id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null;
+  stage: 'league' | 'group' | 'semi' | 'final'; group_label: string | null; home_pens: number | null; away_pens: number | null; winner_club_id: string | null;
+}
+export interface SquadPlayer { id: string; name: string; short_name: string; nation: string; roles: string[]; attrs: Player['attrs']; overall: number | null; kit_number: number | null }
+
+export const CLUB_COLUMNS =
+  'id, name, short_code, owner_id, draft_position, budget_left_m, primary_color, secondary_color, home_ground, formation, starting_xi, bench, mentality, tactics';
+export const FIXTURE_COLUMNS =
+  'id, matchday, home_club_id, away_club_id, status, home_score, away_score, stage, group_label, home_pens, away_pens, winner_club_id';
+
+/** Which draft position picks at overall pick p (snake order). */
+export const snake = (p: number, n: number) => (Math.floor(p / n) % 2 === 0 ? p % n : n - 1 - (p % n));
+
+export const MODE_LABEL = { league: 'League', tournament: 'Tournament', quick: 'Quick game' } as const;
+
+export interface TableRow { club: Club; p: number; w: number; d: number; l: number; gf: number; ga: number; pts: number; form: ('W' | 'D' | 'L')[] }
+
+/** League or group table from played league/group fixtures. */
+export function tableFor(members: Club[], fixtures: Fixture[], group: string | null): TableRow[] {
+  return members
+    .map((c) => {
+      const row: TableRow = { club: c, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0, form: [] };
+      for (const f of fixtures) {
+        if (f.status !== 'played' || (f.stage !== 'league' && f.stage !== 'group') || f.group_label !== group) continue;
+        if (f.home_club_id !== c.id && f.away_club_id !== c.id) continue;
+        const home = f.home_club_id === c.id;
+        const gf = (home ? f.home_score : f.away_score) ?? 0;
+        const ga = (home ? f.away_score : f.home_score) ?? 0;
+        row.p++; row.gf += gf; row.ga += ga;
+        if (gf > ga) { row.w++; row.pts += 3; row.form.push('W'); } else if (gf === ga) { row.d++; row.pts += 1; row.form.push('D'); } else { row.l++; row.form.push('L'); }
+      }
+      row.form = row.form.slice(-5);
+      return row;
+    })
+    .sort((a, b) => b.pts - a.pts || b.gf - b.ga - (a.gf - a.ga) || b.gf - a.gf || (a.club.draft_position ?? 0) - (b.club.draft_position ?? 0));
+}
+
+export function tablesFor(clubs: Club[], fixtures: Fixture[]) {
+  const groups = [...new Set(fixtures.filter((f) => f.stage === 'group').map((f) => f.group_label as string))].sort();
+  if (!groups.length) return [{ title: 'Table', rows: tableFor(clubs, fixtures, null) }];
+  return groups.map((g) => ({
+    title: `Group ${g}`,
+    rows: tableFor(clubs.filter((c) => fixtures.some((f) => f.group_label === g && (f.home_club_id === c.id || f.away_club_id === c.id))), fixtures, g),
+  }));
+}
+
+export const stageLabel = (f: Fixture) =>
+  f.stage === 'final' ? 'Final' : f.stage === 'semi' ? 'Semi-final' : f.stage === 'group' ? `Group ${f.group_label} · MD ${f.matchday}` : `Matchday ${f.matchday}`;

@@ -1,0 +1,307 @@
+'use client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Crest, Icon, lineOf, PlayerFace, PosTag } from '@/components/ui';
+import { portraitUrl } from '@/lib/portraits';
+import { snake, type Club, type Footballer, type Game, type Pick } from './types';
+
+type Line = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
+const LINES: Line[] = ['ALL', 'GK', 'DEF', 'MID', 'FWD'];
+
+interface Props { game: Game; clubs: Club[]; picks: Pick[]; pool: Footballer[] }
+
+function useClock(deadline: string | null) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, []);
+  return deadline ? Math.max(0, Math.ceil((new Date(deadline).getTime() - now) / 1000)) : null;
+}
+
+export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { userId: string; call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void> }) {
+  const n = clubs.length;
+  const total = n * game.squad_size;
+  const byPos = useMemo(() => new Map(clubs.map((c) => [c.draft_position, c])), [clubs]);
+  const onClock = byPos.get(snake(game.pick_no, n));
+  const myClub = clubs.find((c) => c.owner_id === userId);
+  const myTurn = onClock?.owner_id === userId;
+  const secondsLeft = useClock(game.pick_deadline);
+
+  const [line, setLine] = useState<Line>('ALL');
+  const [q, setQ] = useState('');
+  const [fits, setFits] = useState(false);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const taken = useMemo(() => new Set(picks.map((p) => p.footballer_id)), [picks]);
+  const available = useMemo(() => pool.filter((f) => !taken.has(f.id)), [pool, taken]);
+  const byId = useMemo(() => new Map(pool.map((f) => [f.id, f])), [pool]);
+  const myPicks = picks.filter((p) => p.club_id === myClub?.id);
+
+  // Mirrors the server rule: after a pick you must still afford the cheapest players for your remaining slots.
+  const reserve = useMemo(() => {
+    const slotsAfter = Math.max(0, game.squad_size - myPicks.length - 1);
+    const cheap = available.map((f) => f.price_m).sort((a, b) => a - b);
+    return cheap.slice(0, slotsAfter).reduce((s, v) => s + v, 0);
+  }, [available, game.squad_size, myPicks.length]);
+  const canAfford = (f: Footballer) => !!myClub && f.price_m <= myClub.budget_left_m - reserve;
+
+  // When the clock runs out, any manager's page asks the server to auto pick.
+  const asked = useRef(-1);
+  useEffect(() => {
+    if (secondsLeft !== 0 || asked.current === game.pick_no) return;
+    asked.current = game.pick_no;
+    call('auto_pick', { p_game_id: game.id }, true);
+  }, [secondsLeft, call, game.id, game.pick_no]);
+
+  const needle = q.trim().toLowerCase();
+  const rows = available
+    .filter((f) => line === 'ALL' || lineOf(f.roles[0]) === line)
+    .filter((f) => !needle || `${f.name} ${f.club ?? ''} ${f.nation}`.toLowerCase().includes(needle))
+    .filter((f) => !fits || canAfford(f))
+    .slice(0, 80);
+  const sel = (selId && !taken.has(selId) ? byId.get(selId) : undefined) ?? rows[0];
+
+  async function pick(f: Footballer) {
+    setBusy(true);
+    await call('make_pick', { p_game_id: game.id, p_footballer_id: f.id });
+    setBusy(false);
+  }
+
+  const upcoming = Array.from({ length: Math.min(12, total - game.pick_no) }, (_, i) => game.pick_no + i);
+  const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+  for (const p of myPicks) {
+    const f = byId.get(p.footballer_id);
+    if (f) counts[lineOf(f.roles[0])]++;
+  }
+  const spent = myClub ? game.budget_m - myClub.budget_left_m : 0;
+
+  return (
+    <>
+      <div style={{ background: 'var(--ground-2)', borderBottom: '2px solid var(--ink)', overflowX: 'auto' }}>
+        <ol aria-label="Pick order" style={{ display: 'flex', gap: 8, listStyle: 'none', margin: 0, padding: '12px 24px' }}>
+          {upcoming.map((p) => {
+            const c = byPos.get(snake(p, n));
+            const now = p === game.pick_no;
+            return (
+              <li key={p} style={{
+                display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 4, flexShrink: 0,
+                border: '2px solid var(--ink)', background: now ? 'var(--red)' : c?.owner_id === userId ? 'var(--card)' : 'var(--ground)',
+                color: now ? 'var(--on-red)' : 'var(--ink)', boxShadow: now ? '3px 3px 0 var(--ink)' : 'none',
+              }}>
+                <span className="mono" style={{ fontSize: 11, opacity: 0.8 }}>{p + 1}</span>
+                {c && <Crest primary={c.primary_color} secondary={c.secondary_color} size={18} />}
+                <span className="px" style={{ fontSize: 15 }}>{c?.short_code}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+
+      <div className="page" style={{ paddingTop: 24 }}>
+        <div className="grid-main">
+          <div className="stack" style={{ gap: 16 }}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <h1 className="title" style={{ fontSize: 36 }}>Round {Math.floor(game.pick_no / n) + 1}</h1>
+              <span className="lbl">Pick {game.pick_no + 1} of {total}</span>
+            </div>
+            <div className="row">
+              <div className="seg" role="group" aria-label="Position">
+                {LINES.map((l) => (
+                  <button key={l} aria-pressed={line === l} onClick={() => setLine(l)}>{l === 'ALL' ? 'All' : l}</button>
+                ))}
+              </div>
+              <label className="input" style={{ flex: 1, minWidth: 200 }}>
+                <Icon name="search" />
+                <span className="sr-only">Search players</span>
+                <input placeholder="Player, club or nation" value={q} onChange={(e) => setQ(e.target.value)} />
+              </label>
+              <button className="btn" aria-pressed={fits} onClick={() => setFits(!fits)} style={fits ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>
+                <Icon name={fits ? 'check' : 'bolt'} /> Fits budget
+              </button>
+            </div>
+
+            <div className="panel" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 230px)', minHeight: 420 }}>
+              <table className="t sticky">
+                <thead>
+                  <tr><th>Player</th><th>Pos</th><th className="num">OVR</th><th className="num">Price</th><th aria-label="Pick" /></tr>
+                </thead>
+                <tbody>
+                  {rows.map((f) => {
+                    const afford = canAfford(f);
+                    return (
+                      <tr key={f.id} onClick={() => setSelId(f.id)} style={{ cursor: 'pointer', background: sel?.id === f.id ? 'var(--ground-2)' : undefined }}>
+                        <td>
+                          <div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
+                            <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={32} />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700 }}>{f.name}</div>
+                              <div className="muted" style={{ fontSize: 12 }}>{f.club ?? 'Free agent'} · {f.nation}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td><PosTag role={f.roles[0]} /> <span className="mono muted" style={{ fontSize: 11 }}>{f.roles[0]}</span></td>
+                        <td className="num">{f.overall}</td>
+                        <td className="num" style={{ color: afford || !myTurn ? undefined : 'var(--red)' }}>{f.price_m}M</td>
+                        <td style={{ width: 90 }}>
+                          {myTurn && (
+                            <button className="btn primary small" disabled={!afford || busy} onClick={(e) => { e.stopPropagation(); pick(f); }}>
+                              <Icon name="plus" size={12} /> Pick
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!rows.length && <tr><td colSpan={5}><div className="empty">No players match</div></td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <aside className="stack" style={{ gap: 20, position: 'sticky', top: 16 }}>
+            <section className="panel dark pad" aria-live="polite">
+              <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+                <div className="row" style={{ flexWrap: 'nowrap' }}>
+                  {onClock && <Crest primary={onClock.primary_color} secondary={onClock.secondary_color} size={34} />}
+                  <div>
+                    <div className="lbl" style={{ color: 'var(--muted)' }}>{myTurn ? 'Your pick' : 'On the clock'}</div>
+                    <div style={{ fontWeight: 700 }}>{onClock?.name}</div>
+                  </div>
+                </div>
+                <div className="px" style={{ fontSize: 44, color: secondsLeft !== null && secondsLeft <= 10 ? 'var(--red-l)' : 'var(--ground)' }}>
+                  {secondsLeft ?? '–'}
+                </div>
+              </div>
+              <div className="bar" style={{ marginTop: 14, borderColor: 'var(--ground)', background: '#3a3e40' }}>
+                <span style={{ width: `${secondsLeft === null ? 0 : (100 * secondsLeft) / game.pick_seconds}%`, background: secondsLeft !== null && secondsLeft <= 10 ? 'var(--red-l)' : 'var(--gold)' }} />
+              </div>
+            </section>
+
+            {sel && (
+              <section className="panel shadow" aria-label="Selected player">
+                <div className="row" style={{ padding: 18, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+                  <PlayerFace id={sel.id} name={sel.name} role={sel.roles[0]} portrait={portraitUrl(sel.id)} size={72} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="px" style={{ fontSize: 22, lineHeight: 1.1 }}>{sel.name}</div>
+                    <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{sel.club ?? 'Free agent'} · {sel.nation}</div>
+                    <div className="row" style={{ marginTop: 8, gap: 6 }}>
+                      {sel.roles.map((r) => <span key={r} className="tag line">{r}</span>)}
+                    </div>
+                  </div>
+                </div>
+                <div className="row" style={{ borderTop: '2px solid var(--ink)', gap: 0, flexWrap: 'nowrap' }}>
+                  <div style={{ flex: 1, padding: '10px 18px', borderRight: '2px solid var(--ink)' }}>
+                    <div className="lbl">OVR</div><div className="px" style={{ fontSize: 26 }}>{sel.overall}</div>
+                  </div>
+                  <div style={{ flex: 1, padding: '10px 18px' }}>
+                    <div className="lbl">Price</div><div className="px" style={{ fontSize: 26 }}>{sel.price_m}M</div>
+                  </div>
+                </div>
+                {myTurn && (
+                  <div style={{ padding: 14, borderTop: '2px solid var(--ink)' }}>
+                    <button className="btn primary full" disabled={!canAfford(sel) || busy} onClick={() => pick(sel)}>
+                      <Icon name="plus" /> {canAfford(sel) ? `Draft ${sel.short_name}` : 'Over budget'}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {myClub && (
+              <section className="panel" aria-label="Your club">
+                <div className="panel-head">
+                  <div className="row" style={{ flexWrap: 'nowrap' }}>
+                    <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} size={22} />
+                    <span style={{ fontWeight: 700 }}>{myClub.name}</span>
+                  </div>
+                  <span className="mono" style={{ fontSize: 12 }}>{myPicks.length}/{game.squad_size}</span>
+                </div>
+                <div className="pad stack" style={{ gap: 14 }}>
+                  <div>
+                    <div className="row" style={{ justifyContent: 'space-between' }}>
+                      <span className="lbl">Budget left</span>
+                      <span className="px" style={{ fontSize: 20 }}>{myClub.budget_left_m}M</span>
+                    </div>
+                    <div className="bar" style={{ marginTop: 6 }}><span style={{ width: `${(100 * spent) / game.budget_m}%`, background: 'var(--red)' }} /></div>
+                  </div>
+                  <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                    {(['GK', 'DEF', 'MID', 'FWD'] as const).map((l) => (
+                      <div key={l} style={{ flex: 1, textAlign: 'center', border: '2px solid var(--ink)', borderRadius: 4, padding: '6px 0' }}>
+                        <span className={`tag ${l}`}>{l}</span>
+                        <div className="px" style={{ fontSize: 20, marginTop: 4 }}>{counts[l]}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {myPicks.length > 0 && (
+                  <ol style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '2px solid var(--ink)', maxHeight: 260, overflowY: 'auto' }}>
+                    {[...myPicks].reverse().map((p) => {
+                      const f = byId.get(p.footballer_id);
+                      return (
+                        <li key={p.id} className="row" style={{ padding: '8px 18px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap', gap: 10 }}>
+                          {f && <PosTag role={f.roles[0]} />}
+                          <span style={{ flex: 1, fontWeight: 600 }}>{f?.name ?? p.footballer_id}</span>
+                          {p.auto && <Icon name="bot" size={12} label="Auto pick" />}
+                          <span className="mono" style={{ fontSize: 12 }}>{p.price_m}M</span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </section>
+            )}
+          </aside>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** After the draft: every pick in order, round by round. */
+export function DraftBoard({ clubs, picks, pool }: Props) {
+  const byId = useMemo(() => new Map(pool.map((f) => [f.id, f])), [pool]);
+  const order = [...clubs].sort((a, b) => (a.draft_position ?? 0) - (b.draft_position ?? 0));
+  const n = clubs.length || 1;
+  const rounds = Math.ceil(picks.length / n);
+  const at = new Map(picks.map((p) => [p.pick_no, p]));
+  return (
+    <div className="page">
+      <h1 className="title" style={{ marginBottom: 20 }}>Draft board</h1>
+      <div className="panel" style={{ overflowX: 'auto' }}>
+        <table className="t" style={{ minWidth: 180 * n }}>
+          <thead>
+            <tr>
+              <th style={{ width: 48 }}>Rd</th>
+              {order.map((c) => (
+                <th key={c.id}><span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}><Crest primary={c.primary_color} secondary={c.secondary_color} size={16} />{c.short_code}</span></th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Array.from({ length: rounds }, (_, r) => (
+              <tr key={r}>
+                <td className="mono">{r + 1}</td>
+                {order.map((c) => {
+                  const p = at.get(r * n + (r % 2 === 0 ? c.draft_position ?? 0 : n - 1 - (c.draft_position ?? 0)));
+                  const f = p && byId.get(p.footballer_id);
+                  return (
+                    <td key={c.id}>
+                      {p && (
+                        <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                          {f && <PosTag role={f.roles[0]} />}
+                          <span style={{ fontWeight: 600, fontSize: 13 }}>{f?.short_name ?? p.footballer_id}</span>
+                          <span className="mono muted" style={{ fontSize: 11, marginLeft: 'auto' }}>{p.price_m}M</span>
+                        </div>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
