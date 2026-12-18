@@ -1,12 +1,12 @@
 import type { Metadata } from 'next';
 import { CONTACT_EMAIL, LegalPage } from '@/components/legal';
 
-export const metadata: Metadata = { title: 'Privacy Policy · DRAFTLE' };
+export const metadata: Metadata = { title: 'Privacy Policy · DRAF-TLE' };
 
 export default function Privacy() {
   return (
     <LegalPage title="Privacy Policy">
-      <p>DRAFTLE is a multiplayer football draft game at www.draf-tle.com. This policy explains what we collect when you use it, why, and who handles it for us.</p>
+      <p>DRAF-TLE is a multiplayer football draft game at www.draf-tle.com. This policy explains what we collect when you use it, why, and who handles it for us.</p>
 
       <h2>What we collect</h2>
       <ul>
@@ -46,7 +46,7 @@ export default function Privacy() {
       <p>You can change your display name and favourite team, and sign out at any time. You can ask us for a copy of your data, to correct it, or to delete your account.{CONTACT_EMAIL ? <> Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</> : null}</p>
 
       <h2>Children</h2>
-      <p>DRAFTLE is not meant for children under 13, and we do not knowingly collect their data.</p>
+      <p>DRAF-TLE is not meant for children under 13, and we do not knowingly collect their data.</p>
 
       <h2>Changes</h2>
       <p>If we change this policy, we will update the date above. For important changes, we will tell signed-in users in the app.</p>

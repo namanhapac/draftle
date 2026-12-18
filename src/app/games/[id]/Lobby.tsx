@@ -16,7 +16,7 @@ export function Lobby({ game, clubs, managers, userId, onStart }: { game: Game; 
     setTimeout(() => setCopied(null), 1600);
   }
   async function share() {
-    if (navigator.share) await navigator.share({ title: game.name, text: `Join ${game.name} on DRAFTLE`, url: link }).catch(() => {});
+    if (navigator.share) await navigator.share({ title: game.name, text: `Join ${game.name} on DRAF-TLE`, url: link }).catch(() => {});
     else copy(link, 'Invite link copied');
   }
 

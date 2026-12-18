@@ -24,7 +24,7 @@ export function LegalPage({ title, children }: { title: string; children: React.
 export function SiteFooter() {
   return (
     <footer className="row" style={{ justifyContent: 'center', gap: 24, padding: '16px 24px', borderTop: '2px solid var(--ink)', background: 'var(--ground-2)' }}>
-      <span className="lbl">© 2026 DRAFTLE</span>
+      <span className="lbl">© 2026 DRAF-TLE</span>
       <Link href="/privacy" className="lbl" style={{ color: 'var(--ink)' }}>Privacy</Link>
       <Link href="/terms" className="lbl" style={{ color: 'var(--ink)' }}>Terms</Link>
     </footer>

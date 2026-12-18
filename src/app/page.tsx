@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { Icon, Sprite } from '@/components/ui';
+import { Icon, Logo, Sprite } from '@/components/ui';
 import { SiteFooter } from '@/components/legal';
 
 // Landing: an open sticker album. Left page holds the logo and the ways in,
@@ -39,8 +39,7 @@ function Pack() {
   return (
     <div className="pack" aria-hidden="true">
       <div className="pack-foil">
-        <Sprite src="logo.png" w={60} h={60} />
-        <span className="px">DRAFTLE</span>
+        <Logo size={11} />
         <span className="pack-x">x5</span>
       </div>
     </div>
@@ -76,10 +75,7 @@ export default function Landing() {
           <section className="album-left">
             <div className="album-head">
               <span className="album-stamp">Season 26/27</span>
-              <h1 className="album-mark">
-                <Sprite src="logo.png" w={120} h={120} />
-                <span className="px">DRAFTLE</span>
-              </h1>
+              <div className="album-mark"><Logo as="h1" /></div>
               <p className="px album-line">Draft the stars. Fill the album. Beat your mates.</p>
             </div>
             <nav className="album-actions" aria-label="Get started">

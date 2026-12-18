@@ -8,9 +8,8 @@ const silkscreen = Silkscreen({ subsets: ['latin'], weight: ['400', '700'], vari
 const jetbrains = JetBrains_Mono({ subsets: ['latin'], weight: ['500', '700'], variable: '--font-jetbrains' });
 
 export const metadata: Metadata = {
-  title: 'DRAFTLE',
+  title: 'DRAF-TLE',
   description: 'Draft real footballers with your friends and play the season.',
-  icons: { icon: '/sprites/logo.png' },
 };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {

@@ -98,11 +98,22 @@ export function Sprite({ src, w, h, alt = '', style }: { src: string; w: number;
   return <img src={src.startsWith('/') ? src : `/sprites/${src}`} width={w} height={h} alt={alt} aria-hidden={alt ? undefined : true} className="px-img" style={{ width: w, height: h, flexShrink: 0, ...style }} />;
 }
 
-export function Wordmark({ size = 26, dark = false }: { size?: number; dark?: boolean }) {
+/** The only approved logo use: ball + DRAF-TLE on a charcoal plate. The ball sits level with the cap height.
+ *  Pass a pixel size, or leave it out to scale with the parent's font-size. */
+export function Logo({ size, as: Tag = 'span', className }: { size?: number; as?: 'span' | 'h1'; className?: string }) {
+  const u = (k: number) => (size ? `${Math.round(size * k)}px` : `${k}em`);
   return (
-    <Link href="/" style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'none', color: dark ? 'var(--ground)' : 'var(--ink)' }}>
-      <Sprite src="logo.png" w={Math.round(size * 1.15)} h={Math.round(size * 1.15)} />
-      <span className="px" style={{ fontSize: size, letterSpacing: '.02em' }}>DRAFTLE</span>
+    <Tag className={className} style={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: u(0.35), padding: `${u(0.3)} ${u(0.45)}`, margin: 0, background: 'var(--ink)', color: 'var(--card)', borderRadius: 4, lineHeight: 1, fontSize: size ?? 'inherit' }}>
+      <Sprite src="/brand/ball.png" w={30} h={30} style={{ width: u(0.9), height: u(0.9) }} />
+      <span className="px" style={{ fontSize: '1em', letterSpacing: '.02em', lineHeight: 1 }}>DRAF-TLE</span>
+    </Tag>
+  );
+}
+
+export function Wordmark({ size = 26 }: { size?: number; dark?: boolean }) {
+  return (
+    <Link href="/" aria-label="DRAF-TLE home" style={{ display: 'inline-flex', textDecoration: 'none' }}>
+      <Logo size={size} />
     </Link>
   );
 }
