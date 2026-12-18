@@ -42,7 +42,7 @@ export function Squads({ game, clubs, picks, pool, managers, userId }: { game: G
         </div>
         <div className="row" style={{ gap: 24 }}>
           <div><div className="lbl">Players</div><div className="px" style={{ fontSize: 24 }}>{rows.length}/{game.squad_size}</div></div>
-          <div><div className="lbl">Budget left</div><div className="px" style={{ fontSize: 24 }}>{club.budget_left_m}M</div></div>
+          <div><div className="lbl">Budget left</div><div className="px" style={{ fontSize: 24 }}>£{club.budget_left_m}M</div></div>
         </div>
       </div>
       <div className="panel" style={{ overflow: 'hidden' }}>
@@ -62,7 +62,7 @@ export function Squads({ game, clubs, picks, pool, managers, userId }: { game: G
                 </td>
                 <td>{f && <PosTag role={f.roles[0]} />}</td>
                 <td className="num">{f?.overall}</td>
-                <td className="num">{p.price_m}M</td>
+                <td className="num">£{p.price_m}M</td>
                 <td className="num mono" style={{ fontSize: 13 }}>{p.pick_no + 1}</td>
               </tr>
             ))}

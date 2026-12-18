@@ -80,7 +80,7 @@ export default function NewGame() {
   const [name, setName] = useState('DRAF-TLE game');
   const [mode, setMode] = useState<Mode>('league');
   const [players, setPlayers] = useState(4);
-  const [budget, setBudget] = useState(200);
+  const [budget, setBudget] = useState(400);
   const [customBudget, setCustomBudget] = useState(false);
   const [squad, setSquad] = useState(18);
   const [timer, setTimer] = useState(45);
@@ -214,14 +214,14 @@ export default function NewGame() {
                 <SettingRow label="Budget">
                   <div className="stack" style={{ gap: 10 }}>
                     <div className="seg" role="group" aria-label="Budget">
-                      {[150, 200, 250].map((v) => (
-                        <button key={v} type="button" aria-pressed={!customBudget && budget === v} onClick={() => { setCustomBudget(false); setBudget(v); }}>{v}M</button>
+                      {[300, 400, 500].map((v) => (
+                        <button key={v} type="button" aria-pressed={!customBudget && budget === v} onClick={() => { setCustomBudget(false); setBudget(v); }}>£{v}M</button>
                       ))}
                       <button type="button" aria-pressed={customBudget} onClick={() => setCustomBudget(true)}>Custom</button>
                     </div>
                     {customBudget && (
                       <div className="input" style={{ maxWidth: 220 }}>
-                        <input type="number" aria-label="Custom budget in millions" className="mono" min={50} max={10000} step={10} value={budget}
+                        <input type="number" aria-label="Custom budget in millions of pounds" className="mono" min={50} max={10000} step={10} value={budget}
                           onChange={(e) => setBudget(Math.round(Number(e.target.value) || 0))}
                           onBlur={() => setBudget((b) => Math.min(10000, Math.max(50, b)))} />
                         <span className="mono muted">M</span>
@@ -286,7 +286,7 @@ export default function NewGame() {
               </div>
             </div>
             <div className="ng-stats">
-              {([[days, 'Matchdays'], [fixtures, 'Fixtures'], [picks, 'Picks'], [`${budget}M`, 'Budget'], [squad, 'Squad'], [`${draftMins}m`, 'Draft max']] as const).map(([v, l], i) => (
+              {([[days, 'Matchdays'], [fixtures, 'Fixtures'], [picks, 'Picks'], [`£${budget}M`, 'Budget'], [squad, 'Squad'], [`${draftMins}m`, 'Draft max']] as const).map(([v, l], i) => (
                 <div key={l} className="stack" style={{ gap: 4, padding: '12px 16px', borderLeft: i % 3 ? '2px dashed var(--ground-3)' : 0, borderTop: '2px dashed var(--ground-3)' }}>
                   <span className="px" style={{ fontSize: 26, color: l === 'Budget' ? 'var(--red)' : 'var(--ink)' }}>{v}</span>
                   <span className="lbl" style={{ fontSize: 9 }}>{l}</span>

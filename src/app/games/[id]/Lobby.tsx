@@ -84,7 +84,7 @@ export function Lobby({ game, clubs, managers, userId, onStart, call }: {
             <div className="panel-head"><span className="lbl">Settings</span></div>
             {[
               ['Mode', MODE_LABEL[game.mode]],
-              ['Budget', `${game.budget_m}M`],
+              ['Budget', `£${game.budget_m}M`],
               ['Squad', `${game.squad_size} players`],
               ['Draft', 'Snake'],
               ['Pick timer', `${game.pick_seconds}s`],

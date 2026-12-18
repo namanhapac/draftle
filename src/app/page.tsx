@@ -9,14 +9,14 @@ import { SiteFooter } from '@/components/legal';
 // Landing: an open sticker album. Left page holds the logo and the ways in,
 // right page holds the stickers, with slot 9 filling from the pack on a loop.
 const STICKERS = [
-  { id: 'yamal', name: 'Yamal', price: 64, rot: -2 },
-  { id: 'mbappe', name: 'Mbappé', price: 71, rot: 1.5 },
-  { id: 'haaland', name: 'Haaland', price: 68, rot: -1 },
-  { id: 'messi', name: 'Messi', price: 38, rot: 2 },
-  { id: 'bellingham', name: 'Bellingham', price: 59, rot: -1.5 },
+  { id: 'yamal', name: 'Yamal', price: 174, rot: -2 },
+  { id: 'mbappe', name: 'Mbappé', price: 157, rot: 1.5 },
+  { id: 'haaland', name: 'Haaland', price: 174, rot: -1 },
+  { id: 'messi', name: 'Messi', price: 13, rot: 2 },
+  { id: 'bellingham', name: 'Bellingham', price: 113, rot: -1.5 },
   { id: 'kane', name: 'Kane', price: 52, rot: 1 },
-  { id: 'vandijk', name: 'Van Dijk', price: 33, rot: -2.5 },
-  { id: 'debruyne', name: 'De Bruyne', price: 30, rot: 1.5 },
+  { id: 'vandijk', name: 'Van Dijk', price: 13, rot: -2.5 },
+  { id: 'debruyne', name: 'De Bruyne', price: 7, rot: 1.5 },
 ];
 const PULLS = [STICKERS[0], STICKERS[2], STICKERS[3]];
 
@@ -29,7 +29,7 @@ function Sticker({ s, num, rot }: { s: (typeof STICKERS)[number]; num: number; r
       </div>
       <div className="stk-cap">
         <span className="px">{s.name}</span>
-        <span className="mono">{s.price}M</span>
+        <span className="mono">£{s.price}M</span>
       </div>
     </div>
   );

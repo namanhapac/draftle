@@ -133,7 +133,7 @@ function JoinForm() {
                 </div>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderBottom: '2px solid var(--ink)' }}>
-                {[['Budget', `${ready.budget_m}M`], ['Squad', ready.squad_size], ['Draft', ready.draft_type], ['Seats', `${ready.clubs.length} / ${ready.max_players}`]].map(([k, v], i) => (
+                {[['Budget', `£${ready.budget_m}M`], ['Squad', ready.squad_size], ['Draft', ready.draft_type], ['Seats', `${ready.clubs.length} / ${ready.max_players}`]].map(([k, v], i) => (
                   <div key={k} style={{ padding: '12px 14px', borderRight: i < 3 ? '2px solid var(--ground-2)' : 0 }}>
                     <div className="lbl" style={{ fontSize: 10 }}>{k}</div>
                     <div className="px" style={{ fontSize: 20, textTransform: 'capitalize' }}>{v}</div>
