@@ -6,7 +6,8 @@ import { useEffect, useRef } from 'react';
 // floodlight pulse) a few times a second. Regions are in the scene's own pixels.
 export type Rect = [x: number, y: number, w: number, h: number];
 export type SceneConfig = {
-  src: string;
+  frames: string[]; // same scene with redrawn background lines; cycled for a hand-drawn "boil"
+  boil: number; // frames between background swaps
   mask: string; // white = foreground figures, kept out of background effects
   width: number;
   height: number;
@@ -30,6 +31,7 @@ export function LiveScene({ scene, className }: { scene: SceneConfig; className?
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
     const { width: W, height: H } = scene;
+    let bases: ImageData[] = [];
     let base: ImageData | null = null;
     let fg: Uint8Array | null = null;
     let raf = 0;
@@ -56,7 +58,7 @@ export function LiveScene({ scene, className }: { scene: SceneConfig; className?
       });
     }
 
-    Promise.all([load(scene.src), load(scene.mask)]).then(([im, mk]) => {
+    Promise.all([load(scene.mask), ...scene.frames.map(load)]).then(([mk, ...ims]) => {
       const off = document.createElement('canvas');
       off.width = W;
       off.height = H;
@@ -65,9 +67,17 @@ export function LiveScene({ scene, className }: { scene: SceneConfig; className?
       const m = o.getImageData(0, 0, W, H).data;
       fg = new Uint8Array(W * H);
       for (let i = 0; i < W * H; i++) fg[i] = m[i * 4] > 128 ? 1 : 0;
-      o.clearRect(0, 0, W, H);
-      o.drawImage(im, 0, 0, W, H);
-      base = o.getImageData(0, 0, W, H);
+      bases = ims.map((im) => {
+        o.clearRect(0, 0, W, H);
+        o.drawImage(im, 0, 0, W, H);
+        return o.getImageData(0, 0, W, H);
+      });
+      // figures always come from the first frame so only the background boils
+      const f0 = bases[0].data;
+      for (const b of bases.slice(1)) for (let i = 0; i < W * H; i++) if (fg![i]) {
+        b.data[i * 4] = f0[i * 4]; b.data[i * 4 + 1] = f0[i * 4 + 1]; b.data[i * 4 + 2] = f0[i * 4 + 2];
+      }
+      base = bases[0];
       draw(0);
       if (!still) raf = requestAnimationFrame(loop);
     });
@@ -89,7 +99,8 @@ export function LiveScene({ scene, className }: { scene: SceneConfig; className?
     }
 
     function draw(f: number) {
-      if (!base || !fg) return;
+      if (!bases.length || !fg) return;
+      base = bases[Math.floor(f / scene.boil) % bases.length];
       const out = new ImageData(new Uint8ClampedArray(base.data), W, H);
       const d = out.data;
       const src = base.data;
@@ -124,7 +135,7 @@ export function LiveScene({ scene, className }: { scene: SceneConfig; className?
       }
 
       // crowd: camera flashes
-      if (Math.random() < 0.9) for (let n = 0; n < 3; n++) {
+      if (scene.crowd.length) for (let n = 0; n < 3; n++) {
         const r = scene.crowd[(Math.random() * scene.crowd.length) | 0];
         flashes.push({ x: r[0] + Math.random() * r[2], y: r[1] + Math.random() * r[3], life: 2 });
       }

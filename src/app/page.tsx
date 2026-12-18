@@ -9,20 +9,21 @@ import { LiveScene, type SceneConfig } from '@/components/LiveScene';
 
 // Landing: a full-screen living pixel scene with the actions in a side rail.
 const HERO: SceneConfig = {
-  src: '/scene/hero.png',
+  frames: ['/scene/hero-0.png', '/scene/hero-1.png', '/scene/hero-2.png'],
+  boil: 3,
   mask: '/scene/hero-mask.png',
-  width: 320,
-  height: 180,
+  width: 400,
+  height: 300,
   hair: [
-    { rect: [104, 14, 34, 22], amp: 2 },
-    { rect: [225, 64, 28, 14], amp: 1 },
+    { rect: [62, 20, 122, 40], amp: 2 },
+    { rect: [290, 30, 98, 40], amp: 1 },
   ],
-  crowd: [[0, 40, 100, 90], [140, 40, 90, 50], [250, 40, 70, 90]],
-  lights: [[60, 0, 50, 26], [200, 0, 50, 26], [0, 0, 32, 12], [278, 0, 42, 12]],
-  debris: [{ x: 92, y: 150, dir: -1 }, { x: 128, y: 146, dir: 1 }, { x: 250, y: 150, dir: 1 }],
-  streakRows: [10, 150],
+  crowd: [],
+  lights: [],
+  debris: [],
+  streakRows: [8, 292],
   ink: '#22201C',
-  palette: ['#F6EEDC', '#FFF1C2', '#E9A426', '#F5C95A'],
+  palette: ['#F6EEDC', '#2E4C78', '#22201C', '#C42E24'],
 };
 
 export default function Landing() {
