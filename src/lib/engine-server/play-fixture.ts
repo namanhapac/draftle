@@ -3,6 +3,7 @@ import type { createAdminClient } from '@/lib/supabase/admin';
 import { buildSheet, type ClubRow, type FootballerRow } from './sheet.ts';
 import { ENGINE_VERSION, newSeed, simulate } from './run.ts';
 import { shootout } from './penalties.ts';
+import type { TeamSheet } from '../engine/types.ts';
 
 type Admin = ReturnType<typeof createAdminClient>;
 export interface FixtureRef { id: string; game_id: string; matchday: number; home_club_id: string; away_club_id: string; stage: string }
@@ -40,34 +41,13 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
   if (!claimed) return { ok: false, status: 409, error: 'This match is already being played' };
 
   try {
-    const sheets = await Promise.all(
-      [fixture.home_club_id, fixture.away_club_id].map(async (clubId) => {
-        const { data: club, error } = await admin
-          .from('clubs')
-          .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics, philosophy')
-          .eq('id', clubId)
-          .single();
-        if (error) throw error;
-        const { data: picks, error: e2 } = await admin
-          .from('draft_picks')
-          .select('footballers (id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number)')
-          .eq('club_id', clubId);
-        if (e2) throw e2;
-        const squad = (picks ?? []).map((p) => p.footballers as unknown as FootballerRow);
-        return buildSheet(club as ClubRow, squad);
-      }),
-    );
+    const sheets = await loadSheets(admin, fixture);
 
     const seed = newSeed();
     const result = simulate(sheets[0], sheets[1], seed);
     const [hs, as] = result.score;
     const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
     const pens = knockout && hs === as ? shootout(sheets[0], sheets[1], seed) : null;
-    const winner =
-      hs > as || (pens && pens.score[0] > pens.score[1]) ? fixture.home_club_id
-      : as > hs || (pens && pens.score[1] > pens.score[0]) ? fixture.away_club_id
-      : null;
-
     const match = {
       fixture_id: id,
       game_id: fixture.game_id,
@@ -85,22 +65,7 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
     };
     const { error: insErr } = await admin.from('matches').insert(match);
     if (insErr) throw insErr;
-    await admin
-      .from('fixtures')
-      .update({
-        status: 'played',
-        home_score: hs,
-        away_score: as,
-        home_pens: pens?.score[0] ?? null,
-        away_pens: pens?.score[1] ?? null,
-        winner_club_id: winner,
-        played_at: new Date().toISOString(),
-      })
-      .eq('id', id);
-
-    // round complete: create the next knockout round, or end the game
-    const { error: advErr } = await admin.rpc('advance_game', { p_game_id: fixture.game_id });
-    if (advErr) console.error('advance_game failed', advErr);
+    await finishFixture(admin, fixture, match);
 
     return { ok: true, match };
   } catch (err) {
@@ -108,6 +73,44 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
     console.error('match failed', err);
     return { ok: false, status: 500, error: 'The match could not be simulated' };
   }
+}
+
+/** Both clubs' team sheets as they stand now (lineup, tactics, squad). */
+export async function loadSheets(admin: Admin, fixture: Pick<FixtureRef, 'home_club_id' | 'away_club_id'>): Promise<[TeamSheet, TeamSheet]> {
+  const sheets = await Promise.all(
+    [fixture.home_club_id, fixture.away_club_id].map(async (clubId) => {
+      const { data: club, error } = await admin
+        .from('clubs')
+        .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics, philosophy')
+        .eq('id', clubId)
+        .single();
+      if (error) throw error;
+      const { data: picks, error: e2 } = await admin
+        .from('draft_picks')
+        .select('footballers (id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number)')
+        .eq('club_id', clubId);
+      if (e2) throw e2;
+      const squad = (picks ?? []).map((p) => p.footballers as unknown as FootballerRow);
+      return buildSheet(club as ClubRow, squad);
+    }),
+  );
+  return [sheets[0], sheets[1]];
+}
+
+/** Marks a fixture played from its stored match, then moves the game on. */
+export async function finishFixture(admin: Admin, fixture: FixtureRef, match: { home_score: number; away_score: number; home_pens: number | null; away_pens: number | null }) {
+  const { home_score: hs, away_score: as, home_pens: hp, away_pens: ap } = match;
+  const winner =
+    hs > as || (hp != null && ap != null && hp > ap) ? fixture.home_club_id
+    : as > hs || (hp != null && ap != null && ap > hp) ? fixture.away_club_id
+    : null;
+  await admin
+    .from('fixtures')
+    .update({ status: 'played', home_score: hs, away_score: as, home_pens: hp, away_pens: ap, winner_club_id: winner, played_at: new Date().toISOString() })
+    .eq('id', fixture.id);
+  // round complete: create the next knockout round, or end the game
+  const { error: advErr } = await admin.rpc('advance_game', { p_game_id: fixture.game_id });
+  if (advErr) console.error('advance_game failed', advErr);
 }
 
 /**

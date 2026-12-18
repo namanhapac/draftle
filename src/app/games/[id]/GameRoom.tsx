@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon, Wordmark, type IconName } from '@/components/ui';
-import { CLUB_COLUMNS, FIXTURE_COLUMNS, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
+import { CLUB_COLUMNS, FIXTURE_COLUMNS, LIVE_LITE, type LiveLite, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
 import { asLook, shortName } from '@/lib/kit';
 import { Lobby } from './Lobby';
 import { DraftRoom, DraftBoard } from './Draft';
@@ -66,18 +66,21 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const [pool, setPool] = useState<Footballer[]>([]);
   const [managers, setManagers] = useState<Map<string, Manager>>(new Map());
   const [matches, setMatches] = useState<MatchLines[]>([]);
+  const [lives, setLives] = useState<LiveLite[]>([]);
   const [squad, setSquad] = useState<SquadPlayer[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
   const router = useRouter();
 
   const load = useCallback(async () => {
-    const [g, c, p, f] = await Promise.all([
+    const [g, c, p, f, lv] = await Promise.all([
       supabase.from('games').select('*').eq('id', gameId).maybeSingle(),
       supabase.from('clubs').select(CLUB_COLUMNS).eq('game_id', gameId),
       supabase.from('draft_picks').select('id, club_id, footballer_id, pick_no, price_m, auto').eq('game_id', gameId).order('pick_no'),
       supabase.from('fixtures').select(FIXTURE_COLUMNS).eq('game_id', gameId).order('matchday'),
+      supabase.from('live_matches').select(LIVE_LITE).eq('game_id', gameId),
     ]);
+    setLives((lv.data ?? []) as LiveLite[]);
     if (g.error || !g.data) return setErr('Game not found, or you are not in it.');
     setGame(g.data as Game);
     setClubs((c.data ?? []) as Club[]);
@@ -125,6 +128,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clubs', filter: `game_id=eq.${gameId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'draft_picks', filter: `game_id=eq.${gameId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'fixtures', filter: `game_id=eq.${gameId}` }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'live_matches', filter: `game_id=eq.${gameId}` }, load)
       .subscribe();
     return () => {
       supabase.removeChannel(ch);
@@ -160,6 +164,23 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     if (!botsDue) return;
     fetch(`/api/games/${gameId}/play-bots`, { method: 'POST' }).then(() => load(), () => {});
   }, [botsDue, gameId, load]);
+
+  // When my match kicks off (both managers confirmed), take me to it.
+  const myClubId = myClub?.id;
+  useEffect(() => {
+    if (!myClubId) return;
+    const kick = lives.find((l) => l.phase === 'first_half' && Date.now() - Date.parse(l.phase_at) < 30_000
+      && fixtures.some((f) => f.id === l.fixture_id && (f.home_club_id === myClubId || f.away_club_id === myClubId)));
+    if (kick) router.push(`/games/${gameId}/match/${kick.fixture_id}`);
+  }, [lives, fixtures, myClubId, gameId, router]);
+
+  async function kickOff(fixtureId: string) {
+    setErr(null);
+    const res = await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ready' }) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return setErr(body.error ?? 'Could not kick off');
+    router.push(`/games/${gameId}/match/${fixtureId}`);
+  }
 
   useEffect(() => {
     if (!err || !game) return;
@@ -216,10 +237,10 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
           : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
       )}
       {(game.status === 'in_season' || game.status === 'finished') && current === 'hub' && (
-        <Hub game={game} clubs={clubs} fixtures={fixtures} matches={matches} myClub={myClub} squadSize={squad.length} onTab={setTab} />
+        <Hub game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} squadSize={squad.length} onTab={setTab} onKickOff={kickOff} />
       )}
       {(game.status === 'in_season' || game.status === 'finished') && current === 'table' && (
-        <TablesAndFixtures game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} />
+        <TablesAndFixtures game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />
       )}
     </>
   );

@@ -24,6 +24,9 @@ export async function POST(_req: Request, ctx: RouteContext<'/api/fixtures/[id]/
   if (!fixture) return NextResponse.json({ error: 'Fixture not found' }, { status: 404 });
 
   const admin = createAdminClient();
+  // matches with a person in charge are played live (see ../live)
+  const { data: humans } = await admin.from('clubs').select('id').in('id', [fixture.home_club_id, fixture.away_club_id]).eq('is_bot', false).not('owner_id', 'is', null);
+  if (humans?.length && fixture.status !== 'played') return NextResponse.json({ error: 'This match is played live: both managers kick off from the match page' }, { status: 409 });
   // bot vs bot fixtures from earlier matchdays never block a human's match
   await playBotFixtures(admin, fixture.game_id);
   const res = await playFixture(admin, fixture);

@@ -2,10 +2,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { SpatialMatch, FRAME_HEAD } from '@/lib/engine/spatial';
+import { type SpatialMatch, FRAME_HEAD } from '@/lib/engine/spatial';
 import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, type Speed } from '@/lib/engine/pacing';
+import { LIVE_COLUMNS, runLive, type HalftimeChanges, type LiveRow } from '@/lib/engine-server/live';
+import { shortName } from '@/lib/kit';
+import { Halftime, Lineups, makeTimeline, Pregame, useLiveVt, useServerOffset, useWatchers, Watchers, type Watcher } from './live';
 import { ENGINE_VERSION } from '@/lib/engine-server/run';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
 import { Crest, Icon, Wordmark } from '@/components/ui';
@@ -18,6 +21,7 @@ import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, type Club, type Fixture } fr
 export interface MatchRow {
   seed: number; engine_version: string; home_sheet: TeamSheet; away_sheet: TeamSheet;
   home_score: number; away_score: number; home_pens: number | null; away_pens: number | null;
+  ht_changes?: HalftimeChanges | null;
   stats: [Stat, Stat] & { shootout?: unknown }; player_lines: { id: string; name: string; team: 0 | 1; goals: number; assists: number; rating: number | null; minutes: number }[];
 }
 interface Stat { shots: number; onTarget: number; xg: number; corners: number; fouls: number; possession: number; yellows: number }
@@ -32,106 +36,204 @@ function hexDist(a: string, b: string) {
   return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
 }
 
-export function Viewer({ gameId, fixtureId }: { gameId: string; fixtureId: string }) {
+export function Viewer({ gameId, fixtureId, userId }: { gameId: string; fixtureId: string; userId: string }) {
   const supabase = useMemo(() => createClient(), []);
   const [fixture, setFixture] = useState<Fixture | null>(null);
   const [clubs, setClubs] = useState<[Club, Club] | null>(null);
   const [row, setRow] = useState<MatchRow | null>(null);
+  const [live, setLive] = useState<LiveRow | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [kicking, setKicking] = useState(false);
-  const [m, setM] = useState<SpatialMatch | null>(null);
-  const [replayable, setReplayable] = useState(true);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [myName, setMyName] = useState<string | null>(null);
+  const offset = useServerOffset();
 
-  useEffect(() => {
-    (async () => {
-      const { data: f } = await supabase.from('fixtures').select(FIXTURE_COLUMNS).eq('id', fixtureId).maybeSingle();
-      if (!f) return setErr('Match not found, or you are not in this game.');
-      setFixture(f as Fixture);
-      const { data: cs } = await supabase.from('clubs').select(CLUB_COLUMNS).in('id', [f.home_club_id, f.away_club_id]);
-      const h = cs?.find((c) => c.id === f.home_club_id);
-      const a = cs?.find((c) => c.id === f.away_club_id);
-      if (h && a) setClubs([h as Club, a as Club]);
-      if (f.status === 'played') {
-        const { data } = await supabase.from('matches').select('*').eq('fixture_id', fixtureId).maybeSingle();
-        if (data) setRow(data as MatchRow);
-      }
-    })();
+  const load = useCallback(async () => {
+    const { data: f } = await supabase.from('fixtures').select(FIXTURE_COLUMNS).eq('id', fixtureId).maybeSingle();
+    if (!f) return setErr('Match not found, or you are not in this game.');
+    setFixture(f as Fixture);
+    const [{ data: cs }, { data: lv }] = await Promise.all([
+      supabase.from('clubs').select(CLUB_COLUMNS).in('id', [f.home_club_id, f.away_club_id]),
+      supabase.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', fixtureId).maybeSingle(),
+    ]);
+    const h = cs?.find((c) => c.id === f.home_club_id);
+    const a = cs?.find((c) => c.id === f.away_club_id);
+    if (h && a) setClubs([h as Club, a as Club]);
+    setLive((lv as LiveRow | null) ?? null);
+    if (f.status === 'played') {
+      const { data } = await supabase.from('matches').select('*').eq('fixture_id', fixtureId).maybeSingle();
+      if (data) setRow(data as MatchRow);
+    }
+    setLoaded(true);
   }, [supabase, fixtureId]);
 
-  // Rebuild every frame from the stored seed and sheets.
   useEffect(() => {
-    if (!row) return;
-    const t = setTimeout(() => {
-      if (row.engine_version !== ENGINE_VERSION) return setReplayable(false);
-      const sim = new SpatialMatch(structuredClone(row.home_sheet), structuredClone(row.away_sheet), { seed: Number(row.seed), homeAdvantage: true, autoSubs: true }).run();
-      if (sim.score[0] !== row.home_score || sim.score[1] !== row.away_score) return setReplayable(false);
-      setM(sim);
-    }, 30);
-    return () => clearTimeout(t);
-  }, [row]);
+    // load() only sets state after its queries resolve
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    load();
+    supabase.from('profiles').select('display_name').eq('id', userId).maybeSingle().then(({ data }) => setMyName(shortName(data?.display_name ?? 'Manager')));
+    const ch = supabase
+      .channel(`match:${fixtureId}`)
+      // re-read the row: Realtime leaves out big unchanged columns (the team sheets)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'live_matches', filter: `fixture_id=eq.${fixtureId}` }, async () => {
+        const { data } = await supabase.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', fixtureId).maybeSingle();
+        if (data) setLive(data as LiveRow);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'fixtures', filter: `id=eq.${fixtureId}` }, load)
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [supabase, fixtureId, userId, load]);
 
-  async function kickOff() {
-    setKicking(true);
-    setErr(null);
-    const res = await fetch(`/api/fixtures/${fixtureId}/play`, { method: 'POST' });
-    const body = await res.json();
-    setKicking(false);
-    if (!res.ok) return setErr(body.error ?? 'The match could not be played');
-    setFixture((f) => (f ? { ...f, status: 'played' } : f));
-    setRow(body.match as MatchRow);
-  }
+  const mySide: 'home' | 'away' | null = clubs ? (clubs[0].owner_id === userId ? 'home' : clubs[1].owner_id === userId ? 'away' : null) : null;
+  const me = useMemo<Watcher | null>(() => (myName ? { uid: userId, name: myName, role: mySide ?? 'spectator' } : null), [userId, myName, mySide]);
+  const watchers = useWatchers(supabase, fixtureId, me);
+
+  const act = useCallback(async (action: string, extra: Record<string, unknown> = {}, quiet = false) => {
+    if (!quiet) { setBusy(true); setActionErr(null); }
+    const res = await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) });
+    const body = await res.json().catch(() => ({}));
+    if (!quiet) { setBusy(false); if (!res.ok) setActionErr(body.error ?? 'Something went wrong'); }
+    return res.ok;
+  }, [fixtureId]);
 
   const appbar = (
     <header className="appbar">
       <Wordmark size={20} dark />
       <span className="sep" />
       <Link href={`/games/${gameId}`} className="row" style={{ gap: 8, fontWeight: 700 }}><Icon name="back" /> Back to game</Link>
+      {live && ['first_half', 'halftime', 'second_half'].includes(live.phase) && <span className="tag" style={{ marginLeft: 'auto', background: 'var(--red)' }}>Live</span>}
     </header>
   );
 
   if (err && !fixture) return <>{appbar}<div className="narrow"><div className="empty">{err}</div></div></>;
-  if (!fixture || !clubs) return <>{appbar}<div className="page"><span className="lbl">Loading</span></div></>;
+  if (!loaded || !fixture || !clubs) return <>{appbar}<div className="page"><span className="lbl">Loading</span></div></>;
+
+  const phase = live?.phase;
+  const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
+
+  if (inPlay && live?.seed != null) {
+    return <>{appbar}<LiveMatch live={live} clubs={clubs} fixture={fixture} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} /></>;
+  }
 
   if (fixture.status !== 'played') {
-    const [h, a] = clubs;
+    const myClub = mySide === 'home' ? clubs[0] : mySide === 'away' ? clubs[1] : null;
     return (
       <>
         {appbar}
-        <div className="narrow" style={{ maxWidth: 640, textAlign: 'center' }}>
-          <span className="lbl">{stageLabel(fixture)}</span>
-          <div className="row" style={{ justifyContent: 'center', gap: 32, margin: '28px 0 36px', flexWrap: 'nowrap' }}>
-            {[h, a].map((c, i) => (
-              <div key={c.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, width: 180, order: i * 2 }}>
-                <Crest primary={c.primary_color} secondary={c.secondary_color} size={88} />
-                <span className="px" style={{ fontSize: 22 }}>{c.name}</span>
-              </div>
-            ))}
-            <span className="px" style={{ fontSize: 40, color: 'var(--red)', order: 1 }}>VS</span>
+        <div className="page" style={{ maxWidth: 980 }}>
+          <div style={{ textAlign: 'center', marginBottom: 24 }}><span className="lbl">{stageLabel(fixture)}</span></div>
+          <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) 280px' }}>
+            <Pregame clubs={clubs} live={live} mySide={mySide} myLineupSet={(myClub?.starting_xi?.length ?? 0) === 11} busy={busy || fixture.status === 'playing'}
+              onReady={() => act('ready')} onUnready={() => act('unready')} err={actionErr} />
+            <Watchers list={watchers} clubs={clubs} />
           </div>
-          <button className="btn primary large" onClick={kickOff} disabled={kicking || fixture.status === 'playing'}>
-            <Icon name="ball" /> {kicking ? 'Simulating' : 'Kick off'}
-          </button>
-          {err && <p className="err" style={{ marginTop: 16 }}>{err}</p>}
         </div>
       </>
     );
   }
 
-  if (!row || (replayable && !m)) return <>{appbar}<div className="page"><span className="lbl">Loading match</span></div></>;
-  return <>{appbar}<Playback m={m} row={row} clubs={clubs} fixture={fixture} /></>;
+  if (!row) return <>{appbar}<div className="page"><span className="lbl">Loading match</span></div></>;
+  return <>{appbar}<Replay row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done'} watchers={watchers} /></>;
 }
 
-export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; row: MatchRow; clubs: [Club, Club]; fixture: Fixture }) {
+/** A played match, rebuilt from its seed, sheets and half-time changes. */
+function Replay({ row, clubs, fixture, atEnd, watchers }: { row: MatchRow; clubs: [Club, Club]; fixture: Fixture; atEnd: boolean; watchers: Watcher[] }) {
+  const [m, setM] = useState<SpatialMatch | null>(null);
+  const [replayable, setReplayable] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (row.engine_version !== ENGINE_VERSION) return setReplayable(false);
+      const sim = runLive(row.home_sheet, row.away_sheet, Number(row.seed), row.ht_changes);
+      if (sim.score[0] !== row.home_score || sim.score[1] !== row.away_score) return setReplayable(false);
+      setM(sim);
+    }, 30);
+    return () => clearTimeout(t);
+  }, [row]);
+  if (replayable && !m) return <div className="page"><span className="lbl">Loading match</span></div>;
+  return <Playback key={m ? 'sim' : 'none'} m={m} row={row} clubs={clubs} fixture={fixture} startAtEnd={atEnd} watchers={watchers} />;
+}
+
+/** The match as it happens: same moment on every screen. */
+function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, actionErr }: {
+  live: LiveRow; clubs: [Club, Club]; fixture: Fixture; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
+  act: (a: string, extra?: Record<string, unknown>, quiet?: boolean) => Promise<boolean>; busy: boolean; actionErr: string | null;
+}) {
+  const second = live.phase === 'second_half';
+  const changesKey = second ? JSON.stringify(live.ht_changes ?? {}) : '';
+  const [sims, setSims] = useState<{ key: string; m: SpatialMatch; ht: SpatialMatch | null } | null>(null);
+  const key = `${live.seed}:${second}:${changesKey}:${live.phase === 'halftime'}`;
+  useEffect(() => {
+    const t = setTimeout(() => {
+      // first half: the match as if nobody changes anything (it paces the half); second half: with the changes
+      const m = runLive(live.home_sheet!, live.away_sheet!, Number(live.seed), second ? JSON.parse(changesKey) : null);
+      const ht = live.phase === 'halftime' ? runLive(live.home_sheet!, live.away_sheet!, Number(live.seed), null, true) : null;
+      setSims({ key, m, ht });
+    }, 20);
+    return () => clearTimeout(t);
+    // key covers every input
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const m = sims?.m ?? null;
+  const frames = useMemo(() => m?.frames ?? [], [m]);
+  const pacing = useMemo(() => (m ? buildPacing(m.events, frames) : null), [m, frames]);
+  const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing) : null), [frames, pacing]);
+  const htT = m?.events.find((e) => e.kind === 'halftime')?.t ?? 0;
+  const lastT = frames.length ? frames[frames.length - 1][0] : 0;
+  const { vt, countdown } = useLiveVt(sims ? live : null, timeline, htT, lastT, offset);
+
+  // the first screen to reach the whistle tells the server
+  const told = useRef('');
+  useEffect(() => {
+    if (!m) return;
+    const tag = `${live.phase}:${live.fixture_id}`;
+    if (told.current === tag) return;
+    if (live.phase === 'first_half' && vt >= htT && htT > 0) { told.current = tag; act('halftime', {}, true); }
+    if (live.phase === 'second_half' && vt >= lastT && lastT > 0) {
+      told.current = tag;
+      act('finish', {}, true).then((ok) => { if (!ok) setTimeout(() => { told.current = ''; }, 4000); });
+    }
+  }, [m, vt, htT, lastT, live.phase, live.fixture_id, act]);
+
+  if (!m || !sims || sims.key !== key) return <div className="page"><span className="lbl">Loading match</span></div>;
+  const row: MatchRow = {
+    seed: Number(live.seed), engine_version: ENGINE_VERSION, home_sheet: live.home_sheet!, away_sheet: live.away_sheet!,
+    home_score: 0, away_score: 0, home_pens: null, away_pens: null, stats: [{}, {}] as unknown as MatchRow['stats'], player_lines: [],
+  };
+  return (
+    <Playback m={m} row={row} clubs={clubs} fixture={fixture} watchers={watchers}
+      live={{
+        vt, countdown, speed: live.speed, halftime: live.phase === 'halftime',
+        onSpeed: mySide ? (s) => act('speed', { speed: s, vt }, true) : undefined,
+        panel: live.phase === 'halftime'
+          ? <Halftime ht={sims.ht} live={live} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
+          : null,
+      }} />
+  );
+}
+
+export interface LiveControl {
+  vt: number; countdown: number | null; speed: Speed; halftime: boolean;
+  /** Only the two managers get this. */
+  onSpeed?: (s: Speed) => void;
+  panel: React.ReactNode;
+}
+
+export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }: {
+  m: SpatialMatch | null; row: MatchRow; clubs: [Club, Club]; fixture: Fixture; startAtEnd?: boolean; watchers: Watcher[]; live?: LiveControl;
+}) {
   const [home, away] = clubs;
   const awayColour = hexDist(home.primary_color, away.primary_color) < 120 ? away.secondary_color : away.primary_color;
   const colours = [home.primary_color, awayColour];
 
   const frames = useMemo(() => m?.frames ?? [], [m]);
   const lastT = frames.length ? frames[frames.length - 1][0] : 0;
-  const [vt, setVt] = useState(m ? 0 : lastT);
+  const [ownVt, setVt] = useState(m && !startAtEnd ? 0 : lastT);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<Speed>('normal');
-  const vtRef = useRef(vt);
+  const [ownSpeed, setSpeed] = useState<Speed>('normal');
+  const vtRef = useRef(ownVt);
+  const vt = live ? live.vt : ownVt;
+  const speed = live ? live.speed : ownSpeed;
 
   // Commentary lines, written once in ledger order so the wording is stable.
   const lines = useMemo<Line[]>(() => {
@@ -198,7 +300,7 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
   }, [playing, speed, pacing, frameIndex, lastT, htT]);
 
   const done = vt >= lastT;
-  const started = vt > 0;
+  const started = vt > 0 || (!!live && live.countdown == null);
   function skip() { holdRef.current = 0; vtRef.current = lastT; setVt(lastT); setPlaying(false); }
   function restart() { vtRef.current = 0; holdRef.current = 0; setVt(0); setPlaying(true); }
 
@@ -228,9 +330,9 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
   const ht = events.find((e) => e.kind === 'halftime');
   const minute = frames.length ? frames[fi][7] : 90;
   const second = ht ? vt > (ht.t ?? 0) : false;
-  const clockText = done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
+  const clockText = live?.countdown != null ? `Kick-off in ${live.countdown}` : live?.halftime ? 'Half-time' : done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
-  const big = playing && !!pacing && pacing.levels[fi] >= 2;
+  const big = (playing || (!!live && !live.halftime && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 2;
   const feed = lines.filter((l) => l.at <= vt).reverse();
   const shown = done && row.home_pens != null;
 
@@ -311,6 +413,7 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
                 })}
               </section>
             )}
+            <Watchers list={watchers} clubs={clubs} />
           </aside>
 
           <div className="stack" style={{ gap: 14 }}>
@@ -323,13 +426,29 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
                   <span className="px" style={{ fontSize: 18 }}>Big chance</span>
                 </div>
               )}
+              {(live?.countdown != null || live?.halftime) && (
+                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#22201C88' }}>
+                  <span className="px" style={{ fontSize: live.halftime ? 56 : 120, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>{live.halftime ? 'Half-time' : live.countdown}</span>
+                </div>
+              )}
               {goals.length > 0 && !done && (
                 <div key={goals.length} className="goal-flash">
                   <span className="px" style={{ fontSize: 96, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>GOAL</span>
                 </div>
               )}
             </div>
-            {m && (
+            {m && live && (
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <div className="seg" role="group" aria-label="Speed">
+                  {(['slow', 'normal', 'fast'] as const).map((s) => (
+                    <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
+                  ))}
+                </div>
+                <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can change the speed' : 'Live: the managers control the speed'}</span>
+              </div>
+            )}
+            {live?.panel}
+            {m && !live && (
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <div className="row">
                   {done ? (
@@ -350,7 +469,7 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
             )}
           </div>
 
-          <section className="panel" aria-label="Commentary">
+          <section className="panel match-feed" aria-label="Commentary">
             <div className="panel-head"><span className="lbl">Commentary</span><span className="lbl" style={{ color: 'var(--ink)' }}>{stageLabel(fixture)}</span></div>
             {feed.length ? (
               <ol className="feed">
@@ -368,6 +487,7 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
             ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>}
           </section>
         </div>
+        {m && <Lineups m={m} vt={vt} clubs={clubs} finalLines={done && !live ? row.player_lines : undefined} />}
       </div>
     </>
   );

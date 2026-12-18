@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { Crest, Icon, Sprite } from '@/components/ui';
-import { stageLabel, tablesFor, type Club, type Fixture, type Game, type TableRow } from './types';
+import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Game, type LiveLite, type TableRow } from './types';
 import type { MatchLines } from './GameRoom';
 
 const FORM_BG = { W: 'var(--pitch)', D: 'var(--ink-2)', L: 'var(--red)' } as const;
@@ -50,7 +50,7 @@ function Standings({ title, rows, myClub, compact }: { title: string; rows: Tabl
   );
 }
 
-export function FixtureRow({ game, f, clubs, next, myClub }: { game: Game; f: Fixture; clubs: Map<string, Club>; next?: number; myClub?: Club }) {
+export function FixtureRow({ game, f, clubs, next, myClub, live }: { game: Game; f: Fixture; clubs: Map<string, Club>; next?: number; myClub?: Club; live?: LiveLite }) {
   const h = clubs.get(f.home_club_id);
   const a = clubs.get(f.away_club_id);
   const played = f.status === 'played';
@@ -69,7 +69,7 @@ export function FixtureRow({ game, f, clubs, next, myClub }: { game: Game; f: Fi
             <span className="px" style={{ fontSize: 20 }}>{f.home_score} – {f.away_score}</span>
             {f.home_pens != null && <span className="mono muted" style={{ display: 'block', fontSize: 10 }}>{f.home_pens}–{f.away_pens} pens</span>}
           </>
-        ) : <span className="lbl">{f.status === 'playing' ? 'Live' : 'v'}</span>}
+        ) : <span className="lbl" style={isLive(live) ? { color: 'var(--red)' } : undefined}>{isLive(live) ? 'Live' : f.status === 'playing' ? 'Playing' : 'v'}</span>}
       </span>
       <span className="row" style={{ flex: 1, gap: 8, flexWrap: 'nowrap', minWidth: 0, fontWeight: won(f.away_club_id) ? 800 : 600 }}>
         {a && <Crest primary={a.primary_color} secondary={a.secondary_color} size={20} />}
@@ -77,7 +77,8 @@ export function FixtureRow({ game, f, clubs, next, myClub }: { game: Game; f: Fi
       </span>
       <span style={{ width: 96, textAlign: 'right', flexShrink: 0 }}>
         {played && <Link className="btn small" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch</Link>}
-        {playable && <Link className="btn primary small" href={`/games/${game.id}/match/${f.id}`}><Icon name="ball" size={12} /> Play</Link>}
+        {isLive(live) && <Link className="btn primary small" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch live</Link>}
+        {playable && !isLive(live) && <Link className="btn small" href={`/games/${game.id}/match/${f.id}`}><Icon name="ball" size={12} /> {mine ? 'Match' : 'Watch'}</Link>}
       </span>
     </div>
   );
@@ -92,9 +93,12 @@ function progressLabel(game: Game, fixtures: Fixture[]) {
   return `Matchday ${nextF.matchday} of ${days}`;
 }
 
-export function Hub({ game, clubs, fixtures, matches, myClub, squadSize, onTab }: {
-  game: Game; clubs: Club[]; fixtures: Fixture[]; matches: MatchLines[]; myClub?: Club; squadSize: number; onTab: (t: 'squad' | 'table') => void;
+export function Hub({ game, clubs, fixtures, matches, lives, myClub, squadSize, onTab, onKickOff }: {
+  game: Game; clubs: Club[]; fixtures: Fixture[]; matches: MatchLines[]; lives: LiveLite[]; myClub?: Club; squadSize: number;
+  onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>;
 }) {
+  const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
+  const liveNow = fixtures.find((f) => isLive(liveBy.get(f.id)));
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const tables = tablesFor(clubs, fixtures);
   const next = fixtures.find((f) => f.status !== 'played')?.matchday;
@@ -110,6 +114,7 @@ export function Hub({ game, clubs, fixtures, matches, myClub, squadSize, onTab }
   const scorers = new Map<string, { name: string; club?: Club; goals: number; assists: number }>();
   for (const m of matches) {
     const f = fixtureById.get(m.fixture_id);
+    if (f?.status !== 'played') continue; // a live match's goals count once it ends
     for (const l of m.player_lines ?? []) {
       if (!l.goals && !l.assists) continue;
       const club = f ? clubById.get(l.team === 0 ? f.home_club_id : f.away_club_id) : undefined;
@@ -132,6 +137,18 @@ export function Hub({ game, clubs, fixtures, matches, myClub, squadSize, onTab }
           </div>
         </section>
       )}
+      {liveNow && (() => {
+        const h = clubById.get(liveNow.home_club_id)!, a = clubById.get(liveNow.away_club_id)!;
+        return (
+          <section className="panel dark" style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '14px 20px', marginBottom: 24, flexWrap: 'wrap' }} aria-label="Live now">
+            <span className="tag" style={{ background: 'var(--red)' }}>Live now</span>
+            <Crest primary={h.primary_color} secondary={h.secondary_color} size={24} />
+            <span className="px" style={{ fontSize: 20 }}>{h.name} v {a.name}</span>
+            <Crest primary={a.primary_color} secondary={a.secondary_color} size={24} />
+            <Link className="btn primary small" style={{ marginLeft: 'auto' }} href={`/games/${game.id}/match/${liveNow.id}`}><Icon name="play" size={12} /> Watch live</Link>
+          </section>
+        );
+      })()}
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 20 }}>
         <h1 className="title">{game.name}</h1>
         <span className="tag" style={{ fontSize: 12, padding: '6px 10px' }}>{progressLabel(game, fixtures)}</span>
@@ -145,7 +162,7 @@ export function Hub({ game, clubs, fixtures, matches, myClub, squadSize, onTab }
                 <span className="lbl">{results[0].stage === 'group' ? `Matchday ${results[0].matchday}` : stageLabel(results[0])}</span>
                 <button className="btn ghost small" onClick={() => onTab('table')}><Icon name="list" size={12} /> All fixtures</button>
               </div>
-              {results.map((f) => <FixtureRow key={f.id} game={game} f={f} clubs={clubById} myClub={myClub} />)}
+              {results.map((f) => <FixtureRow key={f.id} game={game} f={f} clubs={clubById} myClub={myClub} live={liveBy.get(f.id)} />)}
             </section>
           )}
         </div>
@@ -155,6 +172,12 @@ export function Hub({ game, clubs, fixtures, matches, myClub, squadSize, onTab }
             const h = clubById.get(myNext.home_club_id)!;
             const a = clubById.get(myNext.away_club_id)!;
             const ready = myNext.matchday === next;
+            const lv = liveBy.get(myNext.id);
+            const home = myNext.home_club_id === myClub?.id;
+            const meReady = !!lv && (home ? lv.home_ready : lv.away_ready);
+            const themReady = !!lv && (home ? lv.away_ready : lv.home_ready);
+            const lineupSet = (myClub?.starting_xi?.length ?? 0) === 11;
+            const blocked = !!liveNow && liveNow.id !== myNext.id;
             return (
               <section className="panel dark" aria-label="Next match">
                 <div className="panel-head" style={{ borderColor: '#3a3e40' }}>
@@ -172,7 +195,18 @@ export function Hub({ game, clubs, fixtures, matches, myClub, squadSize, onTab }
                 </div>
                 <div className="stack" style={{ gap: 10, padding: '0 16px 16px' }}>
                   <button className="btn full" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" /> Set lineup</button>
-                  {ready && <Link className="btn primary full" href={`/games/${game.id}/match/${myNext.id}`}><Icon name="ball" /> Kick off</Link>}
+                  {ready && (isLive(lv) ? (
+                    <Link className="btn primary full" href={`/games/${game.id}/match/${myNext.id}`}><Icon name="play" /> Back to the match</Link>
+                  ) : meReady ? (
+                    <Link className="btn full" href={`/games/${game.id}/match/${myNext.id}`}><Icon name="clock" /> Waiting for the other manager</Link>
+                  ) : (
+                    <button className="btn primary full" disabled={!lineupSet || blocked} onClick={() => onKickOff(myNext.id)}>
+                      <Icon name="ball" /> {themReady ? 'Confirm kick-off' : 'Kick off'}
+                    </button>
+                  ))}
+                  {ready && themReady && !meReady && !isLive(lv) && <span style={{ fontSize: 13, color: 'var(--gold)', textAlign: 'center' }}>{clubById.get(home ? myNext.away_club_id : myNext.home_club_id)?.name} is ready to kick off</span>}
+                  {ready && !lineupSet && <span className="muted" style={{ fontSize: 13, textAlign: 'center' }}>Set your lineup to kick off</span>}
+                  {ready && blocked && <span className="muted" style={{ fontSize: 13, textAlign: 'center' }}>Another match is live. Kick off when it ends.</span>}
                 </div>
               </section>
             );
@@ -198,7 +232,8 @@ export function Hub({ game, clubs, fixtures, matches, myClub, squadSize, onTab }
   );
 }
 
-export function TablesAndFixtures({ game, clubs, fixtures, myClub }: { game: Game; clubs: Club[]; fixtures: Fixture[]; myClub?: Club }) {
+export function TablesAndFixtures({ game, clubs, fixtures, myClub, lives }: { game: Game; clubs: Club[]; fixtures: Fixture[]; myClub?: Club; lives: LiveLite[] }) {
+  const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const tables = tablesFor(clubs, fixtures);
   const next = fixtures.find((f) => f.status !== 'played')?.matchday;
@@ -215,7 +250,7 @@ export function TablesAndFixtures({ game, clubs, fixtures, myClub }: { game: Gam
             return (
               <section key={d} className="panel" aria-label={stageLabel(list[0])}>
                 <div className="panel-head" style={{ padding: '10px 16px' }}><span className="lbl">{stageLabel(list[0])}</span></div>
-                {list.map((f) => <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={next} myClub={myClub} />)}
+                {list.map((f) => <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={next} myClub={myClub} live={liveBy.get(f.id)} />)}
               </section>
             );
           })}

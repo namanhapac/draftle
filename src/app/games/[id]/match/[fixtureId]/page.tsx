@@ -9,7 +9,7 @@ const Loading = () => <div className="page"><span className="lbl">Loading</span>
 function Match() {
   const { id, fixtureId } = useParams<{ id: string; fixtureId: string }>();
   const userId = useRequireUser();
-  return userId ? <Viewer gameId={id} fixtureId={fixtureId} /> : <Loading />;
+  return userId ? <Viewer gameId={id} fixtureId={fixtureId} userId={userId} /> : <Loading />;
 }
 
 export default function MatchPage() {

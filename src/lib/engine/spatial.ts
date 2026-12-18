@@ -329,6 +329,15 @@ export class SpatialMatch {
     this.runUntil();
     return this;
   }
+  /** Simulate to the half-time whistle (the match can carry on after with run()). */
+  runToHalftime(): this {
+    while (!this.finished && this.half === 1) this.tick();
+    return this;
+  }
+  /** True once the first half is over. */
+  get pastHalftime() {
+    return this.half === 2;
+  }
 
   mentalityOf(team: 0 | 1): Mentality {
     return this.tactics[team].mentality;
