@@ -139,10 +139,76 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 }
 
 /* ---------- landing ---------- */
-.hero-cards { display: flex; align-items: center; justify-content: center; gap: 40px; flex-wrap: wrap; }
-.hero-card { display: flex; flex-direction: column; width: 320px; text-decoration: none; color: var(--ink); background: var(--card); border: 3px solid var(--ink); border-radius: 4px; overflow: hidden; transition: transform .12s; }
-.hero-card:hover { transform: translateY(-4px); color: var(--ink); }
-@media (max-width: 760px) { .hero-card { width: 260px; } .hero-vs { display: none !important; } }
+.landing { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 12px 24px 48px; }
+.landing-title { font-size: clamp(34px, 6vw, 64px); margin: 0; text-align: center; line-height: 1; }
+.hud { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; justify-content: center; }
+.budget { display: flex; align-items: center; gap: 10px; }
+.budget-bar { width: 220px; height: 18px; border: 2px solid var(--ink); border-radius: 2px; background: var(--card); overflow: hidden; }
+.budget-bar > div { height: 100%; background: repeating-linear-gradient(90deg, var(--pitch) 0 10px, var(--pitch-2) 10px 12px); transition: width .5s steps(8); }
+.budget-num { font-size: 24px; min-width: 64px; }
+.slots { display: flex; gap: 6px; }
+.slot { width: 40px; height: 40px; border: 2px dashed var(--ink-2); border-radius: 2px; display: flex; align-items: center; justify-content: center; background: var(--ground-2); }
+.slot.filled { border-style: solid; border-color: var(--ink); background: var(--card); animation: pop .3s steps(3); }
+@keyframes pop { 0% { transform: scale(.4); } 100% { transform: scale(1); } }
+
+.hero-cards { display: flex; align-items: center; justify-content: center; gap: 40px; animation: dealin .35s steps(4); }
+@keyframes dealin { 0% { opacity: 0; transform: translateY(16px); } 100% { opacity: 1; transform: none; } }
+.hero-card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; width: 320px; color: var(--ink); background: var(--card); border: 3px solid var(--ink); border-radius: 4px; overflow: hidden; transition: transform .12s, opacity .3s, filter .3s; }
+.hero-card:hover:not(:disabled) { transform: translateY(-4px); }
+.hero-card:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+.hero-card:disabled { cursor: default; }
+.hero-card.passed { opacity: .45; filter: grayscale(1); transform: scale(.96); }
+.hero-card.signed { transform: translateY(-6px); }
+.hero-art { position: relative; aspect-ratio: 320 / 290; overflow: hidden; }
+.hero-ovr { position: absolute; right: 10px; top: 10px; font-size: 34px; line-height: 1; background: var(--card); padding: 2px 6px; border: 2px solid var(--ink); border-radius: 2px; }
+.hero-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px; border-top: 3px solid var(--ink); }
+.hero-name { font-size: 24px; line-height: 1; white-space: nowrap; }
+.hero-club { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-price { font-size: 30px; color: var(--red); }
+.stamp { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-12deg); font-size: 44px; color: var(--red); border: 4px solid var(--red); border-radius: 4px; padding: 2px 14px; background: rgba(246, 238, 220, .85); text-transform: uppercase; animation: stamp .25s steps(3); }
+@keyframes stamp { 0% { transform: translate(-50%, -50%) rotate(-12deg) scale(2.2); opacity: 0; } 100% { transform: translate(-50%, -50%) rotate(-12deg) scale(1); opacity: 1; } }
+.hero-vs { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.vs-word { font-size: 72px; color: var(--red); line-height: 1; text-shadow: 4px 4px 0 var(--ink); }
+.clock { display: flex; align-items: center; gap: 8px; background: var(--ink); color: var(--ground); padding: 8px 12px; border-radius: 4px; font-size: 26px; }
+.clock.low { color: var(--red-l); }
+
+.squad-done { display: flex; flex-direction: column; align-items: center; gap: 24px; animation: dealin .35s steps(4); }
+.squad-row { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+.mini-card { min-width: 200px; display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 10px; background: var(--card); border: 3px solid var(--ink); border-radius: 4px; box-shadow: 4px 4px 0 var(--ink); }
+.pulse { animation: pulse 1.2s steps(2) infinite; }
+@keyframes pulse { 50% { box-shadow: 6px 6px 0 var(--ink); transform: translate(-2px, -2px); } }
+
+.code-form { display: flex; min-height: 54px; border: 2px solid var(--ink); border-radius: 4px; background: #fff; overflow: hidden; }
+.code-form label { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px; font-weight: 700; }
+.code-form input { border: 0; outline: 0; background: transparent; font-family: var(--px); font-size: 22px; letter-spacing: .08em; width: 150px; color: var(--ink); }
+.code-form input::placeholder { color: var(--ground-3); opacity: 1; }
+.code-form button { display: flex; align-items: center; justify-content: center; width: 56px; background: var(--ink); color: var(--ground); border: 0; cursor: pointer; }
+
+@media (max-width: 760px) {
+  .landing { gap: 20px; padding: 8px 16px 32px; }
+  .hero-cards { gap: 12px; flex-wrap: wrap; }
+  .hero-vs { order: -1; width: 100%; }
+  .vs-word { display: none; }
+  .clock { font-size: 20px; padding: 6px 10px; }
+  .hero-card { width: calc(50vw - 24px); max-width: 220px; }
+  .hero-ovr { font-size: 22px; right: 6px; top: 6px; }
+  .hero-foot { flex-direction: column; align-items: flex-start; padding: 10px; }
+  .hero-name { font-size: 18px; }
+  .hero-club { font-size: 12px; max-width: 100%; }
+  .hero-price { font-size: 22px; }
+  .stamp { font-size: 26px; padding: 2px 8px; border-width: 3px; }
+  .hud { flex-wrap: nowrap; gap: 10px; }
+  .budget { gap: 6px; }
+  .budget .lbl { display: none; }
+  .budget-bar { width: 96px; }
+  .budget-num { font-size: 20px; min-width: 0; }
+  .slot { width: 34px; height: 34px; }
+  .slot img { width: 30px !important; height: 30px !important; }
+  .mini-card { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-cards, .squad-done, .slot.filled, .stamp, .pulse { animation: none; }
+}
 .stadium-strip { display: flex; overflow: hidden; height: 192px; border-top: 2px solid var(--ink); }
 .stadium-strip img { width: 640px; height: 192px; image-rendering: pixelated; flex-shrink: 0; }
 
