@@ -1,0 +1,49 @@
+<!-- DRAF-TLE "Confirm signup" email. Paste into Supabase: Authentication > Emails > Confirm signup.
+     Subject: Confirm your email to start drafting
+     The link goes to /auth/confirm, which works in any browser (not only the one that signed up). -->
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:0;background:#eadcbe;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eadcbe;padding:32px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;">
+        <tr><td style="padding:0 0 16px 0;">
+          <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+            <td style="background:#22201c;padding:8px 14px;border-radius:3px;">
+              <img src="{{ .SiteURL }}/brand/ball-512.png" width="22" height="22" alt="" style="vertical-align:middle;border:0;">
+              <span style="font-family:'Courier New',Courier,monospace;font-weight:bold;font-size:18px;letter-spacing:1px;color:#f6eedc;vertical-align:middle;padding-left:6px;">DRAF-TLE</span>
+            </td>
+          </tr></table>
+        </td></tr>
+        <tr><td style="background:#c42e24;padding:10px;border-radius:4px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6eedc;border:3px solid #22201c;">
+            <tr><td style="padding:32px 28px 8px 28px;">
+              <div style="display:inline-block;border:2px solid #c42e24;color:#c42e24;font-family:'Courier New',Courier,monospace;font-size:11px;font-weight:bold;letter-spacing:2px;padding:4px 8px;">SEASON 26/27</div>
+              <h1 style="font-family:'Courier New',Courier,monospace;font-size:28px;line-height:1.15;color:#22201c;margin:18px 0 10px 0;">One click and you're in the draft.</h1>
+              <p style="font-family:Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#5a5246;margin:0 0 24px 0;">
+                Confirm your email to finish setting up your DRAF-TLE account. Then start a draft or join your mates' lobby, pick your squad with 200M, and see who's football's next Special One.
+              </p>
+            </td></tr>
+            <tr><td style="padding:0 28px 28px 28px;">
+              <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+                <td style="background:#c42e24;border:3px solid #22201c;box-shadow:4px 4px 0 #22201c;">
+                  <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/games"
+                     style="display:inline-block;padding:14px 26px;font-family:Helvetica,Arial,sans-serif;font-size:16px;font-weight:bold;color:#fff7e8;text-decoration:none;">Confirm my email &rarr;</a>
+                </td>
+              </tr></table>
+            </td></tr>
+            <tr><td style="padding:0 28px 28px 28px;border-top:2px dashed #cdbb94;">
+              <p style="font-family:Helvetica,Arial,sans-serif;font-size:13px;line-height:1.5;color:#5a5246;margin:16px 0 0 0;">
+                The link works on any device. If you didn't sign up for DRAF-TLE, you can ignore this email.
+              </p>
+            </td></tr>
+          </table>
+        </td></tr>
+        <tr><td align="center" style="padding:16px 0 0 0;font-family:Helvetica,Arial,sans-serif;font-size:12px;color:#5a5246;">
+          DRAF-TLE &middot; <a href="{{ .SiteURL }}" style="color:#5a5246;">draf-tle.com</a>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
