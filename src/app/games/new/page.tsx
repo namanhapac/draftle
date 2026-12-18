@@ -80,7 +80,7 @@ export default function NewGame() {
   const [name, setName] = useState('DRAF-TLE game');
   const [mode, setMode] = useState<Mode>('league');
   const [players, setPlayers] = useState(4);
-  const [budget, setBudget] = useState(200);
+  const [budget, setBudget] = useState(400);
   const [squad, setSquad] = useState(18);
   const [timer, setTimer] = useState(45);
   const [club, setClub] = useState(emptyClub());
@@ -210,7 +210,7 @@ export default function NewGame() {
                     <button type="button" aria-label="More managers" onClick={() => setManagers(Math.min(8, players + 1))}>+</button>
                   </div>
                 </SettingRow>
-                <SettingRow label="Budget"><Seg label="Budget" options={[150, 200, 250]} value={budget} onChange={setBudget} fmt={(v) => `${v}M`} /></SettingRow>
+                <SettingRow label="Budget"><Seg label="Budget" options={[300, 400, 500]} value={budget} onChange={setBudget} fmt={(v) => `£${v}M`} /></SettingRow>
                 <SettingRow label="Squad size"><Seg label="Squad size" options={[14, 16, 18]} value={squad} onChange={setSquad} /></SettingRow>
                 <SettingRow label="Pick timer"><Seg label="Pick timer" options={[30, 45, 60]} value={timer} onChange={setTimer} fmt={(v) => `${v}s`} /></SettingRow>
                 <SettingRow label="Draft">
@@ -268,7 +268,7 @@ export default function NewGame() {
               </div>
             </div>
             <div className="ng-stats">
-              {([[days, 'Matchdays'], [fixtures, 'Fixtures'], [picks, 'Picks'], [`${budget}M`, 'Budget'], [squad, 'Squad'], [`${draftMins}m`, 'Draft max']] as const).map(([v, l], i) => (
+              {([[days, 'Matchdays'], [fixtures, 'Fixtures'], [picks, 'Picks'], [`£${budget}M`, 'Budget'], [squad, 'Squad'], [`${draftMins}m`, 'Draft max']] as const).map(([v, l], i) => (
                 <div key={l} className="stack" style={{ gap: 4, padding: '12px 16px', borderLeft: i % 3 ? '2px dashed var(--ground-3)' : 0, borderTop: '2px dashed var(--ground-3)' }}>
                   <span className="px" style={{ fontSize: 26, color: l === 'Budget' ? 'var(--red)' : 'var(--ink)' }}>{v}</span>
                   <span className="lbl" style={{ fontSize: 9 }}>{l}</span>

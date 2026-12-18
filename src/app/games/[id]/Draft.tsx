@@ -178,7 +178,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                         <td style={{ opacity: 0.45 }}><PosTag role={f.roles[0]} /> <span className="mono muted" style={{ fontSize: 11 }}>{f.roles[0]}</span></td>
                         <td className="num" style={{ opacity: 0.45 }}>{f.overall}</td>
                         <td className="num" style={{ opacity: 0.45 }}><FormBadge form={f.form} /></td>
-                        <td className="num" style={{ opacity: 0.45 }}>{f.price_m}M</td>
+                        <td className="num" style={{ opacity: 0.45 }}>£{f.price_m}M</td>
                         <td style={{ width: 90 }}>
                           {by && (
                             <span className="row" title={`Picked by ${by.name}`} style={{ gap: 6, flexWrap: 'nowrap', justifyContent: 'center', border: '2px solid var(--ink)', borderRadius: 4, padding: '5px 8px', background: 'var(--card)' }}>
@@ -206,7 +206,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                         <td><PosTag role={f.roles[0]} /> <span className="mono muted" style={{ fontSize: 11 }}>{f.roles[0]}</span></td>
                         <td className="num">{f.overall}</td>
                         <td className="num"><FormBadge form={f.form} /></td>
-                        <td className="num" style={{ color: afford || !myTurn ? undefined : 'var(--red)' }}>{f.price_m}M</td>
+                        <td className="num" style={{ color: afford || !myTurn ? undefined : 'var(--red)' }}>£{f.price_m}M</td>
                         <td style={{ width: 90 }}>
                           {myTurn && (
                             <button className="btn primary small" disabled={!afford || busy} onClick={(e) => { e.stopPropagation(); pick(f); }}>
@@ -275,7 +275,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                     <div className="lbl">Form</div><div className="px" style={{ fontSize: 26 }}><FormBadge form={sel.form} /></div>
                   </div>
                   <div style={{ flex: 1, padding: '10px 18px' }}>
-                    <div className="lbl">Price</div><div className="px" style={{ fontSize: 26 }}>{sel.price_m}M</div>
+                    <div className="lbl">Price</div><div className="px" style={{ fontSize: 26 }}>£{sel.price_m}M</div>
                   </div>
                 </div>
                 {myTurn && (
@@ -301,7 +301,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                   <div>
                     <div className="row" style={{ justifyContent: 'space-between' }}>
                       <span className="lbl">Budget left</span>
-                      <span className="px" style={{ fontSize: 20 }}>{myClub.budget_left_m}M</span>
+                      <span className="px" style={{ fontSize: 20 }}>£{myClub.budget_left_m}M</span>
                     </div>
                     <div className="bar" style={{ marginTop: 6 }}><span style={{ width: `${(100 * spent) / game.budget_m}%`, background: 'var(--red)' }} /></div>
                   </div>
@@ -323,7 +323,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                           {f && <PosTag role={f.roles[0]} />}
                           <span style={{ flex: 1, fontWeight: 600 }}>{f?.name ?? p.footballer_id}</span>
                           {p.auto && <Icon name="bot" size={12} label="Auto pick" />}
-                          <span className="mono" style={{ fontSize: 12 }}>{p.price_m}M</span>
+                          <span className="mono" style={{ fontSize: 12 }}>£{p.price_m}M</span>
                         </li>
                       );
                     })}
@@ -375,7 +375,7 @@ function LiveBoard({ game, clubs, picks, byId, managers, onClockId, myClubId }: 
             <div className="row" style={{ gap: 0, flexWrap: 'nowrap', border: '2px solid var(--ink)', borderRadius: 4, marginTop: 'auto' }}>
               <div style={{ flex: 1, padding: '6px 12px', borderRight: '2px solid var(--ink)' }}><div className="lbl">OVR</div><div className="px" style={{ fontSize: 22 }}>{lastF.overall ?? '–'}</div></div>
               <div style={{ flex: 1, padding: '6px 12px', borderRight: '2px solid var(--ink)' }}><div className="lbl">Form</div><div className="px" style={{ fontSize: 22 }}><FormBadge form={lastF.form} /></div></div>
-              <div style={{ flex: 1, padding: '6px 12px' }}><div className="lbl">Price</div><div className="px" style={{ fontSize: 22 }}>{last.price_m}M</div></div>
+              <div style={{ flex: 1, padding: '6px 12px' }}><div className="lbl">Price</div><div className="px" style={{ fontSize: 22 }}>£{last.price_m}M</div></div>
             </div>
           </div>
           {sorted.length > 1 && (
@@ -409,7 +409,7 @@ function LiveBoard({ game, clubs, picks, byId, managers, onClockId, myClubId }: 
                 </div>
                 <div style={{ textAlign: 'right' }}>
                   <div className="lbl" style={{ color: picking ? 'var(--muted)' : undefined }}>Left</div>
-                  <div className="px" style={{ fontSize: 20 }}>{c.budget_left_m}M</div>
+                  <div className="px" style={{ fontSize: 20 }}>£{c.budget_left_m}M</div>
                 </div>
               </div>
               {mine.length ? (
@@ -434,7 +434,7 @@ function LiveBoard({ game, clubs, picks, byId, managers, onClockId, myClubId }: 
                           </td>
                           <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{f && <><PosTag role={f.roles[0]} /> <span className="mono muted hide-sm" style={{ fontSize: 11 }}>{f.roles[0]}</span></>}</td>
                           <td className="num" style={{ padding: '6px 8px', fontSize: 16 }}>{f?.overall ?? '–'}</td>
-                          <td className="num" style={{ padding: '6px 12px 6px 8px', fontSize: 16, whiteSpace: 'nowrap' }}>{p.price_m}M</td>
+                          <td className="num" style={{ padding: '6px 12px 6px 8px', fontSize: 16, whiteSpace: 'nowrap' }}>£{p.price_m}M</td>
                         </tr>
                       );
                     })}
@@ -460,7 +460,7 @@ function PickRow({ p, f, club }: { p: Pick; f?: Footballer; club?: Club }) {
         <div style={{ fontWeight: 700, fontSize: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f?.short_name ?? p.footballer_id}</div>
         {club && <div className="row muted" style={{ gap: 6, fontSize: 12, flexWrap: 'nowrap' }}><Crest primary={club.primary_color} secondary={club.secondary_color} size={11} />{club.short_code}</div>}
       </div>
-      <span className="px" style={{ fontSize: 16 }}>{p.price_m}M</span>
+      <span className="px" style={{ fontSize: 16 }}>£{p.price_m}M</span>
     </li>
   );
 }
@@ -530,7 +530,7 @@ export function DraftBoard({ clubs, picks, pool }: Props) {
                         <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
                           {f && <PosTag role={f.roles[0]} />}
                           <span style={{ fontWeight: 600, fontSize: 13 }}>{f?.short_name ?? p.footballer_id}</span>
-                          <span className="mono muted" style={{ fontSize: 11, marginLeft: 'auto' }}>{p.price_m}M</span>
+                          <span className="mono muted" style={{ fontSize: 11, marginLeft: 'auto' }}>£{p.price_m}M</span>
                         </div>
                       )}
                     </td>

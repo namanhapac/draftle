@@ -21,7 +21,7 @@ function YouSticker() {
         <span className="stk-num">00</span>
         <span className="you-q px">?</span>
       </div>
-      <div className="stk-cap"><span className="px">You</span><span className="mono">200M</span></div>
+      <div className="stk-cap"><span className="px">You</span><span className="mono">£400M</span></div>
     </div>
   );
 }
