@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon, Wordmark, type IconName } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
@@ -18,7 +19,13 @@ export type Tab = 'hub' | 'draft' | 'squad' | 'table';
 
 export interface MatchLines { fixture_id: string; player_lines: { id: string; name: string; team: 0 | 1; goals: number; assists: number; rating: number | null }[] }
 
-export function RoomBar({ game, myClub, tabs, current, onTab }: { game: Game; myClub?: Club; tabs: [Tab, string, IconName][]; current: Tab; onTab: (t: Tab) => void }) {
+export function RoomBar({ game, myClub, tabs, current, onTab, onLeave }: { game: Game; myClub?: Club; tabs: [Tab, string, IconName][]; current: Tab; onTab: (t: Tab) => void; onLeave?: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const t = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirming]);
   return (
     <header className="appbar">
       <Wordmark size={20} dark />
@@ -37,6 +44,15 @@ export function RoomBar({ game, myClub, tabs, current, onTab }: { game: Game; my
           ))}
         </nav>
       )}
+      {onLeave && (
+        <button
+          className={confirming ? 'btn small primary' : 'btn small'}
+          style={{ marginLeft: tabs.length > 0 ? 0 : 'auto' }}
+          onClick={() => (confirming ? onLeave() : setConfirming(true))}
+        >
+          <Icon name="out" size={12} /> {confirming ? 'Sure? Leave' : game.status === 'lobby' ? 'Leave lobby' : 'Leave game'}
+        </button>
+      )}
     </header>
   );
 }
@@ -53,6 +69,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const [squad, setSquad] = useState<SquadPlayer[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
+  const router = useRouter();
 
   const load = useCallback(async () => {
     const [g, c, p, f] = await Promise.all([
@@ -140,6 +157,14 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     if (error && !quiet) setErr(error.message);
   }
 
+  async function leave() {
+    setErr(null);
+    const { error } = await supabase.rpc('leave_game', { p_game_id: gameId });
+    if (error) return setErr(error.message);
+    router.push('/games');
+    router.refresh();
+  }
+
   if (err && !game) {
     return (
       <div className="narrow">
@@ -159,7 +184,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
 
   return (
     <>
-      <RoomBar game={game} myClub={myClub} tabs={game.status === 'lobby' ? [] : tabs} current={current} onTab={setTab} />
+      <RoomBar game={game} myClub={myClub} tabs={game.status === 'lobby' ? [] : tabs} current={current} onTab={setTab} onLeave={myClub ? leave : undefined} />
       {err && <div className="toast" role="alert" onClick={() => setErr(null)}>{err}</div>}
 
       {game.status === 'lobby' && <Lobby game={game} clubs={clubs} managers={managers} userId={userId} call={call} onStart={() => call('start_draft', { p_game_id: gameId })} />}
