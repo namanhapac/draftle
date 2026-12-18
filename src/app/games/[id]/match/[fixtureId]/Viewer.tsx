@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/client';
 import { SpatialMatch, FRAME_HEAD } from '@/lib/engine/spatial';
 import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
+import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, type Speed } from '@/lib/engine/pacing';
 import { ENGINE_VERSION } from '@/lib/engine-server/run';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
 import { Crest, Icon, Wordmark } from '@/components/ui';
@@ -22,11 +23,6 @@ export interface MatchRow {
 interface Stat { shots: number; onTarget: number; xg: number; corners: number; fouls: number; possession: number; yellows: number }
 interface Line { at: number; end: number; lead: string; tail?: string; e: MatchEvent }
 
-type Speed = 'slow' | 'normal' | 'fast';
-// Match seconds per real second: open play, minor moments, big moments.
-const SPEEDS: Record<Speed, { base: number; mid: number; hl: number }> = {
-  slow: { base: 10, mid: 3, hl: 1 }, normal: { base: 30, mid: 6, hl: 2 }, fast: { base: 75, mid: 15, hl: 4.5 },
-};
 const KEY = ['kickoff', 'halftime', 'fulltime'];
 const noEmoji = (s: string) => s.replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/\s{2,}/g, ' ').trim();
 
@@ -174,45 +170,37 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
     return lo;
   }, [frames]);
 
-  const moment = useCallback((t: number) => {
-    if (!m) return 0;
-    let lvl = 0;
-    for (const e of m.events) {
-      const et = e.t ?? 0;
-      if (et > t + 6) break;
-      const end = (e.tEnd ?? et) + 2.5;
-      if (end < t) continue;
-      const imp = e.kind === 'possession' ? 0 : e.kind === 'corner' ? 1 : e.shot ? Math.max(2, e.importance) : e.importance;
-      if (t >= et - (e.shot ? 5 : 2.5)) lvl = Math.max(lvl, imp >= 2 ? 2 : imp >= 1 ? 1 : 0);
-    }
-    return lvl;
-  }, [m]);
+  // Fixed real length per speed (see pacing.ts); levels mark highlights.
+  const pacing = useMemo(() => (m ? buildPacing(m.events, frames) : null), [m, frames]);
+  const htT = useMemo(() => m?.events.find((e) => e.kind === 'halftime')?.t ?? null, [m]);
+  const holdRef = useRef(0);
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || !pacing) return;
     let raf = 0, last = performance.now();
     const step = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      const sp = SPEEDS[speed];
       const t = vtRef.current;
-      const lvl = moment(t);
-      const dead = frames[frameIndex(t)]?.[5] === 3;
-      const rate = lvl >= 2 ? sp.hl : lvl === 1 ? sp.mid : sp.base * (dead ? 3 : 1);
-      const next = Math.min(lastT, t + dt * rate);
-      vtRef.current = next;
-      setVt(next);
-      if (next >= lastT) { setPlaying(false); return; }
+      if (holdRef.current > 0) {
+        holdRef.current -= dt;
+      } else {
+        let next = Math.min(lastT, t + dt * pacing.rate(frameIndex(t), speed));
+        if (htT != null && t < htT && next >= htT) { next = htT; holdRef.current = HALFTIME_HOLD; }
+        vtRef.current = next;
+        setVt(next);
+        if (next >= lastT) { setPlaying(false); return; }
+      }
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, moment, frames, frameIndex, lastT]);
+  }, [playing, speed, pacing, frameIndex, lastT, htT]);
 
   const done = vt >= lastT;
   const started = vt > 0;
-  function skip() { vtRef.current = lastT; setVt(lastT); setPlaying(false); }
-  function restart() { vtRef.current = 0; setVt(0); setPlaying(true); }
+  function skip() { holdRef.current = 0; vtRef.current = lastT; setVt(lastT); setPlaying(false); }
+  function restart() { vtRef.current = 0; holdRef.current = 0; setVt(0); setPlaying(true); }
 
   // ----- what is on screen at vt -----
   const events = m?.events ?? [];
@@ -242,7 +230,7 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
   const second = ht ? vt > (ht.t ?? 0) : false;
   const clockText = done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
-  const big = playing && moment(vt) >= 2;
+  const big = playing && !!pacing && pacing.levels[fi] >= 2;
   const feed = lines.filter((l) => l.at <= vt).reverse();
   const shown = done && row.home_pens != null;
 
@@ -353,7 +341,7 @@ export function Playback({ m, row, clubs, fixture }: { m: SpatialMatch | null; r
                   )}
                   <div className="seg" role="group" aria-label="Speed">
                     {(['slow', 'normal', 'fast'] as const).map((s) => (
-                      <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)}>{s[0].toUpperCase() + s.slice(1)}</button>
+                      <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
                     ))}
                   </div>
                 </div>
