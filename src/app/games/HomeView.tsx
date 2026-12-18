@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { TopBar } from '@/components/shell';
 import { SiteFooter } from '@/components/legal';
 import { Figurine } from '@/components/Figurine';
+import { ProfileMenu } from '@/components/ProfileMenu';
 import { Crest, Icon, Sprite } from '@/components/ui';
 import { philosophyName, type Look } from '@/lib/kit';
 import type { HomeModel, Mgr, Row } from './home-model';
@@ -99,15 +100,7 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
 
   return (
     <div className="home-wrap">
-      <TopBar right={
-        <div className="row" style={{ gap: 14 }}>
-          {staff && <Link href="/admin/figurines" className="btn small ghost"><Icon name="gear" size={12} /> Workshop</Link>}
-          <Link href="/manager" className="row" style={{ gap: 12, fontWeight: 700, textDecoration: 'none' }}>
-            {name}
-            <Figurine look={look} size={48} label="Your manager" />
-          </Link>
-        </div>
-      } />
+      <TopBar right={<ProfileMenu name={name} look={look} staff={staff} />} />
       <main className="page" style={{ paddingTop: 44 }}>
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 28, gap: 16 }}>
           <h1 className="title" style={{ fontSize: 56 }}>{greeting()}, {name}</h1>

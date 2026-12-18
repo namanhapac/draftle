@@ -1,13 +1,12 @@
 'use client';
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireUser } from '@/lib/hooks/useUser';
 import { TopBar } from '@/components/shell';
-import { Icon } from '@/components/ui';
 import { ManagerEditor, type ManagerDraft } from '@/components/ManagerEditor';
-import { DEFAULT_PICKS, asLook, lookOf, randomPicks, type Philosophy } from '@/lib/kit';
+import { DEFAULT_PICKS, asLook, lookOf, randomPicks, type Look, type Philosophy } from '@/lib/kit';
+import { ProfileMenu } from '@/components/ProfileMenu';
 
 const STEPS = ['Account', 'Manager', 'Home'];
 
@@ -17,14 +16,16 @@ function ManagerPage() {
   const next = useSearchParams().get('next');
   const [draft, setDraft] = useState<ManagerDraft | null>(null);
   const [first, setFirst] = useState(false);
+  const [saved, setSaved] = useState<{ name: string; look: Look | null; staff: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!userId) return;
-    createClient().from('profiles').select('display_name, manager_look, philosophy').eq('id', userId).maybeSingle().then(({ data }) => {
+    createClient().from('profiles').select('display_name, manager_look, philosophy, is_staff').eq('id', userId).maybeSingle().then(({ data }) => {
       const look = asLook(data?.manager_look);
       setFirst(!look);
+      setSaved({ name: data?.display_name ?? '', look, staff: !!data?.is_staff });
       setDraft({
         name: data?.display_name ?? '',
         picks: look?.picks ?? (look ? DEFAULT_PICKS : randomPicks(0)),
@@ -47,7 +48,7 @@ function ManagerPage() {
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--ground) radial-gradient(#dccaa4 1.5px, transparent 1.5px) 0 0 / 18px 18px' }}>
-      <TopBar right={first ? undefined : <Link href="/games" className="btn small"><Icon name="home" size={12} /> Home</Link>} />
+      <TopBar right={saved ? <ProfileMenu name={saved.name} look={saved.look} staff={saved.staff} /> : undefined} />
       <main className="page" style={{ maxWidth: 1180, paddingTop: 36 }}>
         {first && (
           <ol aria-label="Progress" style={{ display: 'flex', gap: 8, listStyle: 'none', padding: 0, margin: '0 0 24px' }}>

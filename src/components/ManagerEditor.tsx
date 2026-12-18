@@ -25,7 +25,7 @@ function Swatches({ colours, on, set, label }: { colours: string[]; on: number; 
 
 function Thumbs({ items, on, set, layers, label }: {
   items: [string, string][]; on: string; set: (v: string) => void; label: string;
-  layers: (v: string) => { keys: string[]; k: number; ox: number; oy: number };
+  layers: (v: string) => { keys: string[]; base?: string[]; k: number; ox: number; oy: number };
 }) {
   return (
     <div className="row" style={{ gap: 8 }} role="group" aria-label={label}>
@@ -34,9 +34,8 @@ function Thumbs({ items, on, set, layers, label }: {
         return (
           <button key={v} type="button" aria-pressed={on === v} title={name} aria-label={name} onClick={() => set(v)}
             style={{ position: 'relative', width: 64, height: 64, padding: 0, cursor: 'pointer', overflow: 'hidden', border: '2px solid var(--ink)', borderRadius: 4, background: 'var(--card)', ...(on === v ? sel : {}) }}>
-            {l.keys.length ? <KitLayers layers={l.keys} k={l.k} ox={l.ox} oy={l.oy} /> : (
-              <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="x" size={14} color="var(--ground-3)" /></span>
-            )}
+            {l.base && <KitLayers layers={l.base} k={l.k} ox={l.ox} oy={l.oy} ghost />}
+            <KitLayers layers={l.keys} k={l.k} ox={l.ox} oy={l.oy} />
           </button>
         );
       })}
@@ -70,8 +69,11 @@ function RowBox({ stacked, label, children }: { stacked?: boolean; label: string
 export function LookRows({ p, setP, stacked }: { p: Picks; setP: React.Dispatch<React.SetStateAction<Picks>>; stacked?: boolean }) {
   const set = <K extends keyof Picks>(k: K) => (v: Picks[K]) => setP((s) => ({ ...s, [k]: v }));
   const head = 'head-' + p.skin;
-  // each picker shows only its own part (plus the head for hair and facial hair)
+  const body = 'body-' + p.outfit + '-' + p.oc;
+  // every picker shows its item on the figure: hair and facial hair on your head,
+  // outfits, hats and extras on a pale base figure so nothing floats
   const face = (keys: string[]) => ({ keys: [head, ...keys], k: 3.5, ox: 10, oy: 0 });
+  const onBase = (keys: string[], base: string[]) => ({ keys, base, k: 2.5, ox: -2, oy: -2 });
   return (
     <>
       <RowBox stacked={stacked} label="Background"><Swatches label="Background" colours={BACKGROUND_SWATCHES} on={p.bg} set={set('bg')} /></RowBox>
@@ -79,10 +81,10 @@ export function LookRows({ p, setP, stacked }: { p: Picks; setP: React.Dispatch<
       <RowBox stacked={stacked} label="Hair"><Thumbs label="Hair" items={HAIRS} on={p.hair} set={set('hair')} layers={(v) => face(v === 'bald' ? [] : ['hair-' + v + '-' + p.hc])} /></RowBox>
       <RowBox stacked={stacked} label="Hair colour"><Swatches label="Hair colour" colours={HAIR_COLOURS} on={p.hc} set={set('hc')} /></RowBox>
       <RowBox stacked={stacked} label="Facial hair"><Thumbs label="Facial hair" items={BEARDS} on={p.beard} set={set('beard')} layers={(v) => face(v === 'none' ? [] : ['beard-' + v + '-' + p.hc])} /></RowBox>
-      <RowBox stacked={stacked} label="Outfit"><Thumbs label="Outfit" items={OUTFITS} on={p.outfit} set={set('outfit')} layers={(v) => ({ keys: ['body-' + v + '-' + p.oc], k: 3, ox: 4, oy: 8 })} /></RowBox>
+      <RowBox stacked={stacked} label="Outfit"><Thumbs label="Outfit" items={OUTFITS} on={p.outfit} set={set('outfit')} layers={(v) => onBase(['body-' + v + '-' + p.oc], [head])} /></RowBox>
       <RowBox stacked={stacked} label="Outfit colour"><Swatches label="Outfit colour" colours={OUTFIT_COLOURS} on={p.oc} set={set('oc')} /></RowBox>
-      <RowBox stacked={stacked} label="Hat"><Thumbs label="Hat" items={HATS} on={p.hat} set={set('hat')} layers={(v) => ({ keys: v === 'none' ? [] : ['hat-' + v], k: 3.5, ox: 10, oy: 0 })} /></RowBox>
-      <RowBox stacked={stacked} label="Extras"><Thumbs label="Extras" items={EXTRAS} on={p.extra} set={set('extra')} layers={(v) => ({ keys: v === 'none' ? [] : ['extra-' + v], k: v === 'whistle' ? 2.5 : 3.5, ox: v === 'whistle' ? -2 : 10, oy: 0 })} /></RowBox>
+      <RowBox stacked={stacked} label="Hat"><Thumbs label="Hat" items={HATS} on={p.hat} set={set('hat')} layers={(v) => onBase(v === 'none' ? [] : ['hat-' + v], [body, head, ...(p.hair === 'bald' ? [] : ['hair-' + p.hair + '-' + p.hc])])} /></RowBox>
+      <RowBox stacked={stacked} label="Extras"><Thumbs label="Extras" items={EXTRAS} on={p.extra} set={set('extra')} layers={(v) => onBase(v === 'none' ? [] : ['extra-' + v], [body, head])} /></RowBox>
     </>
   );
 }

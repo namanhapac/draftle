@@ -306,3 +306,10 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 /* Figurine workshop */
 .ws { display: grid; grid-template-columns: 420px minmax(0, 1fr) 360px; gap: 28px; align-items: start; }
 @media (max-width: 1240px) { .ws { grid-template-columns: 1fr; } }
+
+/* Profile menu */
+.pm-btn { display: flex; align-items: center; gap: 12px; padding: 0; background: none; border: 0; cursor: pointer; font-weight: 700; font-size: 15px; color: var(--ink); }
+.pm-btn:hover span:first-child, .pm-btn[aria-expanded='true'] span:first-child { color: var(--red); }
+.pm-menu { position: absolute; right: 0; top: calc(100% + 10px); z-index: 40; width: 250px; background: var(--card); border: 2px solid var(--ink); border-radius: 4px; box-shadow: 4px 4px 0 var(--ink); overflow: hidden; }
+.pm-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 16px; background: none; border: 0; text-align: left; font: inherit; font-weight: 600; color: var(--ink); text-decoration: none; cursor: pointer; }
+.pm-item:hover { background: var(--ground); color: var(--ink); }

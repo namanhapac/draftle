@@ -2,7 +2,7 @@
 import { BACKGROUNDS, CELLS, DEFAULT_PICKS, KIT_COLS, KIT_ROWS, KIT_SHEET, layersOf, type Look } from '@/lib/kit';
 
 /** Kit layers at scale k (one kit pixel = k screen px), shifted by ox/oy screen px. */
-export function KitLayers({ layers, k, ox = 0, oy = 0 }: { layers: string[]; k: number; ox?: number; oy?: number }) {
+export function KitLayers({ layers, k, ox = 0, oy = 0, ghost }: { layers: string[]; k: number; ox?: number; oy?: number; ghost?: boolean }) {
   return (
     <>
       {layers.map((key) => {
@@ -16,6 +16,7 @@ export function KitLayers({ layers, k, ox = 0, oy = 0 }: { layers: string[]; k: 
               position: 'absolute', inset: 0, backgroundImage: `url(${KIT_SHEET})`, backgroundRepeat: 'no-repeat', imageRendering: 'pixelated',
               backgroundPosition: `${-(i % KIT_COLS) * 24 * k - ox}px ${-Math.floor(i / KIT_COLS) * 24 * k - oy}px`,
               backgroundSize: `${KIT_COLS * 24 * k}px ${KIT_ROWS * 24 * k}px`,
+              ...(ghost ? GHOST : {}),
             }}
           />
         );
@@ -23,6 +24,9 @@ export function KitLayers({ layers, k, ox = 0, oy = 0 }: { layers: string[]; k: 
     </>
   );
 }
+
+/** The base figurine under a picker item: a pale outline of the figure. */
+const GHOST: React.CSSProperties = { filter: 'grayscale(1) brightness(1.6) contrast(0.55)', opacity: 0.6 };
 
 const FALLBACK = layersOf(DEFAULT_PICKS);
 
