@@ -7,7 +7,7 @@ import type { Match } from '../engine/engine.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 /** Bump when engine changes would change results for the same seed. */
-export const ENGINE_VERSION = 'spatial-0.3';
+export const ENGINE_VERSION = 'spatial-0.4';
 
 export function newSeed(): number {
   return Math.floor(Math.random() * 2 ** 31);

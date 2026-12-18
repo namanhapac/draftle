@@ -29,6 +29,14 @@ export const SPATIAL = {
   homeBoost: 1.03,
   chemistryInfluence: 1,
   formPerPoint: 0.012,
+  // Balance: attributes are pulled toward attrPivot before use, so a squad of
+  // 90-rated stars still beats a 76-rated XI most of the time but not 5-0 every
+  // week. 1 = raw attributes, 0 = everyone equal.
+  attrSpread: 0.6,
+  attrPivot: 13,
+  // Each team gets a seeded "on the day" multiplier (normal, this std dev) so
+  // upsets happen and matches between similar sides feel open.
+  dayVariance: 0.03,
   splitShrinkMatches: 15,
   splitPerRatingPoint: 0.1,
   redCardPenalty: 0.07,
@@ -39,7 +47,7 @@ export const SPATIAL = {
   lossWeight: 1.0,
   turnoverCost: 0.012, // extra cost of giving the ball away (counter-attack danger)
   shotBias: 0.8,
-  xgScale: 0.92, // calibration of the shot-location model
+  xgScale: 1.1, // calibration of the shot-location model (raised with attrSpread to keep ~2.7 goals a match)
   // Passing
   passSpeed: 14, // m/s base for ground passes (+0.25 per creativity point)
   loftSpeed: 19,
@@ -233,6 +241,7 @@ export class SpatialMatch {
   private bodies = new Map<string, Body>();
   private rosterIdx = new Map<string, number>();
   private chem: [number, number] = [1, 1];
+  private day: [number, number] = [1, 1];
   private rng: Rng;
   private tactics: [Tactics, Tactics];
   private formation: [string, string];
@@ -266,6 +275,10 @@ export class SpatialMatch {
     this.opts = { homeAdvantage: true, autoSubs: true, ...opts };
     this.rng = new Rng(opts.seed);
     this.stoppage = [this.rng.int(1, 4), this.rng.int(2, 6)];
+    // separate stream so the day factor doesn't shift every later draw
+    const dayRng = new Rng((opts.seed ^ 0x5eed1e) >>> 0);
+    const clampN = () => Math.max(-2.5, Math.min(2.5, dayRng.normal()));
+    this.day = [1 + SPATIAL.dayVariance * clampN(), 1 + SPATIAL.dayVariance * clampN()];
     const tac = (t: TeamSheet): Tactics => ({ pressing: 'mid', tempo: 'normal', width: 'normal', line: 'normal', ...t.tactics, mentality: t.mentality });
     this.tactics = [tac(home), tac(away)];
     for (const t of [0, 1] as const) {
@@ -400,7 +413,11 @@ export class SpatialMatch {
     const fit = slot ? roleFit(p.roles, slot.role) : 1;
     const form = 1 + SPATIAL.formPerPoint * p.form;
     const energy = 0.88 + 0.12 * (o.st.energy / 100);
-    return p.attrs[attr] * fit * form * energy * this.splitMod(p) * this.teamFactor(o.st.team);
+    return this.squash(p.attrs[attr]) * fit * form * energy * this.splitMod(p) * this.teamFactor(o.st.team);
+  }
+
+  private squash(v: number): number {
+    return SPATIAL.attrPivot + SPATIAL.attrSpread * (v - SPATIAL.attrPivot);
   }
 
   // ======================= setup =======================
@@ -493,7 +510,7 @@ export class SpatialMatch {
     for (const b of this.bodies.values()) if (b.team === t) n++;
     const missing = Math.max(0, 11 - n);
     const home = t === 0 && this.opts.homeAdvantage ? SPATIAL.homeBoost : 1;
-    return this.chem[t] * home * (1 - SPATIAL.redCardPenalty * missing);
+    return this.chem[t] * home * this.day[t] * (1 - SPATIAL.redCardPenalty * missing);
   }
 
   private e(b: Body, a: Attr): number {
@@ -502,7 +519,7 @@ export class SpatialMatch {
 
   private topSpeed(b: Body): number {
     const e = 0.82 + 0.18 * (b.st.energy / 100);
-    return (5.7 + 0.15 * b.player.attrs.physical) * e;
+    return (5.7 + 0.15 * this.squash(b.player.attrs.physical)) * e;
   }
 
   private teamBodies(t: 0 | 1): Body[] {
