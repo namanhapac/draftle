@@ -160,3 +160,9 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 @keyframes goalflash { 0% { opacity: 0; transform: scale(.6); } 15% { opacity: 1; transform: scale(1.08); } 80% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
 .goal-flash { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; animation: goalflash 2s forwards; }
 table.t.sticky thead th { position: sticky; top: 0; z-index: 1; }
+
+/* ---------- legal pages ---------- */
+.legal h2 { font-family: var(--px); font-weight: 700; font-size: 24px; margin: 32px 0 10px; }
+.legal p, .legal li { line-height: 1.6; }
+.legal ul { padding-left: 20px; }
+.legal li { margin-bottom: 6px; }

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Icon, Sprite, Wordmark } from '@/components/ui';
+import { SiteFooter } from '@/components/legal';
 
 // Landing: a two-card draft face-off as the hook, then Start a draft or join with a code.
 const FACEOFF = [
@@ -100,6 +101,7 @@ export default function Landing() {
           <img key={i} src="/sprites/stadium.png" alt="" />
         ))}
       </div>
+      <SiteFooter />
     </div>
   );
 }
