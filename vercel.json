@@ -2,12 +2,21 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "src/app/api/jobs/import-ratings/route.ts": {
-      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
     }
   },
   "schedules": {
     "import-ratings": {
       "schedule": "0 4 * * *",
+      "timezone": "UTC",
+      "function": "api/jobs/import-ratings"
+    },
+    "import-ratings-backfill": {
+      "schedule": "*/20 6-7 18 12 *",
       "timezone": "UTC",
       "function": "api/jobs/import-ratings"
     }

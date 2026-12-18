@@ -135,7 +135,10 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
                           <div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
                             <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={32} />
                             <div style={{ minWidth: 0 }}>
-                              <div style={{ fontWeight: 700 }}>{f.name}</div>
+                              <div style={{ fontWeight: 700 }}>
+                                {f.name}
+                                {f.season_stats?.out && <span className="tag" title={f.season_stats.out.reason} style={{ marginLeft: 6, background: 'var(--red)', color: 'var(--on-red)' }}>{f.season_stats.out.type === 'Missing Fixture' ? 'Out' : 'Doubt'}</span>}
+                              </div>
                               <div className="muted" style={{ fontSize: 12 }}>{f.club ?? 'Free agent'} · {f.nation}</div>
                             </div>
                           </div>
@@ -189,6 +192,12 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
                     {sel.season_stats && (
                       <div className="mono muted" style={{ fontSize: 12, marginTop: 4 }}>
                         This season: {sel.season_stats.apps} apps{sel.season_stats.rating ? ` · ${sel.season_stats.rating.toFixed(2)} avg rating` : ''} · {sel.season_stats.goals}G {sel.season_stats.assists}A
+                        {!!sel.season_stats.recent?.length && <> · last {sel.season_stats.recent.length}: {sel.season_stats.recent.map((r) => r.toFixed(1)).join(' ')}</>}
+                      </div>
+                    )}
+                    {sel.season_stats?.out && (
+                      <div className="err" style={{ fontSize: 12, marginTop: 4 }}>
+                        {sel.season_stats.out.type === 'Missing Fixture' ? 'Out' : 'Doubtful'}: {sel.season_stats.out.reason}
                       </div>
                     )}
                     <div className="row" style={{ marginTop: 8, gap: 6 }}>
