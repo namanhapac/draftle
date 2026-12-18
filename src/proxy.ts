@@ -4,6 +4,14 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase/env';
 
 // Refreshes the Supabase session cookie once per navigation.
 export async function proxy(request: NextRequest) {
+  // Auth links that fall back to the site root (redirect URL not allow-listed in
+  // Supabase) still carry ?code=: finish them in the callback.
+  const code = request.nextUrl.searchParams.get('code');
+  if (code && request.nextUrl.pathname !== '/auth/callback') {
+    const to = new URL('/auth/callback', request.url);
+    to.searchParams.set('code', code);
+    return NextResponse.redirect(to);
+  }
   let response = NextResponse.next({ request });
   const supabase = createServerClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     cookies: {

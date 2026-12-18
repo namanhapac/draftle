@@ -31,13 +31,18 @@ function LoginForm() {
   const params = useSearchParams();
   const next = params.get('next')?.startsWith('/') ? params.get('next')! : '/games';
   const router = useRouter();
-  const [mode, setMode] = useState<'signin' | 'signup'>(params.get('mode') === 'signin' ? 'signin' : 'signup');
+  const linkFailed = params.get('error') === 'auth';
+  const [mode, setMode] = useState<'signin' | 'signup'>(params.get('mode') === 'signin' || linkFailed ? 'signin' : 'signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [team, setTeam] = useState('');
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  // An email link opened in a different browser can't finish the sign-in, but the
+  // email is confirmed by then, so signing in with the password works.
+  const [err, setErr] = useState<string | null>(
+    linkFailed ? 'That link could not sign you in here, but your email is confirmed. Sign in with your password.' : null,
+  );
   const supabase = createClient();
   const callback = () => `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
 
