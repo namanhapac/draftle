@@ -6,7 +6,7 @@ import { SpatialMatch, FRAME_HEAD } from '@/lib/engine/spatial';
 import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, type Speed } from '@/lib/engine/pacing';
-import { ENGINE_VERSION } from '@/lib/engine-server/run';
+import { replayable as canReplay } from '@/lib/engine-server/run';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
 import { Crest, Icon, Wordmark } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, type Club, type Fixture } from '../../types';
@@ -62,7 +62,7 @@ export function Viewer({ gameId, fixtureId }: { gameId: string; fixtureId: strin
   useEffect(() => {
     if (!row) return;
     const t = setTimeout(() => {
-      if (row.engine_version !== ENGINE_VERSION) return setReplayable(false);
+      if (!canReplay(row.engine_version, [row.home_sheet.formation, row.away_sheet.formation])) return setReplayable(false);
       const sim = new SpatialMatch(structuredClone(row.home_sheet), structuredClone(row.away_sheet), { seed: Number(row.seed), homeAdvantage: true, autoSubs: true }).run();
       if (sim.score[0] !== row.home_score || sim.score[1] !== row.away_score) return setReplayable(false);
       setM(sim);

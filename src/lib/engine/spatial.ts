@@ -15,7 +15,8 @@
 
 import type { ChanceType, Competition, MatchEvent, MatchOptions, Mentality, Player, PlayerMatchState, ShotOutcome, Slot, Tactics, TeamSheet } from './types.ts';
 import { Rng } from './rng.ts';
-import { FORMATIONS, roleFit } from './formations.ts';
+import { FORMATIONS, roleFit, roleOffset, slotBaseY } from './formations.ts';
+import { dutyMods, lean, validDuty, type DutyMods } from './duties.ts';
 import { chemistryMultiplier, teamLinks, type LinkInfo } from './chemistry.ts';
 import type { Counters } from './engine.ts';
 
@@ -184,45 +185,6 @@ function inBox(x: number, y: number) {
   return x > W - 16.5 && Math.abs(y - H / 2) < 20.16;
 }
 
-const SLOT_Y_CACHE = new Map<string, number[]>();
-function slotBaseY(formation: string): number[] {
-  const c = SLOT_Y_CACHE.get(formation);
-  if (c) return c;
-  const slots = FORMATIONS[formation];
-  const comp: Record<string, number> = { GK: 0, CB: 0.45, DM: 0.4, CM: 0.55, AM: 0.4, ST: 0.35, LB: 1, RB: 1, LW: 1, RW: 1 };
-  const out = slots.map((s, i) => {
-    const laneY = { L: 8, C: 34, R: 60 }[s.lane];
-    let y = 34 + (laneY - 34) * comp[s.role];
-    const same = slots.map((_, j) => j).filter((j) => slots[j].role === s.role && slots[j].lane === s.lane);
-    if (same.length > 1) y += (same.indexOf(i) - (same.length - 1) / 2) * 15;
-    return y;
-  });
-  SLOT_Y_CACHE.set(formation, out);
-  return out;
-}
-
-function roleOffset(s: Slot): number {
-  switch (s.role) {
-    case 'GK':
-    case 'CB':
-      return 0;
-    case 'LB':
-    case 'RB':
-      return s.line === 'MID' ? 20 : 7;
-    case 'DM':
-      return 11;
-    case 'CM':
-      return 21;
-    case 'AM':
-      return 31;
-    case 'LW':
-    case 'RW':
-      return s.line === 'MID' ? 25 : 37;
-    default:
-      return 41;
-  }
-}
-
 export class SpatialMatch {
   readonly teams: [TeamSheet, TeamSheet];
   readonly opts: MatchOptions;
@@ -292,7 +254,7 @@ export class SpatialMatch {
         this.rosterIdx.set(p.id, this.roster.length);
         this.roster.push(p.id);
       }
-      sheet.startingXI.forEach((id, i) => this.addState(id, t, slots[i]));
+      sheet.startingXI.forEach((id, i) => this.addState(id, t, slots[i], sheet.xiRoles?.[i]));
       for (const id of sheet.bench) this.addState(id, t, null);
     }
     this.formation = [home.formation, away.formation];
@@ -346,13 +308,18 @@ export class SpatialMatch {
     return this.formation[team];
   }
 
-  setShape(team: 0 | 1, formation: string, ids: string[]): boolean {
+  /** New formation (and optionally player roles, aligned with ids) for the players on the pitch. */
+  setShape(team: 0 | 1, formation: string, ids: string[], duties?: (string | null | undefined)[]): boolean {
     const slots = FORMATIONS[formation];
     if (!slots) return false;
     const on = new Set(this.onPitch(team).map((o) => o.player.id));
     if (ids.some((id) => !on.has(id)) || new Set(ids).size !== ids.length || ids.length !== on.size) return false;
     const use = slots.slice(0, ids.length);
-    ids.forEach((id, i) => (this.states.get(id)!.slot = use[i]));
+    ids.forEach((id, i) => {
+      const st = this.states.get(id)!;
+      st.slot = use[i];
+      st.duty = validDuty(use[i], duties ? duties[i] : st.duty);
+    });
     this.formation[team] = formation;
     this.refreshChemistry();
     return true;
@@ -364,6 +331,7 @@ export class SpatialMatch {
     if (!out || !inn || out.team !== team || inn.team !== team) return false;
     if (!out.slot || inn.slot || inn.appeared || inn.sentOff || this.subsUsed[team] >= SPATIAL.maxSubs) return false;
     inn.slot = out.slot;
+    inn.duty = out.duty;
     inn.appeared = true;
     inn.minutesOn = Math.floor(this.minute);
     out.slot = null;
@@ -422,9 +390,9 @@ export class SpatialMatch {
 
   // ======================= setup =======================
 
-  private addState(id: string, team: 0 | 1, slot: Slot | null) {
+  private addState(id: string, team: 0 | 1, slot: Slot | null, duty?: string) {
     if (!this.byId.has(id)) throw new Error(`Unknown player id ${id}`);
-    this.states.set(id, { id, team, slot, energy: 100, yellow: 0, sentOff: false, injured: false, minutesOn: 0, minutesOff: null, appeared: slot !== null });
+    this.states.set(id, { id, team, slot, ...(slot ? { duty: validDuty(slot, duty) } : {}), energy: 100, yellow: 0, sentOff: false, injured: false, minutesOn: 0, minutesOff: null, appeared: slot !== null });
     this.counters.set(id, { keyPasses: 0, tackles: 0, interceptions: 0, fouls: 0, shots: 0, onTarget: 0, saves: 0, errors: 0, passes: 0, passesDone: 0, dribbles: 0 });
   }
 
@@ -536,6 +504,11 @@ export class SpatialMatch {
     const missing = Math.max(0, 11 - n);
     const home = t === 0 && this.opts.homeAdvantage ? SPATIAL.homeBoost : 1;
     return this.chem[t] * home * this.day[t] * (1 - SPATIAL.redCardPenalty * missing);
+  }
+
+  /** The player's role modifiers (neutral for the standard role). */
+  private dm(b: Body): DutyMods {
+    return dutyMods(b.st.duty);
   }
 
   private e(b: Body, a: Attr): number {
@@ -652,7 +625,7 @@ export class SpatialMatch {
     for (const b of this.bodies.values()) {
       const sp = hyp(b.vx, b.vy);
       const tac = this.tactics[b.team];
-      const rate = SPATIAL.fatigue * (0.4 + (sp / 7) ** 2) * (1.3 - b.player.attrs.physical / 20) * SPATIAL.mentality[tac.mentality].fatigue * SPATIAL.pressingFatigue[tac.pressing];
+      const rate = SPATIAL.fatigue * (0.4 + (sp / 7) ** 2) * (1.3 - b.player.attrs.physical / 20) * SPATIAL.mentality[tac.mentality].fatigue * SPATIAL.pressingFatigue[tac.pressing] * this.dm(b).fatigue;
       b.st.energy = Math.max(25, b.st.energy - rate * DT);
     }
     for (const t of [0, 1] as const) {
@@ -868,6 +841,7 @@ export class SpatialMatch {
     const opts: { U: number; go: () => void; k?: string }[] = [];
     const lossHere = value(W - cx, H - cy) * SPATIAL.lossWeight + SPATIAL.turnoverCost;
     const offLine = this.offsideLine(t);
+    const cdm = this.dm(c);
 
     // 1. Shoot
     const xgNow = cx > 66 && !this.isGk(c) ? this.shotXg(c, false) : 0;
@@ -875,7 +849,7 @@ export class SpatialMatch {
       const xg = xgNow;
       const tendency = 0.8 + this.e(c, 'attacking') / 40;
       const far = hyp(W - cx, cy - H / 2) > 20 ? 0.75 : 1;
-      opts.push({ U: xg * SPATIAL.shotBias * ment.shot * tendency * far + 0.003, go: () => this.shoot(c, {}) });
+      opts.push({ U: (xg * SPATIAL.shotBias * ment.shot * tendency * far + 0.003) * cdm.shot, go: () => this.shoot(c, {}) });
     }
 
     // 2. Passes (ground, through, long, cross)
@@ -902,6 +876,9 @@ export class SpatialMatch {
       if (tac.tempo === 'slow') U += 0.004 * (plan.p - 0.8);
       if (tac.tempo === 'fast') U += 0.00008 * (tx - cx);
       if (kind === 'cross' && tac.width === 'wide') U *= 1.1;
+      if (kind === 'through' || kind === 'long') U = lean(U, cdm.through);
+      else if (kind === 'cross') U = lean(U, cdm.cross * (0.85 + 0.15 * this.dm(m).box));
+      else if (dist0 < 16) U = lean(U, cdm.safe);
       opts.push({ U, go: () => this.executePass(c, m, kind, plan), k: kind + ':' + plan.p.toFixed(2) + '@' + Math.round(tx) });
     }
 
@@ -933,12 +910,12 @@ export class SpatialMatch {
           const space = (px > W - 32 ? 0.7 : 1) * Math.min(this.minDist(d, ax, ay), this.minDist(d, (ax + c.x) / 2, (ay + c.y) / 2) + 1);
           const pLose = clamp(0.04 + 0.35 * Math.exp(-space / 3), 0.04, 0.4);
           const U = (1 - pLose) * value(px, py) - pLose * lossHere;
-          opts.push({ U, go: () => this.startCarry(c, ax, ay), k: 'carry' });
+          opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay), k: 'carry' });
         } else {
           const o = blocker;
           const { pBeat, pFoul } = this.takeOnOdds(o, c);
           const U = pBeat * value(px, py) + pFoul * value(cx, cy) * 1.15 - (1 - pBeat - pFoul) * lossHere * 1.2;
-          opts.push({ U, go: () => this.takeOn(c, o, ax, ay), k: 'takeon:' + pBeat.toFixed(2) });
+          opts.push({ U: lean(U, cdm.carry), go: () => this.takeOn(c, o, ax, ay), k: 'takeon:' + pBeat.toFixed(2) });
         }
       }
     }
@@ -1428,7 +1405,7 @@ export class SpatialMatch {
       if (this.isGk(o) && fx(d, o.x) > 16) continue;
       if (o.cooldown > this.t || o.stumble > this.t) continue;
       if (hyp(o.x - c.x, o.y - c.y) > 1.6) continue;
-      if (!this.rng.chance(1 - Math.exp(-rate * DT))) continue;
+      if (!this.rng.chance(1 - Math.exp(-rate * this.dm(o).press * DT))) continue;
       o.cooldown = this.t + 3;
       const { pBeat, pFoul } = this.takeOnOdds(o, c);
       const r = this.rng.next();
@@ -1612,9 +1589,10 @@ export class SpatialMatch {
     let si = slots.indexOf(slot);
     if (si < 0) si = 0;
     const baseY = slotBaseY(this.formation[t])[si];
+    const dm = this.dm(b);
     if (slot.role === 'GK') {
       let gx: number;
-      if (inPoss) gx = clamp(3 + bx * 0.1, 4, tac.line === 'high' ? 16 : 12);
+      if (inPoss) gx = clamp(3 + bx * 0.1, 4, (tac.line === 'high' ? 16 : 12) + dm.keeperLine);
       else gx = bx < 30 ? 2 + bx * 0.04 : 4 + (tac.line === 'high' && bx > 50 ? 6 : 0);
       const gy = H / 2 + (by - H / 2) * (inPoss ? 0.1 : 0.16);
       return { x: fx(t, gx), y: fy(t, gy) };
@@ -1636,9 +1614,9 @@ export class SpatialMatch {
       wm = 0.74;
       shift = 0.4;
     }
-    let x = L + roleOffset(slot) * scale;
+    let x = L + roleOffset(slot) * scale + (inPoss ? dm.depth : dm.defDepth);
     if (!inPoss && tac.pressing === 'low' && slot.line === 'ATT') x = Math.min(x, L + 26);
-    let y = H / 2 + (baseY - H / 2) * wm + (by - H / 2) * shift;
+    let y = H / 2 + (baseY - H / 2) * wm * (inPoss ? dm.width : 1) + (by - H / 2) * shift;
     if (inPoss) {
       // Strikers and wingers sit on the last line, not beyond it.
       const off = this.offsideLine(t);
@@ -1734,7 +1712,7 @@ export class SpatialMatch {
       if (!b.run && c && b.runCooldown < this.t && rx > 32) {
         const roleW = { ST: 1, LW: 0.8, RW: 0.8, AM: 0.55, CM: 0.2, LB: 0, RB: 0, DM: 0.03, CB: 0, GK: 0 }[role] ?? 0;
         const overlap = (role === 'LB' || role === 'RB') && rx > 50 && Math.sign(fy(t, b.y) - H / 2) === Math.sign(ry - H / 2) && Math.abs(ry - H / 2) > 14;
-        const w = overlap ? 0.6 : roleW;
+        const w = overlap ? 0.6 * this.dm(b).overlap : roleW * this.dm(b).runs;
         const rate = 0.2 * w * (this.e(b, 'attacking') / 14) * ment.runs * (tac.tempo === 'fast' ? 1.2 : 1);
         if (w > 0 && this.rng.chance(rate * DT)) {
           const by = fy(t, b.y);
@@ -1771,7 +1749,8 @@ export class SpatialMatch {
         { x: W - 19, y: H / 2 - near * 2 }, // edge
       ];
       const order = ['ST', 'LW', 'RW', 'AM', 'CM'];
-      const cands = mates.filter((b) => !b.run && order.includes(b.st.slot!.role)).sort((a, b) => order.indexOf(a.st.slot!.role) - order.indexOf(b.st.slot!.role));
+      const boxRank = (b: Body) => order.indexOf(b.st.slot!.role) - (this.dm(b).box - 1) * 4;
+      const cands = mates.filter((b) => !b.run && order.includes(b.st.slot!.role)).sort((a, b) => boxRank(a) - boxRank(b));
       cands.slice(0, spots.length).forEach((b, i) => {
         const s = spots[i];
         b.tx = fx(t, Math.min(s.x, off + (cx > W - 18 ? 30 : 0)));
@@ -1837,17 +1816,18 @@ export class SpatialMatch {
       const L = hyp(dx, dy) || 1;
       return { x: x + (dx / L) * k, y: y + (dy / L) * k };
     };
-    const sorted = [...defs].sort((a, b) => hyp(a.x - ref.x, a.y - ref.y) - hyp(b.x - ref.x, b.y - ref.y));
+    const sorted = [...defs].sort((a, b) => hyp(a.x - ref.x, a.y - ref.y) / this.dm(a).press - hyp(b.x - ref.x, b.y - ref.y) / this.dm(b).press);
     const zoneOk = bxOwn < SPATIAL.press.zone[tac.pressing];
     const trig = SPATIAL.press.trigger[tac.pressing];
     const pressers = new Set<Body>();
     if (sorted[0] && !this.gkHold) {
       const p1 = sorted[0];
       const dist = hyp(p1.x - ref.x, p1.y - ref.y);
-      const g = goalSide(ref.x, ref.y, zoneOk && dist < trig ? 1.7 : 5);
+      const ptrig = trig * this.dm(p1).press;
+      const g = goalSide(ref.x, ref.y, zoneOk && dist < ptrig ? 1.7 : 5);
       p1.tx = g.x;
       p1.ty = g.y;
-      p1.urgent = zoneOk && dist < trig;
+      p1.urgent = zoneOk && dist < ptrig;
       pressers.add(p1);
       if (sorted[1] && (tac.pressing === 'high' || bxOwn < 30) && hyp(sorted[1].x - ref.x, sorted[1].y - ref.y) < 18) {
         const g2 = goalSide(ref.x, ref.y, 6);
@@ -1861,7 +1841,7 @@ export class SpatialMatch {
     if (gk && c && c.team === t) {
       const cxo = fx(d, c.x);
       const dgoal = hyp(cxo, c.y - H / 2);
-      if (dgoal < 15 && Math.abs(c.y - H / 2) < 14) {
+      if (dgoal < 15 * this.dm(gk).rush && Math.abs(c.y - H / 2) < 14) {
         const k = clamp(1 - 2 / dgoal, 0.2, 0.85);
         gk.tx = own.x + (c.x - own.x) * k;
         gk.ty = own.y + (c.y - own.y) * k;

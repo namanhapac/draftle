@@ -44,7 +44,7 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
       [fixture.home_club_id, fixture.away_club_id].map(async (clubId) => {
         const { data: club, error } = await admin
           .from('clubs')
-          .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics, philosophy')
+          .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics, xi_roles, philosophy')
           .eq('id', clubId)
           .single();
         if (error) throw error;
