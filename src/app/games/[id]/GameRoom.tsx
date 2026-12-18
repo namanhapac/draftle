@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon, Wordmark, type IconName } from '@/components/ui';
-import { CLUB_COLUMNS, FIXTURE_COLUMNS, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Pick, type SquadPlayer } from './types';
+import { CLUB_COLUMNS, FIXTURE_COLUMNS, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
+import { asLook } from '@/lib/kit';
 import { Lobby } from './Lobby';
 import { DraftRoom, DraftBoard } from './Draft';
 import { Hub, TablesAndFixtures } from './Hub';
@@ -47,7 +48,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const [picks, setPicks] = useState<Pick[]>([]);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [pool, setPool] = useState<Footballer[]>([]);
-  const [managers, setManagers] = useState<Map<string, string>>(new Map());
+  const [managers, setManagers] = useState<Map<string, Manager>>(new Map());
   const [matches, setMatches] = useState<MatchLines[]>([]);
   const [squad, setSquad] = useState<SquadPlayer[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -65,11 +66,17 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     setClubs((c.data ?? []) as Club[]);
     setPicks(p.data ?? []);
     setFixtures((f.data ?? []) as Fixture[]);
-    const owners = (c.data ?? []).map((x) => x.owner_id);
-    if (owners.length) {
-      const { data } = await supabase.from('profiles').select('id, display_name').in('id', owners);
-      setManagers(new Map((data ?? []).map((x) => [x.id, x.display_name ?? 'Manager'])));
-    }
+    const list = (c.data ?? []) as Club[];
+    const owners = list.map((x) => x.owner_id).filter(Boolean) as string[];
+    const { data: profs } = owners.length
+      ? await supabase.from('profiles').select('id, display_name, manager_look').in('id', owners)
+      : { data: [] as { id: string; display_name: string | null; manager_look: unknown }[] };
+    const byId = new Map((profs ?? []).map((x) => [x.id, x]));
+    setManagers(new Map(list.map((x): [string, Manager] => {
+      if (x.is_bot || !x.owner_id) return [x.id, { name: x.manager_name ?? 'Bot', look: asLook(x.manager_look), bot: true }];
+      const pr = byId.get(x.owner_id);
+      return [x.id, { name: pr?.display_name ?? 'Manager', look: asLook(pr?.manager_look), bot: false }];
+    })));
     if ((f.data ?? []).some((x) => x.status === 'played')) {
       const { data } = await supabase.from('matches').select('fixture_id, player_lines').eq('game_id', gameId);
       setMatches((data ?? []) as MatchLines[]);
@@ -155,11 +162,11 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
       <RoomBar game={game} myClub={myClub} tabs={game.status === 'lobby' ? [] : tabs} current={current} onTab={setTab} />
       {err && <div className="toast" role="alert" onClick={() => setErr(null)}>{err}</div>}
 
-      {game.status === 'lobby' && <Lobby game={game} clubs={clubs} managers={managers} userId={userId} onStart={() => call('start_draft', { p_game_id: gameId })} />}
+      {game.status === 'lobby' && <Lobby game={game} clubs={clubs} managers={managers} userId={userId} call={call} onStart={() => call('start_draft', { p_game_id: gameId })} />}
 
       {game.status !== 'lobby' && current === 'draft' && (
         game.status === 'drafting'
-          ? <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} />
+          ? <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} />
           : <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />
       )}
       {game.status !== 'lobby' && current === 'squad' && (

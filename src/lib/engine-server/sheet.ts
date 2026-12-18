@@ -1,6 +1,6 @@
 // Turns database rows into engine TeamSheets.
 import { FORMATIONS, roleFit } from '../engine/formations.ts';
-import type { Mentality, Player, Role, TeamSheet } from '../engine/types.ts';
+import type { Mentality, Philosophy, Player, Role, TeamSheet } from '../engine/types.ts';
 
 export interface FootballerRow {
   id: string;
@@ -24,7 +24,10 @@ export interface ClubRow {
   bench: string[];
   mentality: string;
   tactics: Record<string, string>;
+  philosophy?: string | null;
 }
+
+const PHILOSOPHIES: Philosophy[] = ['fiery', 'cool', 'motivator', 'showman', 'oldschool', 'gambler'];
 
 export function toPlayer(f: FootballerRow): Player {
   return {
@@ -111,5 +114,6 @@ export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
     bench,
     mentality,
     tactics: cleanTactics(club.tactics),
+    ...(PHILOSOPHIES.includes(club.philosophy as Philosophy) ? { philosophy: club.philosophy as Philosophy } : {}),
   };
 }

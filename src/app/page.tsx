@@ -52,8 +52,11 @@ export default function Landing() {
   const [code, setCode] = useState('');
 
   useEffect(() => {
-    createClient().auth.getClaims().then(({ data }) => setSignedIn(!!data?.claims));
-  }, []);
+    createClient().auth.getClaims().then(({ data }) => {
+      setSignedIn(!!data?.claims);
+      if (data?.claims) router.replace('/games'); // signed in: home is /games
+    });
+  }, [router]);
 
   function join(e: React.FormEvent) {
     e.preventDefault();

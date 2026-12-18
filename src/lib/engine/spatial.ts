@@ -413,7 +413,7 @@ export class SpatialMatch {
     const fit = slot ? roleFit(p.roles, slot.role) : 1;
     const form = 1 + SPATIAL.formPerPoint * p.form;
     const energy = 0.88 + 0.12 * (o.st.energy / 100);
-    return this.squash(p.attrs[attr]) * fit * form * energy * this.splitMod(p) * this.teamFactor(o.st.team);
+    return this.squash(p.attrs[attr]) * fit * form * energy * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, attr);
   }
 
   private squash(v: number): number {
@@ -503,6 +503,31 @@ export class SpatialMatch {
     if (!s) return 1;
     const shrunk = (s.delta * s.matches) / (s.matches + SPATIAL.splitShrinkMatches);
     return 1 + SPATIAL.splitPerRatingPoint * shrunk;
+  }
+
+  /** Manager philosophy. Small on purpose: attitude, not a cheat code. */
+  private philMod(t: 0 | 1, attr: Attr): number {
+    const ph = this.teams[t].philosophy;
+    if (!ph) return 1;
+    switch (ph) {
+      case 'fiery':
+        return attr === 'physical' || attr === 'defending' ? 1.03 : 1;
+      case 'cool':
+        return attr === 'mental' ? 1.04 : 1;
+      case 'motivator': {
+        const behind = this.score[t] < this.score[t === 0 ? 1 : 0];
+        if (behind) return attr === 'attacking' || attr === 'mental' ? 1.05 : 1;
+        return attr === 'mental' ? 0.98 : 1;
+      }
+      case 'showman':
+        return attr === 'creativity' || attr === 'attacking' ? 1.04 : attr === 'defending' ? 0.97 : 1;
+      case 'oldschool':
+        return attr === 'defending' ? 1.04 : attr === 'creativity' ? 0.97 : 1;
+      case 'gambler':
+        if (this.minute < 70) return 1;
+        return attr === 'attacking' ? 1.06 : attr === 'defending' ? 0.95 : 1;
+    }
+    return 1;
   }
 
   private teamFactor(t: 0 | 1): number {
@@ -751,6 +776,7 @@ export class SpatialMatch {
     }
     const [lo, hi] = SPATIAL.reaction;
     let react = (lo + this.rng.next() * (hi - lo)) * SPATIAL.tempo[this.tactics[b.team].tempo];
+    if (this.teams[b.team].philosophy === 'cool') react *= 1.06; // composed, a touch slower
     const press = this.minDist(b.team === 0 ? 1 : 0, b.x, b.y);
     if (press < 4) react *= 0.55;
     if (opts.held) react = 2.5 + this.rng.next() * 3;
@@ -1455,6 +1481,7 @@ export class SpatialMatch {
   private cardCheck(b: Body, pYellow: number) {
     if (b.st.sentOff) return;
     if (this.rng.chance(SPATIAL.straightRedPerFoul)) return this.sendOff(b);
+    if (this.teams[b.team].philosophy === 'fiery') pYellow *= 1.35;
     if (this.rng.chance(b.st.yellow > 0 ? pYellow * 0.45 : pYellow)) {
       b.st.yellow++;
       this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team: b.team, kind: 'yellow', players: [b.id], importance: b.st.yellow >= 2 ? 3 : 2, t: this.t });

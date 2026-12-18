@@ -1,18 +1,58 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { useRequireUser } from '@/lib/hooks/useUser';
+import { useRequireManager, useRequireUser } from '@/lib/hooks/useUser';
 import { ClubFields, ClubPreview, emptyClub } from '@/components/ClubFields';
 import { CloseLink, PitchPanel, Split, Steps, TopBar } from '@/components/shell';
 import { Icon, Sprite } from '@/components/ui';
+import { Figurine } from '@/components/Figurine';
+import { BOT_LOOKS, asLook, type Look } from '@/lib/kit';
 
 type Mode = 'league' | 'tournament' | 'quick';
-const MODES: { id: Mode; name: string; img: string; lines: string[] }[] = [
-  { id: 'league', name: 'League', img: 'ball.png', lines: ['Double round robin', 'Home and away'] },
-  { id: 'tournament', name: 'Tournament', img: 'trophy.png', lines: ['Group stage', 'Semis and a final'] },
-  { id: 'quick', name: 'Quick game', img: 'ball.png', lines: ['Single round robin', 'Done in one sitting'] },
+const MODES: { id: Mode; name: string; lines: string[] }[] = [
+  { id: 'league', name: 'League', lines: ['Play every rival twice', 'Most points wins'] },
+  { id: 'tournament', name: 'Tournament', lines: ['Groups, then knockouts', 'Win the final'] },
+  { id: 'quick', name: 'Quick game', lines: ['Play every rival once', 'Done in one sitting'] },
 ];
+
+/** Matchdays and fixtures for n clubs, matching generate_fixtures in the database. */
+function schedule(mode: Mode, n: number) {
+  const rounds = (k: number) => (k % 2 === 0 ? k - 1 : k);
+  const games = (k: number) => (k * (k - 1)) / 2;
+  if (mode === 'league') return { days: 2 * rounds(n), fixtures: 2 * games(n) };
+  if (mode === 'quick') return { days: rounds(n), fixtures: games(n) };
+  if (n <= 5) return { days: rounds(n) + 2, fixtures: games(n) + 3 };
+  const a = Math.ceil(n / 2), b = Math.floor(n / 2);
+  return { days: Math.max(rounds(a), rounds(b)) + 2, fixtures: games(a) + games(b) + 3 };
+}
+
+function FormatArt({ mode }: { mode: Mode }) {
+  const cell = (bg: string, key: number | string) => <span key={key} style={{ width: 14, height: 12, background: bg, border: '2px solid var(--ink)' }} />;
+  return (
+    <span aria-hidden="true" style={{ height: 96, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, border: '2px solid var(--ink)', background: 'repeating-linear-gradient(90deg, var(--pitch) 0 28px, var(--pitch-2) 28px 56px)' }}>
+      {mode === 'league' && (
+        <span style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 14px)', gap: 2 }}>
+          {Array.from({ length: 20 }, (_, i) => cell(i % 5 === 0 ? 'var(--ink)' : [3, 7, 9, 13].includes(i) ? 'var(--gold)' : 'var(--card)', i))}
+        </span>
+      )}
+      {mode === 'tournament' && (
+        <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+          <span className="stack" style={{ gap: 4 }}>{[0, 1, 2, 3].map((i) => <span key={i} style={{ width: 26, height: 10, background: 'var(--card)', border: '2px solid var(--ink)' }} />)}</span>
+          <span className="stack" style={{ gap: 18 }}>{[0, 1].map((i) => <span key={i} style={{ width: 26, height: 10, background: 'var(--card)', border: '2px solid var(--ink)' }} />)}</span>
+          <Sprite src="trophy.png" w={28} h={32} />
+        </span>
+      )}
+      {mode === 'quick' && (
+        <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+          <Sprite src="/brand/ball.png" w={30} h={30} />
+          {[0, 1, 2].map((i) => <span key={i} style={{ width: 14, height: 10, background: 'var(--card)', border: '2px solid var(--ink)' }} />)}
+          <Icon name="bolt" size={26} color="var(--gold)" />
+        </span>
+      )}
+    </span>
+  );
+}
 
 function Seg<T extends string | number>({ options, value, onChange, label, fmt = String }: { options: T[]; value: T; onChange: (v: T) => void; label: string; fmt?: (v: T) => string }) {
   return (
@@ -34,9 +74,10 @@ function SettingRow({ label, children }: { label: string; children: React.ReactN
 // New game: mode and settings, then your club, then the lobby.
 export default function NewGame() {
   const userId = useRequireUser();
+  useRequireManager(userId);
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
-  const [name, setName] = useState('');
+  const [name, setName] = useState('DRAF-TLE game');
   const [mode, setMode] = useState<Mode>('league');
   const [players, setPlayers] = useState(4);
   const [budget, setBudget] = useState(200);
@@ -45,13 +86,30 @@ export default function NewGame() {
   const [club, setClub] = useState(emptyClub());
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [bots, setBots] = useState(0);
+  const [me, setMe] = useState<Look | null>(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    const sb = createClient();
+    sb.from('profiles').select('manager_look').eq('id', userId).maybeSingle().then(({ data }) => setMe(asLook(data?.manager_look)));
+    sb.from('clubs').select('id', { count: 'exact', head: true }).eq('owner_id', userId)
+      .then(({ count }) => setName((v) => (v === 'DRAF-TLE game' ? `DRAF-TLE game #${(count ?? 0) + 1}` : v)));
+  }, [userId]);
+
+  const addBot = () => { if (bots + 1 < 8) { setBots(bots + 1); if (bots + 2 > players) setPlayers(bots + 2); } };
+  const removeBot = () => setBots(Math.max(0, bots - 1));
+  const setManagers = (n: number) => { setPlayers(n); if (bots > n - 1) setBots(n - 1); };
+  const { days, fixtures } = schedule(mode, players);
+  const picks = players * squad;
+  const draftMins = Math.ceil((picks - bots * squad) * timer / 60);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setErr(null);
     const { data, error } = await createClient().rpc('create_game', {
-      p_name: name.trim() || 'New game',
+      p_name: name.trim() || 'DRAF-TLE game',
       p_mode: mode,
       p_club_name: club.name,
       p_club_short: club.short,
@@ -62,6 +120,7 @@ export default function NewGame() {
       p_budget_m: budget,
       p_squad_size: squad,
       p_pick_seconds: timer,
+      p_bots: bots,
     });
     setBusy(false);
     if (error) setErr(error.message);
@@ -90,61 +149,105 @@ export default function NewGame() {
     );
   }
 
+  const seats = Array.from({ length: players }, (_, i) => i);
   return (
     <>
       <TopBar right={<CloseLink />} />
       <main className="page" style={{ paddingTop: 40 }}>
         <Steps at={1} />
-        <h1 className="title" style={{ marginBottom: 24 }}>New game</h1>
-        <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) 460px', gap: 40 }}>
-          <div className="stack" style={{ gap: 24 }}>
-            <div role="radiogroup" aria-label="Mode" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 16 }}>
-              {MODES.map((m) => {
-                const on = m.id === mode;
-                return (
-                  <button key={m.id} type="button" role="radio" aria-checked={on} onClick={() => setMode(m.id)}
-                    style={{ position: 'relative', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 14, padding: 20, borderRadius: 4, cursor: 'pointer', color: 'var(--ink)',
-                      background: 'var(--card)', border: on ? '3px solid var(--ink)' : '2px solid var(--ground-3)', boxShadow: on ? '5px 5px 0 var(--red)' : 'none' }}>
-                    {on && <span className="tag" style={{ position: 'absolute', right: 14, top: 14, background: 'var(--red)', color: 'var(--on-red)' }}>Selected</span>}
-                    <Sprite src={m.img} w={56} h={m.img === 'trophy.png' ? 64 : 56} />
-                    <span className="px" style={{ fontSize: 24 }}>{m.name}</span>
-                    <span className="stack" style={{ gap: 4 }}>
-                      {m.lines.map((l) => <span key={l} className="row" style={{ gap: 8, fontSize: 14 }}><Icon name="check" size={12} color="var(--pitch)" />{l}</span>)}
-                    </span>
-                  </button>
-                );
-              })}
+        <h1 className="title" style={{ marginBottom: 28, fontSize: 52 }}>New game</h1>
+        <form onSubmit={(e) => { e.preventDefault(); setStep(2); }} className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) 400px', gap: 40 }}>
+          <div className="stack" style={{ gap: 26, minWidth: 0 }}>
+            <div className="field">
+              <label htmlFor="game-name">Game name</label>
+              <div className="input"><input id="game-name" className="px" style={{ fontSize: 20 }} required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} /></div>
             </div>
-            <div className="panel" style={{ overflow: 'hidden', height: 192 }} aria-hidden="true">
-              <div className="stadium-strip" style={{ borderTop: 0 }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/sprites/stadium.png" alt="" />
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/sprites/stadium.png" alt="" />
+            <div className="field">
+              <span className="lbl">Format</span>
+              <div role="radiogroup" aria-label="Format" className="ng-formats">
+                {MODES.map((m) => {
+                  const on = m.id === mode;
+                  return (
+                    <button key={m.id} type="button" role="radio" aria-checked={on} onClick={() => setMode(m.id)} className="ng-format">
+                      <FormatArt mode={m.id} />
+                      <span className="px" style={{ fontSize: 24 }}>{m.name}</span>
+                      <span className="stack" style={{ gap: 4 }}>
+                        {m.lines.map((l) => <span key={l} className="row" style={{ gap: 8, fontSize: 14, flexWrap: 'nowrap' }}><Icon name="check" size={12} color="var(--pitch)" />{l}</span>)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="field">
+              <span className="lbl">Rules</span>
+              <div className="panel shadow" style={{ padding: '0 20px' }}>
+                <SettingRow label="Managers">
+                  <div className="seg" style={{ width: 200, marginLeft: 'auto' }}>
+                    <button type="button" aria-label="Fewer managers" onClick={() => setManagers(Math.max(4, players - 1))}>-</button>
+                    <span className="px" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, borderRight: '2px solid var(--ink)' }}>{players}</span>
+                    <button type="button" aria-label="More managers" onClick={() => setManagers(Math.min(8, players + 1))}>+</button>
+                  </div>
+                </SettingRow>
+                <SettingRow label="Budget"><Seg label="Budget" options={[150, 200, 250]} value={budget} onChange={setBudget} fmt={(v) => `${v}M`} /></SettingRow>
+                <SettingRow label="Squad size"><Seg label="Squad size" options={[14, 16, 18]} value={squad} onChange={setSquad} /></SettingRow>
+                <SettingRow label="Pick timer"><Seg label="Pick timer" options={[30, 45, 60]} value={timer} onChange={setTimer} fmt={(v) => `${v}s`} /></SettingRow>
+                <SettingRow label="Draft">
+                  <div className="seg" role="group" aria-label="Draft">
+                    <button type="button" aria-pressed="true">Snake</button>
+                    <button type="button" disabled style={{ color: 'var(--ink-2)', display: 'inline-flex', gap: 8, alignItems: 'center', justifyContent: 'center' }}><Icon name="lock" size={12} /> Auction</button>
+                  </div>
+                </SettingRow>
               </div>
             </div>
           </div>
 
-          <form onSubmit={(e) => { e.preventDefault(); setStep(2); }}>
-            <SettingRow label="Game name">
-              <div className="input" style={{ minHeight: 44 }}><input required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="GPT League · S3" aria-label="Game name" /></div>
-            </SettingRow>
-            <SettingRow label="Managers">
-              <div className="seg" style={{ width: 156 }}>
-                <button type="button" aria-label="Fewer managers" onClick={() => setPlayers(Math.max(4, players - 1))}>-</button>
-                <span className="px" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, borderRight: '2px solid var(--ink)' }}>{players}</span>
-                <button type="button" aria-label="More managers" onClick={() => setPlayers(Math.min(8, players + 1))}>+</button>
-              </div>
-            </SettingRow>
-            <SettingRow label="Budget"><Seg label="Budget" options={[150, 200, 250]} value={budget} onChange={setBudget} fmt={(v) => `${v}M`} /></SettingRow>
-            <SettingRow label="Squad size"><Seg label="Squad size" options={[14, 16, 18]} value={squad} onChange={setSquad} /></SettingRow>
-            <SettingRow label="Draft"><Seg label="Draft" options={['Snake']} value="Snake" onChange={() => {}} /></SettingRow>
-            <SettingRow label="Pick timer"><Seg label="Pick timer" options={[30, 45, 60]} value={timer} onChange={setTimer} fmt={(v) => `${v}s`} /></SettingRow>
-            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 24 }}>
-              <button type="submit" className="btn primary large">Next: your club <Icon name="arrow" size={16} /></button>
+          <aside className="ng-ticket">
+            <div style={{ background: 'var(--ink)', color: 'var(--card)', padding: '18px 22px 20px' }}>
+              <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>{MODES.find((m) => m.id === mode)?.name}</span>
+              <div className="px" style={{ fontSize: 30, lineHeight: 1.1, marginTop: 10, overflowWrap: 'anywhere' }}>{name || 'DRAF-TLE game'}</div>
             </div>
-          </form>
-        </div>
+            <div style={{ padding: '16px 22px 18px' }}>
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+                <span className="lbl">Managers</span>
+                <span className="px" style={{ fontSize: 16 }}>{1 + bots} / {players}</span>
+              </div>
+              <div className="ng-seats">
+                {seats.map((i) => {
+                  if (i === 0) return (
+                    <span key={i} className="ng-seat"><Figurine look={me} size={72} label="You" /><span className="lbl" style={{ fontSize: 9 }}>You</span></span>
+                  );
+                  if (i <= bots) return (
+                    <button key={i} type="button" className="ng-seat" onClick={i === bots ? removeBot : undefined} aria-label={i === bots ? `Remove bot ${i}` : `Bot ${i}`} title={i === bots ? 'Remove' : undefined}>
+                      <Figurine look={BOT_LOOKS[(i - 1) % BOT_LOOKS.length]} size={72} />
+                      <span className="lbl row" style={{ fontSize: 9, gap: 4 }}><Icon name="bot" size={9} /> Bot {i}</span>
+                    </button>
+                  );
+                  if (i === bots + 1) return (
+                    <button key={i} type="button" className="ng-seat" onClick={addBot} aria-label="Add bot">
+                      <span className="ng-open"><Icon name="plus" size={14} /><Icon name="bot" size={14} /></span>
+                      <span className="lbl" style={{ fontSize: 9 }}>Add bot</span>
+                    </button>
+                  );
+                  return (
+                    <span key={i} className="ng-seat"><span className="ng-open" style={{ opacity: 0.5 }}><Icon name="user" size={14} /></span><span className="lbl" style={{ fontSize: 9, color: 'var(--ground-3)' }}>Open</span></span>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="ng-stats">
+              {([[days, 'Matchdays'], [fixtures, 'Fixtures'], [picks, 'Picks'], [`${budget}M`, 'Budget'], [squad, 'Squad'], [`${draftMins}m`, 'Draft max']] as const).map(([v, l], i) => (
+                <div key={l} className="stack" style={{ gap: 4, padding: '12px 16px', borderLeft: i % 3 ? '2px dashed var(--ground-3)' : 0, borderTop: '2px dashed var(--ground-3)' }}>
+                  <span className="px" style={{ fontSize: 26, color: l === 'Budget' ? 'var(--red)' : 'var(--ink)' }}>{v}</span>
+                  <span className="lbl" style={{ fontSize: 9 }}>{l}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{ padding: 20, borderTop: '2px dashed var(--ground-3)' }}>
+              <button type="submit" className="btn primary large full" style={{ justifyContent: 'center' }}>Next: your club <Icon name="arrow" size={16} /></button>
+            </div>
+          </aside>
+        </form>
       </main>
     </>
   );

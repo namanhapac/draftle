@@ -50,7 +50,7 @@ export async function POST(_req: Request, ctx: RouteContext<'/api/fixtures/[id]/
       [fixture.home_club_id, fixture.away_club_id].map(async (clubId) => {
         const { data: club, error } = await admin
           .from('clubs')
-          .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics')
+          .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics, philosophy')
           .eq('id', clubId)
           .single();
         if (error) throw error;

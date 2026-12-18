@@ -17,3 +17,14 @@ export function useRequireUser() {
   }, [router, path]);
   return userId;
 }
+
+/** Signed-in pages that need a manager figurine send new accounts to make one first. */
+export function useRequireManager(userId: string | null) {
+  const router = useRouter();
+  useEffect(() => {
+    if (!userId) return;
+    createClient().from('profiles').select('manager_look').eq('id', userId).maybeSingle().then(({ data }) => {
+      if (!data?.manager_look) router.replace(`/manager?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    });
+  }, [userId, router]);
+}

@@ -1,5 +1,9 @@
 // Shapes the game room reads from Supabase, plus small shared helpers.
 import type { Player } from '@/lib/engine/types';
+import type { Look } from '@/lib/kit';
+
+/** Who runs a club: a person (their manager figurine) or a bot. Keyed by club id. */
+export interface Manager { name: string; look: Look | null; bot: boolean }
 
 export interface Game {
   id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished';
@@ -7,7 +11,8 @@ export interface Game {
   draft_type: string; pick_seconds: number; pick_no: number; pick_deadline: string | null;
 }
 export interface Club {
-  id: string; name: string; short_code: string; owner_id: string; draft_position: number | null; budget_left_m: number;
+  id: string; name: string; short_code: string; owner_id: string | null; draft_position: number | null; budget_left_m: number;
+  is_bot: boolean; manager_name: string | null; manager_look: unknown; philosophy: string | null;
   primary_color: string; secondary_color: string; home_ground: string | null; formation: string; starting_xi: string[]; bench: string[];
   mentality: string; tactics: Record<string, string> | null;
 }
@@ -21,7 +26,7 @@ export interface Fixture {
 export interface SquadPlayer { id: string; name: string; short_name: string; nation: string; roles: string[]; attrs: Player['attrs']; overall: number | null; kit_number: number | null }
 
 export const CLUB_COLUMNS =
-  'id, name, short_code, owner_id, draft_position, budget_left_m, primary_color, secondary_color, home_ground, formation, starting_xi, bench, mentality, tactics';
+  'id, name, short_code, owner_id, is_bot, manager_name, manager_look, philosophy, draft_position, budget_left_m, primary_color, secondary_color, home_ground, formation, starting_xi, bench, mentality, tactics';
 export const FIXTURE_COLUMNS =
   'id, matchday, home_club_id, away_club_id, status, home_score, away_score, stage, group_label, home_pens, away_pens, winner_club_id';
 

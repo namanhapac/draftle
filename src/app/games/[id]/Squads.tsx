@@ -2,12 +2,13 @@
 import { useMemo, useState } from 'react';
 import { Crest, PlayerFace, PosTag, lineOf } from '@/components/ui';
 import { portraitUrl } from '@/lib/portraits';
-import type { Club, Footballer, Game, Pick } from './types';
+import type { Club, Footballer, Game, Manager, Pick } from './types';
+import { Figurine } from '@/components/Figurine';
 
 const ORDER = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
 /** Every club's drafted squad, one club at a time. */
-export function Squads({ game, clubs, picks, pool, managers, userId }: { game: Game; clubs: Club[]; picks: Pick[]; pool: Footballer[]; managers: Map<string, string>; userId: string }) {
+export function Squads({ game, clubs, picks, pool, managers, userId }: { game: Game; clubs: Club[]; picks: Pick[]; pool: Footballer[]; managers: Map<string, Manager>; userId: string }) {
   const order = [...clubs].sort((a, b) => Number(b.owner_id === userId) - Number(a.owner_id === userId) || (a.draft_position ?? 0) - (b.draft_position ?? 0));
   const [clubId, setClubId] = useState(order[0]?.id);
   const club = clubs.find((c) => c.id === clubId) ?? order[0];
@@ -33,9 +34,10 @@ export function Squads({ game, clubs, picks, pool, managers, userId }: { game: G
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
         <div className="row" style={{ flexWrap: 'nowrap', gap: 14 }}>
           <Crest primary={club.primary_color} secondary={club.secondary_color} size={48} />
+          <Figurine look={managers.get(club.id)?.look} size={48} label={managers.get(club.id)?.name} />
           <div>
             <h1 className="title" style={{ fontSize: 34 }}>{club.name}</h1>
-            <div className="muted">{managers.get(club.owner_id) ?? 'Manager'}</div>
+            <div className="muted">{managers.get(club.id)?.name ?? 'Manager'}</div>
           </div>
         </div>
         <div className="row" style={{ gap: 24 }}>

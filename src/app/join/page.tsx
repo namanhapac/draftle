@@ -2,14 +2,16 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { useRequireUser } from '@/lib/hooks/useUser';
+import { useRequireManager, useRequireUser } from '@/lib/hooks/useUser';
 import { ClubFields, ClubPreview, emptyClub } from '@/components/ClubFields';
 import { CloseLink, PitchPanel, Split, Steps, TopBar } from '@/components/shell';
 import { Crest, Icon } from '@/components/ui';
+import { Figurine } from '@/components/Figurine';
+import { asLook } from '@/lib/kit';
 
 interface Preview {
   name: string; mode: string; status: string; budget_m: number; squad_size: number; draft_type: string; pick_seconds: number; max_players: number; min_players: number;
-  clubs: { name: string; short_code: string; primary_color: string; secondary_color: string; manager: string | null; host: boolean }[];
+  clubs: { name: string; short_code: string; primary_color: string; secondary_color: string; manager: string | null; host: boolean; bot?: boolean; look?: unknown }[];
 }
 const MODE_NAME: Record<string, string> = { league: 'League', tournament: 'Tournament', quick: 'Quick game' };
 
@@ -17,6 +19,7 @@ const MODE_NAME: Record<string, string> = { league: 'League', tournament: 'Tourn
 function JoinForm() {
   const params = useSearchParams();
   const userId = useRequireUser();
+  useRequireManager(userId);
   const router = useRouter();
   const [code, setCode] = useState(params.get('code') ?? '');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -131,10 +134,11 @@ function JoinForm() {
               <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {preview.clubs.map((c) => (
                   <li key={c.short_code + c.name} className="row" style={{ padding: '12px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
+                    <Figurine look={asLook(c.look)} size={48} />
                     <Crest primary={c.primary_color} secondary={c.secondary_color} size={28} />
                     <span className="stack" style={{ gap: 0, flex: 1 }}>
                       <strong>{c.name}</strong>
-                      <span className="muted" style={{ fontSize: 13 }}>{c.manager ?? 'Manager'}{c.host ? ' · Host' : ''}</span>
+                      <span className="muted" style={{ fontSize: 13 }}>{c.manager ?? 'Manager'}{c.host ? ' · Host' : ''}{c.bot ? ' · Bot' : ''}</span>
                     </span>
                   </li>
                 ))}

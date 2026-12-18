@@ -94,7 +94,11 @@ export interface TeamSheet {
   tactics?: Partial<Tactics>;
   setPieceTaker?: string; // player id
   penaltyTaker?: string; // player id
+  philosophy?: Philosophy; // the manager's attitude; absent = neutral
 }
+
+/** Manager philosophy: attitude and energy, small nudges to how a team plays. */
+export type Philosophy = 'fiery' | 'cool' | 'motivator' | 'showman' | 'oldschool' | 'gambler';
 
 export interface MatchOptions {
   seed: number;

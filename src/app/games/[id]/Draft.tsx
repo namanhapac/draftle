@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Crest, Icon, lineOf, PlayerFace, PosTag } from '@/components/ui';
 import { portraitUrl } from '@/lib/portraits';
-import { snake, type Club, type Footballer, type Game, type Pick } from './types';
+import { snake, type Club, type Footballer, type Game, type Manager, type Pick } from './types';
+import { Figurine } from '@/components/Figurine';
 
 type Line = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
 const LINES: Line[] = ['ALL', 'GK', 'DEF', 'MID', 'FWD'];
@@ -18,7 +19,7 @@ function useClock(deadline: string | null) {
   return deadline ? Math.max(0, Math.ceil((new Date(deadline).getTime() - now) / 1000)) : null;
 }
 
-export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { userId: string; call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void> }) {
+export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: Props & { userId: string; managers: Map<string, Manager>; call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void> }) {
   const n = clubs.length;
   const total = n * game.squad_size;
   const byPos = useMemo(() => new Map(clubs.map((c) => [c.draft_position, c])), [clubs]);
@@ -53,6 +54,16 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
     asked.current = game.pick_no;
     call('auto_pick', { p_game_id: game.id }, true);
   }, [secondsLeft, call, game.id, game.pick_no]);
+
+  // A bot on the clock picks after a short beat. Every open draft room asks; the
+  // server ignores repeats for the same pick number.
+  const botAsked = useRef(-1);
+  useEffect(() => {
+    if (!onClock?.is_bot || botAsked.current === game.pick_no) return;
+    botAsked.current = game.pick_no;
+    const t = setTimeout(() => call('bot_pick', { p_game_id: game.id, p_pick_no: game.pick_no }, true), 1200 + Math.random() * 800);
+    return () => clearTimeout(t);
+  }, [onClock?.is_bot, call, game.id, game.pick_no]);
 
   const needle = q.trim().toLowerCase();
   const rows = available
@@ -167,10 +178,11 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
             <section className="panel dark pad" aria-live="polite">
               <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
                 <div className="row" style={{ flexWrap: 'nowrap' }}>
-                  {onClock && <Crest primary={onClock.primary_color} secondary={onClock.secondary_color} size={34} />}
+                  {onClock && <Figurine look={managers.get(onClock.id)?.look} size={48} label={managers.get(onClock.id)?.name} />}
                   <div>
-                    <div className="lbl" style={{ color: 'var(--muted)' }}>{myTurn ? 'Your pick' : 'On the clock'}</div>
+                    <div className="lbl" style={{ color: 'var(--muted)' }}>{myTurn ? 'Your pick' : onClock?.is_bot ? 'Bot picking' : 'On the clock'}</div>
                     <div style={{ fontWeight: 700 }}>{onClock?.name}</div>
+                    <div style={{ fontSize: 13, color: 'var(--muted)' }}>{onClock && managers.get(onClock.id)?.name}</div>
                   </div>
                 </div>
                 <div className="px" style={{ fontSize: 44, color: secondsLeft !== null && secondsLeft <= 10 ? 'var(--red-l)' : 'var(--ground)' }}>
