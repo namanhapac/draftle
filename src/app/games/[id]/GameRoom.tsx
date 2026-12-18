@@ -145,6 +145,22 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
       .then(({ data }) => setSquad((data ?? []) as SquadPlayer[]));
   }, [supabase, game?.status, myPickIds]);
 
+  // Bot vs bot fixtures play themselves: when one is up next, ask the server to
+  // play it (it plays every bot-only fixture up to the next human match).
+  const botsDue = useMemo(() => {
+    if (game?.status !== 'in_season') return null;
+    const bots = new Set(clubs.filter((c) => c.is_bot).map((c) => c.id));
+    const open = fixtures.filter((f) => f.status !== 'played');
+    if (!open.length) return null;
+    const next = Math.min(...open.map((f) => f.matchday));
+    const due = open.some((f) => f.matchday === next && f.status === 'scheduled' && bots.has(f.home_club_id) && bots.has(f.away_club_id));
+    return due ? `${next}:${open.length}` : null;
+  }, [game?.status, clubs, fixtures]);
+  useEffect(() => {
+    if (!botsDue) return;
+    fetch(`/api/games/${gameId}/play-bots`, { method: 'POST' }).then(() => load(), () => {});
+  }, [botsDue, gameId, load]);
+
   useEffect(() => {
     if (!err || !game) return;
     const t = setTimeout(() => setErr(null), 5000);

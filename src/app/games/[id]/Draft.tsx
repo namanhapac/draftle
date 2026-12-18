@@ -64,14 +64,17 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
   }, [secondsLeft, call, game.id, game.pick_no]);
 
   // A bot on the clock picks after a short beat. Every open draft room asks; the
-  // server ignores repeats for the same pick number.
-  const botAsked = useRef(-1);
+  // server ignores repeats for the same pick number. `call` is a new function on
+  // every GameRoom render, so it is read from a ref: depending on it would cancel
+  // the timer whenever the room reloads (and it reloads after every pick).
+  const callRef = useRef(call);
+  useEffect(() => { callRef.current = call; });
+  const botOnClock = !!onClock?.is_bot;
   useEffect(() => {
-    if (!onClock?.is_bot || botAsked.current === game.pick_no) return;
-    botAsked.current = game.pick_no;
-    const t = setTimeout(() => call('bot_pick', { p_game_id: game.id, p_pick_no: game.pick_no }, true), 1200 + Math.random() * 800);
+    if (!botOnClock) return;
+    const t = setTimeout(() => callRef.current('bot_pick', { p_game_id: game.id, p_pick_no: game.pick_no }, true), 900 + Math.random() * 600);
     return () => clearTimeout(t);
-  }, [onClock?.is_bot, call, game.id, game.pick_no]);
+  }, [botOnClock, game.id, game.pick_no]);
 
   const needle = q.trim().toLowerCase();
   // Picked players stay in the list, shaded, with the club that took them.
