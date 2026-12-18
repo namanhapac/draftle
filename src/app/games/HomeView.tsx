@@ -1,7 +1,6 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { TopBar } from '@/components/shell';
 import { SiteFooter } from '@/components/legal';
 import { Figurine } from '@/components/Figurine';
@@ -84,8 +83,6 @@ function Headline({ r }: { r: Row }) {
 }
 
 export function HomeView({ name, look, philosophy, model, staff }: { name: string; look: Look | null; philosophy: string | null; model: HomeModel | null; staff?: boolean }) {
-  const router = useRouter();
-  const [code, setCode] = useState('');
   const [filter, setFilter] = useState<'all' | Row['kind']>('all');
   const rows = model?.rows ?? [];
   const shown = filter === 'all' ? rows : rows.filter((r) => r.kind === filter);
@@ -93,25 +90,12 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
   const s = model?.stats;
   const fmt = (v: number | null | undefined, d = 2) => (v == null ? '–' : v.toFixed(d));
 
-  function join(e: React.FormEvent) {
-    e.preventDefault();
-    router.push(`/join${code.trim() ? `?code=${encodeURIComponent(code.trim().toUpperCase())}` : ''}`);
-  }
 
   return (
     <div className="home-wrap">
       <TopBar right={<ProfileMenu name={name} look={look} staff={staff} />} />
       <main className="page" style={{ paddingTop: 44 }}>
-        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 28, gap: 16 }}>
-          <h1 className="title" style={{ fontSize: 56 }}>{greeting()}, {name}</h1>
-          <form className="row" onSubmit={join} style={{ gap: 10 }}>
-            <div className="input" style={{ width: 170 }}>
-              <input aria-label="Game code" className="mono" placeholder="DRFT-7K2" value={code} onChange={(e) => setCode(e.target.value)} maxLength={8} />
-            </div>
-            <button className="btn" type="submit"><Icon name="hash" size={14} /> Join</button>
-            <Link href="/games/new" className="btn primary"><Icon name="plus" size={14} /> New game</Link>
-          </form>
-        </div>
+        <h1 className="title" style={{ fontSize: 56, marginBottom: 28, overflowWrap: 'anywhere' }}>{greeting()}, {name}</h1>
 
         <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 32 }}>
           <div className="stack" style={{ gap: 36, minWidth: 0 }}>
@@ -120,13 +104,17 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
             <section className="stack" style={{ gap: 14 }}>
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <h2 className="title" style={{ fontSize: 30 }}>My games</h2>
-                {rows.length > 0 && (
-                  <div className="seg" role="group" aria-label="Filter games">
-                    {([['all', `All ${rows.length}`], ['live', `Live ${count('live')}`], ['lobby', `Lobby ${count('lobby')}`], ['done', `Done ${count('done')}`]] as const).map(([k, l]) => (
-                      <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}</button>
-                    ))}
-                  </div>
-                )}
+                <div className="row" style={{ gap: 10 }}>
+                  {rows.length > 0 && (
+                    <div className="seg" role="group" aria-label="Filter games">
+                      {([['all', `All ${rows.length}`], ['live', `Live ${count('live')}`], ['lobby', `Lobby ${count('lobby')}`], ['done', `Done ${count('done')}`]] as const).map(([k, l]) => (
+                        <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}</button>
+                      ))}
+                    </div>
+                  )}
+                  <Link href="/join" className="btn"><Icon name="hash" size={14} /> Join</Link>
+                  <Link href="/games/new" className="btn primary"><Icon name="plus" size={14} /> New game</Link>
+                </div>
               </div>
 
               {model === null ? null : rows.length === 0 ? (
@@ -183,8 +171,8 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
             <section className="panel shadow">
               <div className="row" style={{ padding: 18, gap: 16, flexWrap: 'nowrap' }}>
                 <Figurine look={look} size={96} label="Your manager" />
-                <div className="stack" style={{ gap: 6, minWidth: 0 }}>
-                  <span className="px" style={{ fontSize: 26, lineHeight: 1 }}>{name}</span>
+                <div className="stack" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+                  <span className="px" style={{ fontSize: name.length > 12 ? 18 : 26, lineHeight: 1.1, overflowWrap: 'anywhere' }}>{name}</span>
                   <span className="lbl">{philosophyName(philosophy) ?? 'Manager'}</span>
                 </div>
               </div>
