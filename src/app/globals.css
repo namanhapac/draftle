@@ -139,12 +139,23 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 }
 
 /* ---------- landing ---------- */
-.hero-cards { display: flex; align-items: center; justify-content: center; gap: 40px; flex-wrap: wrap; }
-.hero-card { display: flex; flex-direction: column; width: 320px; text-decoration: none; color: var(--ink); background: var(--card); border: 3px solid var(--ink); border-radius: 4px; overflow: hidden; transition: transform .12s; }
-.hero-card:hover { transform: translateY(-4px); color: var(--ink); }
-@media (max-width: 760px) { .hero-card { width: 260px; } .hero-vs { display: none !important; } }
-.stadium-strip { display: flex; overflow: hidden; height: 192px; border-top: 2px solid var(--ink); }
-.stadium-strip img { width: 640px; height: 192px; image-rendering: pixelated; flex-shrink: 0; }
+.wall { position: relative; height: 100vh; min-height: 560px; overflow: hidden; background: var(--ink); }
+.wall-art { position: absolute; left: 0; top: 0; width: calc(100% - 340px); height: 100%; object-fit: cover; image-rendering: pixelated; }
+.wall-top { position: absolute; top: 0; left: 0; right: 0; padding: 16px 24px; display: flex; }
+.wall-mark { background: var(--card); border: 2px solid var(--ink); border-radius: 4px; padding: 6px 12px; box-shadow: 3px 3px 0 var(--ink); }
+.wall-rail { position: absolute; right: 0; top: 0; bottom: 0; width: 340px; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 32px 28px; background: var(--card); border-left: 3px solid var(--ink); }
+.wall-title { font-size: 40px; line-height: 1; margin: 0 0 8px; }
+.wall-title span { color: var(--red); }
+.code-form { display: flex; min-height: 54px; border: 2px solid var(--ink); border-radius: 4px; background: #fff; overflow: hidden; }
+.code-form label { display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; font-weight: 700; }
+.code-form input { border: 0; outline: 0; background: transparent; font-family: var(--px); font-size: 20px; letter-spacing: .06em; width: 100%; min-width: 0; color: var(--ink); }
+.code-form input::placeholder { color: var(--ground-3); opacity: 1; }
+.code-form button { display: flex; align-items: center; justify-content: center; width: 52px; flex-shrink: 0; background: var(--ink); color: var(--ground); border: 0; cursor: pointer; }
+@media (max-width: 760px) {
+  .wall { height: auto; min-height: 0; display: flex; flex-direction: column; }
+  .wall-art { position: relative; width: 100%; height: 56vh; }
+  .wall-rail { position: static; width: auto; border-left: 0; border-top: 3px solid var(--ink); padding: 24px 20px; }
+}
 
 /* ---------- match viewer ---------- */
 .match-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
