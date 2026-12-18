@@ -2,10 +2,29 @@
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { CloseLink, PitchPanel, Split, Steps, TopBar } from '@/components/shell';
-import { Icon, Sprite } from '@/components/ui';
+import Link from 'next/link';
+import { Steps, TopBar } from '@/components/shell';
+import { Icon } from '@/components/ui';
 
 const TEAMS = ['Barcelona', 'Real Madrid', 'Arsenal', 'Liverpool', 'Man City', 'Man United', 'Bayern München', 'PSG', 'Juventus', 'Inter'];
+
+const BUST = ['....####....', '...######...', '...######...', '...######...', '...######...', '....####....', '.....##.....', '.....##.....', '..########..', '.##########.', '############', '############', '############', '############'];
+
+/** Sticker 00: the empty slot the new manager fills. */
+function YouSticker() {
+  return (
+    <div className="stk you-stk" aria-hidden="true">
+      <div className="stk-art you-art">
+        <svg viewBox="0 0 12 14" shapeRendering="crispEdges" fill="var(--ground-3)" className="you-bust">
+          {BUST.flatMap((row, y) => [...row].map((c, x) => (c === '#' ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} /> : null)))}
+        </svg>
+        <span className="stk-num">00</span>
+        <span className="you-q px">?</span>
+      </div>
+      <div className="stk-cap"><span className="px">You</span><span className="mono">200M</span></div>
+    </div>
+  );
+}
 
 // Sign in / Create account. Asked only when someone starts or joins a game.
 function LoginForm() {
@@ -55,77 +74,76 @@ function LoginForm() {
     if (!error) setSent(true);
   }
 
-  const art = (
-    <PitchPanel>
-      <span aria-hidden="true" style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 4, background: '#EADCBE', opacity: 0.8 }} />
-      <span aria-hidden="true" style={{ position: 'absolute', left: 'calc(50% - 118px)', top: 'calc(50% - 118px)', width: 236, height: 236, borderRadius: '50%', border: '4px solid #EADCBE', opacity: 0.8 }} />
-      <div style={{ position: 'relative', border: '3px solid var(--ink)', boxShadow: '6px 6px 0 var(--ink)', background: 'var(--card)' }}>
-        <Sprite src="portrait-3.png" w={256} h={320} />
-      </div>
-      <Sprite src="/brand/ball.png" w={90} h={90} style={{ position: 'relative', marginLeft: -6, marginTop: 160 }} />
-    </PitchPanel>
+  const tabs = (
+    <div role="tablist" className="auth-tabs">
+      {(['signin', 'signup'] as const).map((m) => (
+        <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setErr(null); setSent(false); }}>
+          {m === 'signin' ? 'Sign in' : 'Create account'}
+        </button>
+      ))}
+    </div>
   );
 
   return (
-    <>
-      <TopBar right={<CloseLink />} />
-      <Split art={art}>
-        <div className="stack" style={{ gap: 18 }}>
-          {mode === 'signup' && <Steps at={0} />}
-          <h1 className="title">{mode === 'signup' ? 'Create account' : 'Sign in'}</h1>
+    <div className="album-wrap">
+      <TopBar border={false} right={<Link href="/" className="btn small"><Icon name="x" size={12} /> Close</Link>} />
+      <main className="album auth">
+        <div className="album-pages">
+          <section className="album-left auth-left">
+            <span className="album-stamp">Season 26/27</span>
+            <div className="auth-slot"><YouSticker /></div>
+            <p className="px auth-line">Football&apos;s next<br /><span>Special One...?</span></p>
+          </section>
 
-          {sent ? (
-            <div className="panel shadow pad stack">
-              <div className="row"><Icon name="mail" size={20} /><strong>Check your inbox</strong></div>
-              <p style={{ margin: 0 }}>We sent a link to <strong>{email}</strong>. Open it on this device to carry on.</p>
-              <button className="btn small" onClick={() => setSent(false)}><Icon name="back" size={12} /> Use another email</button>
-            </div>
-          ) : (
-            <>
-              <button type="button" className="btn full" onClick={google}><Icon name="mail" size={14} /> Continue with Google</button>
-              <div className="row" style={{ gap: 16, flexWrap: 'nowrap' }}>
-                <hr className="divider" style={{ flex: 1, borderColor: 'var(--ground-3)' }} />
-                <span className="lbl" style={{ fontSize: 10 }}>or</span>
-                <hr className="divider" style={{ flex: 1, borderColor: 'var(--ground-3)' }} />
-              </div>
-              <form onSubmit={submit} className="stack" style={{ gap: 16 }}>
-                <div className="field">
-                  <label htmlFor="email">Email</label>
-                  <div className="input"><Icon name="mail" size={14} color="var(--ink-2)" /><input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+          <section className="album-right auth-right">
+            <div className="auth-form">
+              {mode === 'signup' && <Steps at={0} />}
+              <h1 className={`px auth-title${mode === 'signup' ? ' long' : ''}`}>{mode === 'signup' ? 'Create account' : 'Sign in'}</h1>
+              {tabs}
+              {sent ? (
+                <div className="panel shadow pad stack">
+                  <div className="row"><Icon name="mail" size={20} /><strong>Check your inbox</strong></div>
+                  <p style={{ margin: 0 }}>We sent a link to <strong>{email}</strong>. Open it on this device to carry on.</p>
+                  <button className="btn small" onClick={() => setSent(false)}><Icon name="back" size={12} /> Use another email</button>
                 </div>
-                <div className="field">
-                  <label htmlFor="pw">Password</label>
-                  <div className="input"><Icon name="lock" size={14} color="var(--ink-2)" /><input id="pw" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} /></div>
-                </div>
-                {mode === 'signin' && (
-                  <button type="button" onClick={forgot} style={{ alignSelf: 'flex-end', background: 'none', border: 0, fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0 }}>Forgot password</button>
-                )}
-                {mode === 'signup' && (
-                  <div className="field">
-                    <span className="lbl">Favourite team</span>
-                    <div className="row" style={{ gap: 8 }}>
-                      {TEAMS.map((t) => (
-                        <button key={t} type="button" aria-pressed={team === t} onClick={() => setTeam(team === t ? '' : t)} className="btn small" style={team === t ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>{t}</button>
-                      ))}
+              ) : (
+                <>
+                  <button type="button" className="btn full auth-google" onClick={google}><Icon name="mail" size={14} /> Continue with Google</button>
+                  <div className="auth-or"><span /><span className="lbl">or</span><span /></div>
+                  <form onSubmit={submit} className="stack" style={{ gap: 16 }}>
+                    <div className="field">
+                      <label htmlFor="email">Email</label>
+                      <div className="input"><Icon name="mail" size={14} color="var(--ink-2)" /><input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
                     </div>
-                  </div>
-                )}
-                <button type="submit" className="btn primary full large" disabled={busy}>
-                  {mode === 'signup' ? 'Create account' : 'Sign in'} <Icon name="arrow" size={16} />
-                </button>
-                {err && <p className="err" role="alert" style={{ margin: 0 }}>{err}</p>}
-              </form>
-              <p style={{ margin: 0 }}>
-                {mode === 'signup' ? 'Already have an account? ' : 'No account? '}
-                <button type="button" onClick={() => { setMode(mode === 'signup' ? 'signin' : 'signup'); setErr(null); }} style={{ background: 'none', border: 0, padding: 0, fontWeight: 700, textDecoration: 'underline', cursor: 'pointer' }}>
-                  {mode === 'signup' ? 'Sign in' : 'Create account'}
-                </button>
-              </p>
-            </>
-          )}
+                    <div className="field">
+                      <label htmlFor="pw">Password</label>
+                      <div className="input"><Icon name="lock" size={14} color="var(--ink-2)" /><input id="pw" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+                    </div>
+                    {mode === 'signin' && (
+                      <button type="button" onClick={forgot} style={{ alignSelf: 'flex-end', background: 'none', border: 0, fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, marginTop: -4 }}>Forgot password</button>
+                    )}
+                    {mode === 'signup' && (
+                      <div className="field">
+                        <span className="lbl">Favourite team</span>
+                        <div className="row" style={{ gap: 8 }}>
+                          {TEAMS.map((t) => (
+                            <button key={t} type="button" aria-pressed={team === t} onClick={() => setTeam(team === t ? '' : t)} className="btn small" style={team === t ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>{t}</button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <button type="submit" className="btn primary full large" disabled={busy}>
+                      {mode === 'signup' ? 'Create account' : 'Sign in'} <Icon name="arrow" size={16} />
+                    </button>
+                    {err && <p className="err" role="alert" style={{ margin: 0 }}>{err}</p>}
+                  </form>
+                </>
+              )}
+            </div>
+          </section>
         </div>
-      </Split>
-    </>
+      </main>
+    </div>
   );
 }
 
