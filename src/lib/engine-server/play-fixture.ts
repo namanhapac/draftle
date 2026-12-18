@@ -1,0 +1,142 @@
+import 'server-only';
+import type { createAdminClient } from '@/lib/supabase/admin';
+import { buildSheet, type ClubRow, type FootballerRow } from './sheet.ts';
+import { ENGINE_VERSION, newSeed, simulate } from './run.ts';
+import { shootout } from './penalties.ts';
+
+type Admin = ReturnType<typeof createAdminClient>;
+export interface FixtureRef { id: string; game_id: string; matchday: number; home_club_id: string; away_club_id: string; stage: string }
+
+export type PlayResult =
+  | { ok: true; match: Record<string, unknown>; replay?: boolean }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Simulates one fixture on the server and stores the match. Callers check that
+ * the person asking may see the fixture; this only uses the admin client.
+ */
+export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<PlayResult> {
+  const { id } = fixture;
+  const { data: existing } = await admin.from('matches').select('*').eq('fixture_id', id).maybeSingle();
+  if (existing) return { ok: true, match: existing, replay: true };
+
+  // earlier matchdays must be played first
+  const { count: earlier } = await admin
+    .from('fixtures')
+    .select('id', { count: 'exact', head: true })
+    .eq('game_id', fixture.game_id)
+    .lt('matchday', fixture.matchday)
+    .neq('status', 'played');
+  if (earlier) return { ok: false, status: 409, error: 'Play the earlier matchdays first' };
+
+  // claim the fixture so two clicks can't both simulate it
+  const { data: claimed } = await admin
+    .from('fixtures')
+    .update({ status: 'playing' })
+    .eq('id', id)
+    .eq('status', 'scheduled')
+    .select('id')
+    .maybeSingle();
+  if (!claimed) return { ok: false, status: 409, error: 'This match is already being played' };
+
+  try {
+    const sheets = await Promise.all(
+      [fixture.home_club_id, fixture.away_club_id].map(async (clubId) => {
+        const { data: club, error } = await admin
+          .from('clubs')
+          .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics, philosophy')
+          .eq('id', clubId)
+          .single();
+        if (error) throw error;
+        const { data: picks, error: e2 } = await admin
+          .from('draft_picks')
+          .select('footballers (id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number)')
+          .eq('club_id', clubId);
+        if (e2) throw e2;
+        const squad = (picks ?? []).map((p) => p.footballers as unknown as FootballerRow);
+        return buildSheet(club as ClubRow, squad);
+      }),
+    );
+
+    const seed = newSeed();
+    const result = simulate(sheets[0], sheets[1], seed);
+    const [hs, as] = result.score;
+    const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
+    const pens = knockout && hs === as ? shootout(sheets[0], sheets[1], seed) : null;
+    const winner =
+      hs > as || (pens && pens.score[0] > pens.score[1]) ? fixture.home_club_id
+      : as > hs || (pens && pens.score[1] > pens.score[0]) ? fixture.away_club_id
+      : null;
+
+    const match = {
+      fixture_id: id,
+      game_id: fixture.game_id,
+      seed,
+      engine_version: ENGINE_VERSION,
+      home_sheet: sheets[0],
+      away_sheet: sheets[1],
+      home_score: hs,
+      away_score: as,
+      home_pens: pens?.score[0] ?? null,
+      away_pens: pens?.score[1] ?? null,
+      events: result.events,
+      stats: pens ? { ...result.stats, shootout: pens.kicks } : result.stats,
+      player_lines: result.playerLines,
+    };
+    const { error: insErr } = await admin.from('matches').insert(match);
+    if (insErr) throw insErr;
+    await admin
+      .from('fixtures')
+      .update({
+        status: 'played',
+        home_score: hs,
+        away_score: as,
+        home_pens: pens?.score[0] ?? null,
+        away_pens: pens?.score[1] ?? null,
+        winner_club_id: winner,
+        played_at: new Date().toISOString(),
+      })
+      .eq('id', id);
+
+    // round complete: create the next knockout round, or end the game
+    const { error: advErr } = await admin.rpc('advance_game', { p_game_id: fixture.game_id });
+    if (advErr) console.error('advance_game failed', advErr);
+
+    return { ok: true, match };
+  } catch (err) {
+    await admin.from('fixtures').update({ status: 'scheduled' }).eq('id', id).eq('status', 'playing');
+    console.error('match failed', err);
+    return { ok: false, status: 500, error: 'The match could not be simulated' };
+  }
+}
+
+/**
+ * Plays every bot vs bot fixture that is up next, matchday by matchday, and
+ * stops at the first matchday that still waits on a human's match. Safe to call
+ * from several places at once: each fixture is claimed before it is played.
+ */
+export async function playBotFixtures(admin: Admin, gameId: string): Promise<number> {
+  const { data: bots } = await admin.from('clubs').select('id').eq('game_id', gameId).eq('is_bot', true);
+  const botIds = new Set((bots ?? []).map((c) => c.id as string));
+  if (botIds.size < 2) return 0;
+  let played = 0;
+  for (let guard = 0; guard < 100; guard++) {
+    const { data: open } = await admin
+      .from('fixtures')
+      .select('id, game_id, matchday, home_club_id, away_club_id, stage, status')
+      .eq('game_id', gameId)
+      .neq('status', 'played')
+      .order('matchday');
+    if (!open?.length) break;
+    const next = open[0].matchday;
+    const todo = open.filter(
+      (f) => f.matchday === next && f.status === 'scheduled' && botIds.has(f.home_club_id) && botIds.has(f.away_club_id),
+    );
+    if (!todo.length) break;
+    const results = await Promise.all(todo.map((f) => playFixture(admin, f as FixtureRef)));
+    const ok = results.filter((r) => r.ok && !r.replay).length;
+    played += ok;
+    if (!ok) break;
+  }
+  return played;
+}
