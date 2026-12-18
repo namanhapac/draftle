@@ -16,11 +16,11 @@ const HERO: SceneConfig = {
   height: 225,
   hair: [
     { rect: [80, 4, 56, 28], amp: 2 },
-    { rect: [294, 23, 48, 28], amp: 1 },
+    { rect: [292, 42, 54, 22], amp: 1 },
   ],
   crowd: [[150, 20, 60, 90], [210, 15, 80, 60]],
   lights: [],
-  debris: [{ x: 70, y: 200, dir: -1 }, { x: 180, y: 192, dir: -1 }, { x: 330, y: 195, dir: 1 }],
+  debris: [{ x: 70, y: 200, dir: -1 }, { x: 112, y: 192, dir: -1 }, { x: 300, y: 205, dir: 1 }],
   streakRows: [6, 200],
   ink: '#22201C',
   palette: ['#F6EEDC', '#22201C', '#C42E24', '#E9A426'],
