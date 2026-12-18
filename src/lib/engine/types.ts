@@ -81,6 +81,7 @@ export interface Slot {
   role: Role;
   line: Line;
   lane: Lane;
+  depth?: number; // metres ahead of the back line; overrides the role default
 }
 
 export interface TeamSheet {
@@ -89,6 +90,7 @@ export interface TeamSheet {
   players: Player[]; // whole squad
   formation: string; // e.g. "4-3-3"
   startingXI: string[]; // player ids, same order as formation slots
+  xiRoles?: string[]; // player role keys (see duties.ts), same order as startingXI
   bench: string[]; // player ids
   mentality: Mentality;
   tactics?: Partial<Tactics>;
@@ -153,6 +155,7 @@ export interface PlayerMatchState {
   id: string;
   team: 0 | 1;
   slot: Slot | null; // null when not on the pitch
+  duty?: string; // player role key (duties.ts); absent = standard role
   energy: number; // 100 at kick-off
   yellow: number;
   sentOff: boolean;

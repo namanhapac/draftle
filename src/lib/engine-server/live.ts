@@ -81,12 +81,10 @@ export function applyChange(m: SpatialMatch, team: 0 | 1, ch: HalftimeChange): s
     if (!m.substitute(team, outId, inId)) return 'That substitution is not allowed (no subs left, or the player cannot come on)';
   }
   if (FORMATIONS[ch.formation] && ch.xi.length === 11) {
-    const shape = m.setShape as (t: 0 | 1, f: string, ids: string[], roles?: string[]) => boolean;
-    if (!shape.call(m, team, ch.formation, ch.xi, ch.roles)) return 'That formation could not be set';
+    if (!m.setShape(team, ch.formation, ch.xi, ch.roles)) return 'That formation could not be set';
   } else if (ch.xi.join() !== currentXI(m, team).join()) {
     // ten men (or fewer): keep the shape, but put players where they were asked
-    const shape = m.setShape as (t: 0 | 1, f: string, ids: string[], roles?: string[]) => boolean;
-    shape.call(m, team, m.formationOf(team), ch.xi, ch.roles);
+    m.setShape(team, m.formationOf(team), ch.xi, ch.roles);
   }
   return null;
 }

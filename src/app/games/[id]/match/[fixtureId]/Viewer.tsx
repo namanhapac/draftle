@@ -9,7 +9,7 @@ import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, type Speed } from '@/lib/eng
 import { LIVE_COLUMNS, runLive, type HalftimeChanges, type LiveRow } from '@/lib/engine-server/live';
 import { shortName } from '@/lib/kit';
 import { Halftime, Lineups, makeTimeline, Pregame, useLiveVt, useServerOffset, useWatchers, Watchers, type Watcher } from './live';
-import { ENGINE_VERSION } from '@/lib/engine-server/run';
+import { ENGINE_VERSION, replayable as canReplay } from '@/lib/engine-server/run';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
 import { Crest, Icon, Wordmark } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, type Club, type Fixture } from '../../types';
@@ -143,7 +143,7 @@ function Replay({ row, clubs, fixture, atEnd, watchers }: { row: MatchRow; clubs
   const [replayable, setReplayable] = useState(true);
   useEffect(() => {
     const t = setTimeout(() => {
-      if (row.engine_version !== ENGINE_VERSION) return setReplayable(false);
+      if (!canReplay(row.engine_version, [row.home_sheet.formation, row.away_sheet.formation])) return setReplayable(false);
       const sim = runLive(row.home_sheet, row.away_sheet, Number(row.seed), row.ht_changes);
       if (sim.score[0] !== row.home_score || sim.score[1] !== row.away_score) return setReplayable(false);
       setM(sim);
@@ -429,6 +429,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
               {(live?.countdown != null || live?.halftime) && (
                 <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#22201C88' }}>
                   <span className="px" style={{ fontSize: live.halftime ? 56 : 120, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>{live.halftime ? 'Half-time' : live.countdown}</span>
+                  {live.halftime && <span style={{ position: 'absolute', bottom: 16, color: 'var(--ground)', fontWeight: 700 }}>Team talk below</span>}
                 </div>
               )}
               {goals.length > 0 && !done && (
@@ -447,7 +448,6 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
                 <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can change the speed' : 'Live: the managers control the speed'}</span>
               </div>
             )}
-            {live?.panel}
             {m && !live && (
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <div className="row">
@@ -487,6 +487,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
             ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>}
           </section>
         </div>
+        {live?.panel}
         {m && <Lineups m={m} vt={vt} clubs={clubs} finalLines={done && !live ? row.player_lines : undefined} />}
       </div>
     </>

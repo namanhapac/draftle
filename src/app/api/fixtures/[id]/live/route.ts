@@ -75,6 +75,9 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const { count: earlier } = await admin.from('fixtures').select('id', { count: 'exact', head: true })
           .eq('game_id', fixture.game_id).lt('matchday', fixture.matchday).neq('status', 'played');
         if (earlier) return err('Earlier matches have to be played first');
+        // one match at a time across the game
+        const { data: others } = await admin.from('live_matches').select('fixture_id').eq('game_id', fixture.game_id).in('phase', LIVE_PHASES).neq('fixture_id', id);
+        if (others?.length) return err('Another match is being played. Kick-off once it ends.');
         if (!live) {
           const { error } = await admin.from('live_matches').insert({ fixture_id: id, game_id: fixture.game_id, [`${side}_ready`]: true });
           if (error && error.code !== '23505') throw error;
@@ -86,9 +89,6 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const awayOk = fresh!.away_ready || !human(away);
         if (!homeOk || !awayOk) return NextResponse.json({ ok: true, waiting: true });
 
-        // one match at a time across the game
-        const { data: others } = await admin.from('live_matches').select('fixture_id').eq('game_id', fixture.game_id).in('phase', LIVE_PHASES).neq('fixture_id', id);
-        if (others?.length) return err('Another match is being played. Kick-off once it ends.');
         const { data: claimed } = await admin.from('fixtures').update({ status: 'playing' }).eq('id', id).eq('status', 'scheduled').select('id').maybeSingle();
         if (!claimed) return NextResponse.json({ ok: true });
         const sheets = await loadSheets(admin, fixture);

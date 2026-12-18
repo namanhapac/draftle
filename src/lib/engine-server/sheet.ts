@@ -1,5 +1,6 @@
 // Turns database rows into engine TeamSheets.
 import { FORMATIONS, roleFit } from '../engine/formations.ts';
+import { validDuty } from '../engine/duties.ts';
 import type { Mentality, Philosophy, Player, Role, TeamSheet } from '../engine/types.ts';
 
 export interface FootballerRow {
@@ -24,6 +25,7 @@ export interface ClubRow {
   bench: string[];
   mentality: string;
   tactics: Record<string, string>;
+  xi_roles?: string[] | null;
   philosophy?: string | null;
 }
 
@@ -111,6 +113,8 @@ export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
     players: players.filter((p) => onPitch.has(p.id) || bench.includes(p.id)),
     formation,
     startingXI,
+    // roles only carry over when the saved XI is the one being used
+    xiRoles: FORMATIONS[formation].map((s, i) => validDuty(s, startingXI === chosen ? club.xi_roles?.[i] : null)),
     bench,
     mentality,
     tactics: cleanTactics(club.tactics),

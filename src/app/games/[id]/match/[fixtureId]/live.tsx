@@ -5,13 +5,12 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { SpatialMatch } from '@/lib/engine/spatial';
 import { SPATIAL } from '@/lib/engine/spatial';
-import { FORMATIONS } from '@/lib/engine/formations';
-import { TACTIC_OPTIONS } from '@/lib/engine-server/sheet';
 import type { Pacing, Speed } from '@/lib/engine/pacing';
 import { availableSubs, currentXI, HALFTIME_LIMIT, liveRatings, type HalftimeChange, type LiveRow } from '@/lib/engine-server/live';
 import type { MatchEvent } from '@/lib/engine/types';
 import { Crest, Icon } from '@/components/ui';
-import type { Club } from '../../types';
+import type { Club, SquadPlayer } from '../../types';
+import { LineupEditor, MENTALITIES, type LineupValue } from '../../LineupEditor';
 
 // ---------------------------------------------------------------- clock
 
@@ -175,9 +174,7 @@ export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnr
 
 // ---------------------------------------------------------------- half-time
 
-const MENTALITIES = ['defensive', 'balanced', 'attacking'];
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-const TACTIC_LABEL: Record<string, string> = { pressing: 'Pressing', tempo: 'Tempo', width: 'Width', line: 'Defensive line' };
 
 /** Half-time: both managers can make subs and change shape and plan, then ready up. */
 export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }: {
@@ -191,21 +188,30 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }
   const readyOf = (i: 0 | 1) => clubs[i].is_bot || !clubs[i].owner_id || (i === 0 ? live.ht_home_ready : live.ht_away_ready);
   const meReady = mySide ? readyOf(team) : false;
 
-  const start = useMemo(() => {
+  // the team at the whistle, as the lineup editor's value
+  const start = useMemo<LineupValue | null>(() => {
     if (!ht) return null;
     const tac = ht.tacticsOf(team);
-    return { formation: ht.formationOf(team), xi: currentXI(ht, team), mentality: ht.mentalityOf(team), tactics: { pressing: tac.pressing, tempo: tac.tempo, width: tac.width, line: tac.line } as Record<string, string> };
+    const xi = currentXI(ht, team);
+    return {
+      formation: ht.formationOf(team), xi, roles: xi.map((id) => ht.states.get(id)?.duty ?? ''),
+      mentality: ht.mentalityOf(team), tactics: { pressing: tac.pressing, tempo: tac.tempo, width: tac.width, line: tac.line },
+    };
   }, [ht, team]);
-  const [plan, setPlan] = useState<HalftimeChange | null>(null);
+  const [plan, setPlan] = useState<LineupValue | null>(null);
   const cur = plan ?? start;
-  const bench = useMemo(() => (ht ? availableSubs(ht, team) : []), [ht, team]);
+  const squad = useMemo<SquadPlayer[]>(() => (ht ? ht.teams[team].players.map((p) => ({
+    id: p.id, name: p.name, short_name: p.shortName, nation: p.nation, roles: p.roles, attrs: p.attrs, overall: null, kit_number: p.number ?? null,
+  })) : []), [ht, team]);
+  const locked = useMemo(() => {
+    if (!ht || !start) return [];
+    const free = new Set([...start.xi, ...availableSubs(ht, team)]);
+    return squad.map((p) => p.id).filter((id) => !free.has(id));
+  }, [ht, start, squad, team]);
   const subsUsed = ht ? ht.events.filter((e) => e.kind === 'sub' && e.team === team).length : 0;
-  const subsLeft = SPATIAL.maxSubs - subsUsed;
+  const subsLeft = Math.max(0, SPATIAL.maxSubs - subsUsed);
   const incoming = cur && start ? cur.xi.filter((id) => !start.xi.includes(id)).length : 0;
-  const name = (id: string) => ht?.byId.get(id)?.shortName ?? id;
-  const edit = (fn: (c: HalftimeChange) => HalftimeChange) => cur && setPlan(fn({ ...cur, xi: [...cur.xi], tactics: { ...cur.tactics } }));
-  const slots = cur ? FORMATIONS[cur.formation] : [];
-  const canShape = cur?.xi.length === 11;
+  const full = start?.xi.length === 11;
 
   return (
     <section className="panel" aria-label="Half-time" style={{ marginTop: 4 }}>
@@ -223,57 +229,19 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }
       </div>
       {mySide && !meReady && cur ? (
         <div className="pad stack" style={{ gap: 16 }}>
-          <div className="row" style={{ gap: 12 }}>
-            <label className="row" style={{ gap: 8 }}>
-              <span className="lbl">Formation</span>
-              <select value={cur.formation} disabled={!canShape} onChange={(e) => edit((c) => ({ ...c, formation: e.target.value }))}>
-                {Object.keys(FORMATIONS).map((f) => <option key={f}>{f}</option>)}
-              </select>
-            </label>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="muted" style={{ fontSize: 14 }}>{full ? 'Drag a sub onto a player to bring him on. Change shape, roles and game plan for the second half.' : 'Down to ten: you can change the game plan, not the shape.'}</span>
+            <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {SPATIAL.maxSubs}</span>
+          </div>
+          {full ? (
+            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} />
+          ) : (
             <div className="seg" role="group" aria-label="Mentality">
-              {MENTALITIES.map((m) => <button key={m} aria-pressed={cur.mentality === m} onClick={() => edit((c) => ({ ...c, mentality: m }))}>{cap(m)}</button>)}
+              {MENTALITIES.map((m) => <button key={m} aria-pressed={cur.mentality === m} onClick={() => setPlan({ ...cur, mentality: m })}>{cap(m)}</button>)}
             </div>
-          </div>
+          )}
           <div className="row" style={{ gap: 12 }}>
-            {Object.entries(TACTIC_OPTIONS).map(([k, opts]) => (
-              <label key={k} className="row" style={{ gap: 6 }}>
-                <span className="lbl">{TACTIC_LABEL[k]}</span>
-                <select value={cur.tactics[k]} onChange={(e) => edit((c) => ({ ...c, tactics: { ...c.tactics, [k]: e.target.value } }))}>
-                  {opts.map((o) => <option key={o} value={o}>{cap(o)}</option>)}
-                </select>
-              </label>
-            ))}
-          </div>
-          <div>
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-              <span className="lbl">On the pitch · swap in a sub</span>
-              <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {SPATIAL.maxSubs}</span>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 6 }}>
-              {cur.xi.map((id, i) => {
-                const changed = !start!.xi.includes(id);
-                return (
-                  <div key={i} className="row" style={{ gap: 8, flexWrap: 'nowrap', padding: '4px 8px', border: '2px solid var(--ground-2)', borderRadius: 4, background: changed ? '#f3d9c4' : undefined }}>
-                    <span className="tag" style={{ width: 28, textAlign: 'center' }}>{canShape ? slots[i]?.role : ''}</span>
-                    <select style={{ flex: 1, minWidth: 0 }} value={id} onChange={(e) => edit((c) => {
-                      const nid = e.target.value;
-                      const j = c.xi.indexOf(nid);
-                      if (j >= 0) c.xi[j] = c.xi[i]; // swap positions with a team-mate
-                      c.xi[i] = nid;
-                      return c;
-                    })}>
-                      {cur.xi.map((o) => <option key={o} value={o}>{name(o)}</option>)}
-                      {[...bench, ...start!.xi.filter((o) => !cur.xi.includes(o))].filter((o) => !cur.xi.includes(o)).map((o) => (
-                        <option key={o} value={o} disabled={!start!.xi.includes(o) && !changed && incoming >= subsLeft}>{start!.xi.includes(o) ? `${name(o)} (back on)` : `Sub: ${name(o)}`}</option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-          <div className="row" style={{ gap: 12 }}>
-            <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(plan)}><Icon name="check" /> Ready for the second half</button>
+            <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics } : null)}><Icon name="check" /> Ready for the second half</button>
             {plan && <button className="btn ghost small" onClick={() => setPlan(null)}>Undo changes</button>}
           </div>
         </div>
