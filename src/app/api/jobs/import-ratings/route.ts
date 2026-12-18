@@ -98,6 +98,12 @@ async function importAll(admin: Admin, api: ApiFootball, detail: Record<string, 
   }
   detail.leagues = leagues;
 
+  // form over the whole pool from the stats just stored (per-league numbers above are only a first pass)
+  {
+    const { error } = await admin.rpc('recompute_form');
+    if (error) errors.push(`recompute form: ${error.message}`);
+  }
+
   // 3. Europe split
   try {
     const ups = await europeSplits(api, matcher, season, domestic);
@@ -122,7 +128,8 @@ async function importAll(admin: Admin, api: ApiFootball, detail: Record<string, 
     .select('id, source_ids')
     .eq('active', true)
     .not('source_ids->apif', 'is', null)
-    .is('source_ids->af_history', null);
+    .is('source_ids->af_history', null)
+    .limit(3000);
   if (error) errors.push(`history list: ${error.message}`);
   let done = 0;
   const batch: PlayerUpdate[] = [];
