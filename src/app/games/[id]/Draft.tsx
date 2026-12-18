@@ -6,6 +6,7 @@ import { snake, type Club, type Footballer, type Game, type Manager, type Pick }
 import { Figurine } from '@/components/Figurine';
 
 type Line = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
+type View = 'board' | 'players';
 const LINES: Line[] = ['ALL', 'GK', 'DEF', 'MID', 'FWD'];
 
 interface Props { game: Game; clubs: Club[]; picks: Pick[]; pool: Footballer[] }
@@ -33,6 +34,13 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
   const [fits, setFits] = useState(false);
   const [selId, setSelId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Board (every club's picks, live) while others pick; the player list when it's your turn.
+  const [view, setView] = useState<View>(myTurn ? 'players' : 'board');
+  const [wasMyTurn, setWasMyTurn] = useState(myTurn);
+  if (myTurn !== wasMyTurn) {
+    setWasMyTurn(myTurn);
+    if (myTurn) setView('players');
+  }
 
   const taken = useMemo(() => new Set(picks.map((p) => p.footballer_id)), [picks]);
   const available = useMemo(() => pool.filter((f) => !taken.has(f.id)), [pool, taken]);
@@ -66,12 +74,17 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
   }, [onClock?.is_bot, call, game.id, game.pick_no]);
 
   const needle = q.trim().toLowerCase();
-  const rows = available
+  // Picked players stay in the list, shaded, with the club that took them.
+  const pickedBy = useMemo(() => {
+    const clubById = new Map(clubs.map((c) => [c.id, c]));
+    return new Map(picks.map((p) => [p.footballer_id, clubById.get(p.club_id)]));
+  }, [picks, clubs]);
+  const rows = pool
     .filter((f) => line === 'ALL' || lineOf(f.roles[0]) === line)
     .filter((f) => !needle || `${f.name} ${f.club ?? ''} ${f.nation}`.toLowerCase().includes(needle))
-    .filter((f) => !fits || canAfford(f))
-    .slice(0, 80);
-  const sel = (selId && !taken.has(selId) ? byId.get(selId) : undefined) ?? rows[0];
+    .filter((f) => !fits || (!taken.has(f.id) && canAfford(f)))
+    .slice(0, 100);
+  const sel = (selId && !taken.has(selId) ? byId.get(selId) : undefined) ?? rows.find((f) => !taken.has(f.id));
 
   async function pick(f: Footballer) {
     setBusy(true);
@@ -112,10 +125,17 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
       <div className="page" style={{ paddingTop: 24 }}>
         <div className="grid-main">
           <div className="stack" style={{ gap: 16 }}>
-            <div className="row" style={{ justifyContent: 'space-between' }}>
+            <div className="row" style={{ gap: 16 }}>
               <h1 className="title" style={{ fontSize: 36 }}>Round {Math.floor(game.pick_no / n) + 1}</h1>
               <span className="lbl">Pick {game.pick_no + 1} of {total}</span>
+              <div className="seg" role="group" aria-label="View" style={{ marginLeft: 'auto', boxShadow: '3px 3px 0 var(--ink)' }}>
+                <button aria-pressed={view === 'board'} onClick={() => setView('board')} style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="list" /> Board</button>
+                <button aria-pressed={view === 'players'} onClick={() => setView('players')} style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="user" /> Players</button>
+              </div>
             </div>
+            {view === 'board' && <LiveBoard game={game} clubs={clubs} picks={picks} byId={byId} managers={managers} onClockId={onClock?.id} myClubId={myClub?.id} />}
+            {view === 'players' && <>
+            <LiveStrip picks={picks} byId={byId} clubs={clubs} onOpen={() => setView('board')} />
             <div className="row">
               <div className="seg" role="group" aria-label="Position">
                 {LINES.map((l) => (
@@ -140,6 +160,32 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                 <tbody>
                   {rows.map((f) => {
                     const afford = canAfford(f);
+                    const by = taken.has(f.id) ? pickedBy.get(f.id) : undefined;
+                    if (taken.has(f.id)) return (
+                      <tr key={f.id} aria-label={`${f.name}, picked by ${by?.name ?? 'another club'}`} style={{ background: 'var(--ground-2)' }}>
+                        <td>
+                          <div className="row" style={{ flexWrap: 'nowrap', gap: 10, opacity: 0.45, filter: 'grayscale(1)' }}>
+                            <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={32} />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, textDecoration: 'line-through' }}>{f.name}</div>
+                              <div className="muted" style={{ fontSize: 12 }}>{f.club ?? 'Free agent'} · {f.nation}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td style={{ opacity: 0.45 }}><PosTag role={f.roles[0]} /> <span className="mono muted" style={{ fontSize: 11 }}>{f.roles[0]}</span></td>
+                        <td className="num" style={{ opacity: 0.45 }}>{f.overall}</td>
+                        <td className="num" style={{ opacity: 0.45 }}><FormBadge form={f.form} /></td>
+                        <td className="num" style={{ opacity: 0.45 }}>{f.price_m}M</td>
+                        <td style={{ width: 90 }}>
+                          {by && (
+                            <span className="row" title={`Picked by ${by.name}`} style={{ gap: 6, flexWrap: 'nowrap', justifyContent: 'center', border: '2px solid var(--ink)', borderRadius: 4, padding: '5px 8px', background: 'var(--card)' }}>
+                              <Crest primary={by.primary_color} secondary={by.secondary_color} size={14} />
+                              <span className="px" style={{ fontSize: 14 }}>{by.short_code}</span>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
                     return (
                       <tr key={f.id} onClick={() => setSelId(f.id)} style={{ cursor: 'pointer', background: sel?.id === f.id ? 'var(--ground-2)' : undefined }}>
                         <td>
@@ -172,6 +218,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                 </tbody>
               </table>
             </div>
+            </>}
           </div>
 
           <aside className="stack" style={{ gap: 20, position: 'sticky', top: 16 }}>
@@ -194,7 +241,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
               </div>
             </section>
 
-            {sel && (
+            {sel && view === 'players' && (
               <section className="panel shadow" aria-label="Selected player">
                 <div className="row" style={{ padding: 18, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
                   <PlayerFace id={sel.id} name={sel.name} role={sel.roles[0]} portrait={portraitUrl(sel.id)} size={104} />
@@ -285,6 +332,165 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
         </div>
       </div>
     </>
+  );
+}
+
+type ById = Map<string, Footballer>;
+const recentFirst = (picks: Pick[]) => [...picks].sort((a, b) => b.pick_no - a.pick_no);
+
+/** Live board: the latest pick in the spotlight, then every club's squad as rows. */
+function LiveBoard({ game, clubs, picks, byId, managers, onClockId, myClubId }: {
+  game: Game; clubs: Club[]; picks: Pick[]; byId: ById; managers: Map<string, Manager>; onClockId?: string; myClubId?: string;
+}) {
+  const clubById = new Map(clubs.map((c) => [c.id, c]));
+  const order = [...clubs].sort((a, b) => (a.draft_position ?? 0) - (b.draft_position ?? 0));
+  const sorted = recentFirst(picks);
+  const last = sorted[0];
+  const lastF = last && byId.get(last.footballer_id);
+  const lastClub = last && clubById.get(last.club_id);
+  return (
+    <>
+      {last && lastF && lastClub ? (
+        <section className="panel shadow" aria-label="Latest pick" aria-live="polite" style={{ display: 'flex', flexWrap: 'wrap', overflow: 'hidden' }}>
+          <div key={last.id} className="pick-in" style={{ padding: 16, background: 'var(--red)', borderRight: '2px solid var(--ink)', display: 'flex', alignItems: 'center' }}>
+            <PlayerFace id={lastF.id} name={lastF.name} role={lastF.roles[0]} portrait={portraitUrl(lastF.id)} size={104} />
+          </div>
+          <div style={{ flex: '2 1 260px', minWidth: 0, padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="row" style={{ gap: 10 }}>
+              <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>Pick {last.pick_no + 1}</span>
+              {last.auto && <span className="tag line">Auto pick</span>}
+            </div>
+            <div className="px" style={{ fontSize: 30, lineHeight: 1.05 }}>{lastF.name}</div>
+            <div className="muted" style={{ fontSize: 14 }}>{lastF.club ?? 'Free agent'} · {lastF.nation}</div>
+            <div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
+              <Figurine look={managers.get(lastClub.id)?.look} size={48} label={managers.get(lastClub.id)?.name} />
+              <div>
+                <div style={{ fontWeight: 700 }}>{lastClub.name}</div>
+                <div className="muted" style={{ fontSize: 13 }}>{managers.get(lastClub.id)?.name}</div>
+              </div>
+            </div>
+            <div className="row" style={{ gap: 0, flexWrap: 'nowrap', border: '2px solid var(--ink)', borderRadius: 4, marginTop: 'auto' }}>
+              <div style={{ flex: 1, padding: '6px 12px', borderRight: '2px solid var(--ink)' }}><div className="lbl">OVR</div><div className="px" style={{ fontSize: 22 }}>{lastF.overall ?? '–'}</div></div>
+              <div style={{ flex: 1, padding: '6px 12px', borderRight: '2px solid var(--ink)' }}><div className="lbl">Form</div><div className="px" style={{ fontSize: 22 }}><FormBadge form={lastF.form} /></div></div>
+              <div style={{ flex: 1, padding: '6px 12px' }}><div className="lbl">Price</div><div className="px" style={{ fontSize: 22 }}>{last.price_m}M</div></div>
+            </div>
+          </div>
+          {sorted.length > 1 && (
+            <ol aria-label="Earlier picks" style={{ flex: '1 1 240px', listStyle: 'none', margin: 0, padding: 0, borderLeft: '2px solid var(--ink)' }}>
+              <li className="lbl" style={{ padding: '10px 14px', background: 'var(--ink)', color: 'var(--ground)' }}>Earlier</li>
+              {sorted.slice(1, 5).map((p) => <PickRow key={p.id} p={p} f={byId.get(p.footballer_id)} club={clubById.get(p.club_id)} />)}
+            </ol>
+          )}
+        </section>
+      ) : (
+        <div className="empty">No picks yet</div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 400px), 1fr))', gap: 16, alignItems: 'start' }}>
+        {order.map((c) => {
+          const mine = recentFirst(picks.filter((p) => p.club_id === c.id));
+          const picking = c.id === onClockId;
+          const m = managers.get(c.id);
+          return (
+            <section key={c.id} className="panel" aria-label={c.name} style={{ overflow: 'hidden', boxShadow: picking ? '4px 4px 0 var(--red)' : undefined }}>
+              <div className="row" style={{ flexWrap: 'nowrap', gap: 10, padding: '10px 14px', borderBottom: '2px solid var(--ink)', background: picking ? 'var(--ink)' : undefined, color: picking ? 'var(--ground)' : undefined }}>
+                <Figurine look={m?.look} size={48} label={m?.name} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                    <Crest primary={c.primary_color} secondary={c.secondary_color} size={16} />
+                    <span style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name}</span>
+                    {picking && <span className="tag GK">Picking</span>}
+                    {!picking && c.id === myClubId && <span className="tag">You</span>}
+                  </div>
+                  <div style={{ fontSize: 13, opacity: 0.8 }}>{m?.name} · <span className="mono">{mine.length}/{game.squad_size}</span></div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div className="lbl" style={{ color: picking ? 'var(--muted)' : undefined }}>Left</div>
+                  <div className="px" style={{ fontSize: 20 }}>{c.budget_left_m}M</div>
+                </div>
+              </div>
+              {mine.length ? (
+                <table className="t" style={{ fontSize: 14 }}>
+                  <thead><tr><th>Player</th><th>Pos</th><th className="num">OVR</th><th className="num">Price</th></tr></thead>
+                  <tbody>
+                    {mine.map((p) => {
+                      const f = byId.get(p.footballer_id);
+                      return (
+                        <tr key={p.id} style={{ background: p.id === last?.id ? '#f3d9c4' : undefined }}>
+                          <td style={{ padding: '6px 8px 6px 12px', maxWidth: 0, width: '100%' }}>
+                            <div className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                              {f && <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={28} />}
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {f?.name ?? p.footballer_id}
+                                  {p.auto && <span style={{ display: 'inline-block', marginLeft: 6, verticalAlign: 'middle' }}><Icon name="bot" size={11} label="Auto pick" /></span>}
+                                </div>
+                                <div className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f?.club ?? 'Free agent'}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{f && <><PosTag role={f.roles[0]} /> <span className="mono muted hide-sm" style={{ fontSize: 11 }}>{f.roles[0]}</span></>}</td>
+                          <td className="num" style={{ padding: '6px 8px', fontSize: 16 }}>{f?.overall ?? '–'}</td>
+                          <td className="num" style={{ padding: '6px 12px 6px 8px', fontSize: 16, whiteSpace: 'nowrap' }}>{p.price_m}M</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="muted" style={{ padding: 14, fontSize: 13 }}>No picks yet</div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function PickRow({ p, f, club }: { p: Pick; f?: Footballer; club?: Club }) {
+  return (
+    <li className="row" style={{ flexWrap: 'nowrap', gap: 10, padding: '8px 14px', borderBottom: '2px solid var(--ground-2)' }}>
+      <span className="mono muted" style={{ fontSize: 11, width: 20 }}>{p.pick_no + 1}</span>
+      {f && <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={28} />}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 700, fontSize: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f?.short_name ?? p.footballer_id}</div>
+        {club && <div className="row muted" style={{ gap: 6, fontSize: 12, flexWrap: 'nowrap' }}><Crest primary={club.primary_color} secondary={club.secondary_color} size={11} />{club.short_code}</div>}
+      </div>
+      <span className="px" style={{ fontSize: 16 }}>{p.price_m}M</span>
+    </li>
+  );
+}
+
+/** Players view: the last few picks, so the draft stays visible while browsing. */
+function LiveStrip({ picks, byId, clubs, onOpen }: { picks: Pick[]; byId: ById; clubs: Club[]; onOpen: () => void }) {
+  const clubById = new Map(clubs.map((c) => [c.id, c]));
+  const recent = recentFirst(picks).slice(0, 5);
+  return (
+    <section aria-label="Live picks" className="panel" style={{ display: 'flex', alignItems: 'stretch', overflow: 'hidden' }}>
+      <div className="lbl" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 14px', background: 'var(--ink)', color: 'var(--ground)' }}>
+        <span aria-hidden="true" style={{ width: 8, height: 8, background: 'var(--red-l)' }} />Live
+      </div>
+      <div style={{ display: 'flex', flex: 1, minWidth: 0, overflowX: 'auto' }}>
+        {recent.map((p, i) => {
+          const f = byId.get(p.footballer_id);
+          const c = clubById.get(p.club_id);
+          return (
+            <div key={p.id} className={i === 0 ? 'pick-in' : undefined} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRight: '2px solid var(--ground-2)', background: i === 0 ? '#f3d9c4' : undefined, flexShrink: 0 }}>
+              {f && <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={28} />}
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap' }}>{f?.short_name ?? p.footballer_id}</div>
+                {c && <div className="row muted" style={{ gap: 5, fontSize: 11, flexWrap: 'nowrap' }}><Crest primary={c.primary_color} secondary={c.secondary_color} size={10} />{c.short_code} · #{p.pick_no + 1}</div>}
+              </div>
+            </div>
+          );
+        })}
+        {!recent.length && <div className="muted" style={{ padding: '10px 14px', fontSize: 13 }}>No picks yet</div>}
+      </div>
+      <button className="btn ghost small" onClick={onOpen} style={{ borderLeft: '2px solid var(--ink)', borderRadius: 0, background: 'var(--ground-2)' }}>
+        Board <Icon name="arrow" size={12} />
+      </button>
+    </section>
   );
 }
 
