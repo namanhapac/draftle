@@ -294,14 +294,15 @@ table.t.sticky thead th { position: sticky; top: 0; z-index: 1; }
 .ng-formats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .ng-format { text-align: left; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 4px; cursor: pointer; color: var(--ink); background: var(--card); border: 2px solid var(--ink); }
 .ng-format[aria-checked='true'] { outline: 3px solid var(--red); outline-offset: 1px; box-shadow: 5px 5px 0 var(--red); }
-.ng-ticket { position: sticky; top: 24px; background: var(--card); border: 3px solid var(--ink); border-radius: 4px; box-shadow: 6px 6px 0 var(--ink); overflow: hidden; align-self: start; }
+.ng-side { position: sticky; top: 24px; align-self: start; }
+.ng-ticket { background: var(--card); border: 3px solid var(--ink); border-radius: 4px; box-shadow: 6px 6px 0 var(--ink); overflow: hidden; align-self: start; }
 .ng-seats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .ng-seat { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0; background: none; border: 0; cursor: pointer; color: var(--ink); }
 span.ng-seat { cursor: default; }
 .ng-open { width: 72px; height: 72px; border: 2px dashed var(--ink-2); border-radius: 4px; display: flex; align-items: center; justify-content: center; gap: 4px; color: var(--ink-2); }
 button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 .ng-stats { display: grid; grid-template-columns: repeat(3, 1fr); }
-@media (max-width: 900px) { .ng-formats { grid-template-columns: 1fr; } .ng-ticket { position: static; } }
+@media (max-width: 900px) { .ng-formats { grid-template-columns: 1fr; } .ng-side { position: static; } }
 
 /* Figurine workshop */
 .ws { display: grid; grid-template-columns: 420px minmax(0, 1fr) 360px; gap: 28px; align-items: start; }

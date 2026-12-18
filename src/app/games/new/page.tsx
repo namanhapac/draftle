@@ -88,10 +88,14 @@ export default function NewGame() {
   const [busy, setBusy] = useState(false);
   const [bots, setBots] = useState(0);
   const [me, setMe] = useState<Look | null>(null);
+  const [code, setCode] = useState<string | null>(null);
+  const [joinCode, setJoinCode] = useState('');
+  const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
     if (!userId) return;
     const sb = createClient();
+    sb.rpc('reserve_lobby_code').then(({ data }) => setCode((data as string | null) ?? null));
     sb.from('profiles').select('manager_look').eq('id', userId).maybeSingle().then(({ data }) => setMe(asLook(data?.manager_look)));
     sb.from('clubs').select('id', { count: 'exact', head: true }).eq('owner_id', userId)
       .then(({ count }) => setName((v) => (v === 'DRAF-TLE game' ? `DRAF-TLE game #${(count ?? 0) + 1}` : v)));
@@ -121,6 +125,7 @@ export default function NewGame() {
       p_squad_size: squad,
       p_pick_seconds: timer,
       p_bots: bots,
+      p_lobby_code: code,
     });
     setBusy(false);
     if (error) setErr(error.message);
@@ -147,6 +152,22 @@ export default function NewGame() {
         </Split>
       </>
     );
+  }
+
+  const link = typeof window !== 'undefined' && code ? `${window.location.origin}/join?code=${code}` : '';
+  async function copy(text: string, what: string) {
+    await navigator.clipboard.writeText(text).catch(() => {});
+    setCopied(what);
+    setTimeout(() => setCopied(null), 1600);
+  }
+  async function share() {
+    if (navigator.share) await navigator.share({ title: name, text: `Join ${name} on DRAF-TLE`, url: link }).catch(() => {});
+    else copy(link, 'Invite link copied');
+  }
+  function joinOther(e: React.FormEvent) {
+    e.preventDefault();
+    const m = joinCode.toUpperCase().match(/DRFT-[A-Z0-9]{3}/);
+    router.push(`/join?code=${encodeURIComponent(m ? m[0] : joinCode.trim().toUpperCase())}`);
   }
 
   const seats = Array.from({ length: players }, (_, i) => i);
@@ -202,11 +223,22 @@ export default function NewGame() {
             </div>
           </div>
 
+          <div className="stack ng-side" style={{ gap: 20 }}>
           <aside className="ng-ticket">
             <div style={{ background: 'var(--ink)', color: 'var(--card)', padding: '18px 22px 20px' }}>
               <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>{MODES.find((m) => m.id === mode)?.name}</span>
               <div className="px" style={{ fontSize: 30, lineHeight: 1.1, marginTop: 10, overflowWrap: 'anywhere' }}>{name || 'DRAF-TLE game'}</div>
             </div>
+            {code && (
+              <div className="row" style={{ padding: '14px 22px', gap: 10, borderBottom: '2px dashed var(--ground-3)', flexWrap: 'nowrap' }}>
+                <span className="stack" style={{ gap: 2, flex: 1 }}>
+                  <span className="lbl">Game code</span>
+                  <span className="px" style={{ fontSize: 28, letterSpacing: '.06em', lineHeight: 1 }}>{code}</span>
+                </span>
+                <button type="button" className="btn small" onClick={() => copy(code, 'Code copied')} aria-label="Copy code"><Icon name="copy" size={12} /> Copy</button>
+                <button type="button" className="btn small" onClick={share} aria-label="Share invite"><Icon name="share" size={12} /> Share</button>
+              </div>
+            )}
             <div style={{ padding: '16px 22px 18px' }}>
               <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
                 <span className="lbl">Managers</span>
@@ -247,8 +279,20 @@ export default function NewGame() {
               <button type="submit" className="btn primary large full" style={{ justifyContent: 'center' }}>Next: your club <Icon name="arrow" size={16} /></button>
             </div>
           </aside>
+          <div className="panel" style={{ padding: 16 }}>
+            <label htmlFor="join-code" className="lbl" style={{ display: 'block', marginBottom: 8 }}>Have a code? Join a game</label>
+            <div className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+              <div className="input" style={{ flex: 1 }}>
+                <input id="join-code" className="mono" placeholder="DRFT-7K2" value={joinCode} maxLength={20} onChange={(e) => setJoinCode(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') joinOther(e); }} />
+              </div>
+              <button type="button" className="btn" onClick={joinOther} disabled={!joinCode.trim()}><Icon name="hash" size={14} /> Join</button>
+            </div>
+          </div>
+          </div>
         </form>
       </main>
+      {copied && <div className="toast" role="status">{copied}</div>}
     </>
   );
 }

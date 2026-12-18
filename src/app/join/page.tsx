@@ -10,6 +10,7 @@ import { Figurine } from '@/components/Figurine';
 import { asLook } from '@/lib/kit';
 
 interface Preview {
+  pending?: boolean; host?: string | null;
   name: string; mode: string; status: string; budget_m: number; squad_size: number; draft_type: string; pick_seconds: number; max_players: number; min_players: number;
   clubs: { name: string; short_code: string; primary_color: string; secondary_color: string; manager: string | null; host: boolean; bot?: boolean; look?: unknown }[];
 }
@@ -34,10 +35,16 @@ function JoinForm() {
   useEffect(() => {
     if (!userId || !valid) return;
     let live = true;
-    createClient().rpc('game_preview', { p_lobby_code: clean }).then(({ data }) => {
-      if (live) setPreview((data as Preview | null) ?? null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => createClient().rpc('game_preview', { p_lobby_code: clean }).then(({ data }) => {
+      if (!live) return;
+      const p = (data as Preview | null) ?? null;
+      setPreview(p);
+      // the host is still setting the game up: look again shortly
+      if (p?.pending) timer = setTimeout(check, 3000);
     });
-    return () => { live = false; };
+    check();
+    return () => { live = false; clearTimeout(timer); };
   }, [userId, clean, valid]);
 
   async function join(e: React.FormEvent) {
@@ -64,7 +71,7 @@ function JoinForm() {
 
   if (!userId) return <TopBar right={<CloseLink />} />;
 
-  if (step === 2 && preview) {
+  if (step === 2 && preview && !preview.pending) {
     return (
       <>
         <TopBar right={<CloseLink />} />
@@ -84,8 +91,9 @@ function JoinForm() {
     );
   }
 
-  const full = preview ? preview.clubs.length >= preview.max_players : false;
-  const started = preview ? preview.status !== 'lobby' : false;
+  const ready = preview && !preview.pending ? preview : null;
+  const full = ready ? ready.clubs.length >= ready.max_players : false;
+  const started = ready ? ready.status !== 'lobby' : false;
 
   return (
     <>
@@ -103,28 +111,29 @@ function JoinForm() {
               autoComplete="off"
               style={{ fontFamily: 'var(--px)', fontWeight: 700, fontSize: 44, letterSpacing: '.12em', padding: '18px 20px', border: '3px solid var(--ink)', borderRadius: 4, background: 'var(--card)', color: 'var(--ink)', boxShadow: '4px 4px 0 var(--ink)', width: '100%' }}
             />
-            {valid && preview && <span className="row" style={{ color: 'var(--pitch)', fontWeight: 700 }}><Icon name="check" size={14} /> Game found</span>}
+            {valid && preview && !preview.pending && <span className="row" style={{ color: 'var(--pitch)', fontWeight: 700 }}><Icon name="check" size={14} /> Game found</span>}
+            {valid && preview?.pending && <span className="row" style={{ color: 'var(--ink-2)', fontWeight: 700 }}><Icon name="clock" size={14} /> {preview.host ?? 'The host'} is still setting this game up</span>}
             {valid && !preview && <span className="err">No game with that code</span>}
             <button
               type="button"
               className="btn primary large"
-              disabled={!preview || full || started}
+              disabled={!ready || full || started}
               onClick={() => setStep(2)}
             >
-              {started ? 'Already started' : full ? 'Game is full' : 'Join this game'} <Icon name="arrow" size={16} />
+              {preview?.pending ? 'Waiting for the host' : started ? 'Already started' : full ? 'Game is full' : 'Join this game'} <Icon name="arrow" size={16} />
             </button>
           </div>
 
-          {preview ? (
+          {ready ? (
             <section className="panel shadow">
               <div className="panel-head">
                 <div className="stack" style={{ gap: 4 }}>
-                  <span className="px" style={{ fontSize: 24 }}>{preview.name}</span>
-                  <span className="muted">{MODE_NAME[preview.mode] ?? preview.mode}</span>
+                  <span className="px" style={{ fontSize: 24 }}>{ready.name}</span>
+                  <span className="muted">{MODE_NAME[ready.mode] ?? ready.mode}</span>
                 </div>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderBottom: '2px solid var(--ink)' }}>
-                {[['Budget', `${preview.budget_m}M`], ['Squad', preview.squad_size], ['Draft', preview.draft_type], ['Seats', `${preview.clubs.length} / ${preview.max_players}`]].map(([k, v], i) => (
+                {[['Budget', `${ready.budget_m}M`], ['Squad', ready.squad_size], ['Draft', ready.draft_type], ['Seats', `${ready.clubs.length} / ${ready.max_players}`]].map(([k, v], i) => (
                   <div key={k} style={{ padding: '12px 14px', borderRight: i < 3 ? '2px solid var(--ground-2)' : 0 }}>
                     <div className="lbl" style={{ fontSize: 10 }}>{k}</div>
                     <div className="px" style={{ fontSize: 20, textTransform: 'capitalize' }}>{v}</div>
@@ -132,7 +141,7 @@ function JoinForm() {
                 ))}
               </div>
               <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {preview.clubs.map((c) => (
+                {ready.clubs.map((c) => (
                   <li key={c.short_code + c.name} className="row" style={{ padding: '12px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
                     <Figurine look={asLook(c.look)} size={48} />
                     <Crest primary={c.primary_color} secondary={c.secondary_color} size={28} />
