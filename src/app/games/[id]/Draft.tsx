@@ -124,7 +124,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
             <div className="panel" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 230px)', minHeight: 420 }}>
               <table className="t sticky">
                 <thead>
-                  <tr><th>Player</th><th>Pos</th><th className="num">OVR</th><th className="num">Price</th><th aria-label="Pick" /></tr>
+                  <tr><th>Player</th><th>Pos</th><th className="num">OVR</th><th className="num" title="Live form this season, -3 to +3">Form</th><th className="num">Price</th><th aria-label="Pick" /></tr>
                 </thead>
                 <tbody>
                   {rows.map((f) => {
@@ -142,6 +142,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
                         </td>
                         <td><PosTag role={f.roles[0]} /> <span className="mono muted" style={{ fontSize: 11 }}>{f.roles[0]}</span></td>
                         <td className="num">{f.overall}</td>
+                        <td className="num"><FormBadge form={f.form} /></td>
                         <td className="num" style={{ color: afford || !myTurn ? undefined : 'var(--red)' }}>{f.price_m}M</td>
                         <td style={{ width: 90 }}>
                           {myTurn && (
@@ -153,7 +154,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
                       </tr>
                     );
                   })}
-                  {!rows.length && <tr><td colSpan={5}><div className="empty">No players match</div></td></tr>}
+                  {!rows.length && <tr><td colSpan={6}><div className="empty">No players match</div></td></tr>}
                 </tbody>
               </table>
             </div>
@@ -185,6 +186,11 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="px" style={{ fontSize: 22, lineHeight: 1.1 }}>{sel.name}</div>
                     <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>{sel.club ?? 'Free agent'} · {sel.nation}</div>
+                    {sel.season_stats && (
+                      <div className="mono muted" style={{ fontSize: 12, marginTop: 4 }}>
+                        This season: {sel.season_stats.apps} apps{sel.season_stats.rating ? ` · ${sel.season_stats.rating.toFixed(2)} avg rating` : ''} · {sel.season_stats.goals}G {sel.season_stats.assists}A
+                      </div>
+                    )}
                     <div className="row" style={{ marginTop: 8, gap: 6 }}>
                       {sel.roles.map((r) => <span key={r} className="tag line">{r}</span>)}
                     </div>
@@ -193,6 +199,9 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call }: Props & { 
                 <div className="row" style={{ borderTop: '2px solid var(--ink)', gap: 0, flexWrap: 'nowrap' }}>
                   <div style={{ flex: 1, padding: '10px 18px', borderRight: '2px solid var(--ink)' }}>
                     <div className="lbl">OVR</div><div className="px" style={{ fontSize: 26 }}>{sel.overall}</div>
+                  </div>
+                  <div style={{ flex: 1, padding: '10px 18px', borderRight: '2px solid var(--ink)' }}>
+                    <div className="lbl">Form</div><div className="px" style={{ fontSize: 26 }}><FormBadge form={sel.form} /></div>
                   </div>
                   <div style={{ flex: 1, padding: '10px 18px' }}>
                     <div className="lbl">Price</div><div className="px" style={{ fontSize: 26 }}>{sel.price_m}M</div>
@@ -304,4 +313,11 @@ export function DraftBoard({ clubs, picks, pool }: Props) {
       </div>
     </div>
   );
+}
+
+/** Live form, -3..+3: green when hot, red when cold, dash before any data. */
+function FormBadge({ form }: { form: number | string }) {
+  const v = Number(form);
+  if (!v) return <span className="muted">–</span>;
+  return <span style={{ color: v > 0 ? 'var(--pitch-2)' : 'var(--red)', fontWeight: 700 }}>{v > 0 ? '+' : ''}{v.toFixed(1)}</span>;
 }

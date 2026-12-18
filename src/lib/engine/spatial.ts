@@ -28,7 +28,7 @@ const GOAL_HALF = 3.66;
 export const SPATIAL = {
   homeBoost: 1.03,
   chemistryInfluence: 1,
-  formPerPoint: 0.012,
+  formPerPoint: 0.02, // live form (-3..+3) is worth up to +-6% on every attribute
   // Balance: attributes are pulled toward attrPivot before use, so a squad of
   // 90-rated stars still beats a 76-rated XI most of the time but not 5-0 every
   // week. 1 = raw attributes, 0 = everyone equal.
