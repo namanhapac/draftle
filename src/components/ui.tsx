@@ -101,7 +101,7 @@ export function Sprite({ src, w, h, alt = '', style }: { src: string; w: number;
 export function Wordmark({ size = 26, dark = false }: { size?: number; dark?: boolean }) {
   return (
     <Link href="/" style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'none', color: dark ? 'var(--ground)' : 'var(--ink)' }}>
-      <Sprite src="ball.png" w={Math.round(size * 1.08)} h={Math.round(size * 1.08)} />
+      <Sprite src="logo.png" w={Math.round(size * 1.15)} h={Math.round(size * 1.15)} />
       <span className="px" style={{ fontSize: size, letterSpacing: '.02em' }}>DRAFTLE</span>
     </Link>
   );

@@ -10,7 +10,7 @@ const jetbrains = JetBrains_Mono({ subsets: ['latin'], weight: ['500', '700'], v
 export const metadata: Metadata = {
   title: 'DRAFTLE',
   description: 'Draft real footballers with your friends and play the season.',
-  icons: { icon: '/sprites/ball.png' },
+  icons: { icon: '/sprites/logo.png' },
 };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {

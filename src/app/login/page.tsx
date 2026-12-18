@@ -62,7 +62,7 @@ function LoginForm() {
       <div style={{ position: 'relative', border: '3px solid var(--ink)', boxShadow: '6px 6px 0 var(--ink)', background: 'var(--card)' }}>
         <Sprite src="portrait-3.png" w={256} h={320} />
       </div>
-      <Sprite src="ball.png" w={84} h={84} style={{ position: 'relative', marginLeft: -6, marginTop: 160 }} />
+      <Sprite src="logo.png" w={90} h={90} style={{ position: 'relative', marginLeft: -6, marginTop: 160 }} />
     </PitchPanel>
   );
 
