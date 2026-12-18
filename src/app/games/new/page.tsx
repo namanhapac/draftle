@@ -81,6 +81,7 @@ export default function NewGame() {
   const [mode, setMode] = useState<Mode>('league');
   const [players, setPlayers] = useState(4);
   const [budget, setBudget] = useState(200);
+  const [customBudget, setCustomBudget] = useState(false);
   const [squad, setSquad] = useState(18);
   const [timer, setTimer] = useState(45);
   const [club, setClub] = useState(emptyClub());
@@ -121,7 +122,7 @@ export default function NewGame() {
       p_secondary_color: club.secondary,
       p_home_ground: club.ground || null,
       p_min_players: players,
-      p_budget_m: budget,
+      p_budget_m: Math.min(10000, Math.max(50, budget)),
       p_squad_size: squad,
       p_pick_seconds: timer,
       p_bots: bots,
@@ -210,7 +211,24 @@ export default function NewGame() {
                     <button type="button" aria-label="More managers" onClick={() => setManagers(Math.min(8, players + 1))}>+</button>
                   </div>
                 </SettingRow>
-                <SettingRow label="Budget"><Seg label="Budget" options={[150, 200, 250]} value={budget} onChange={setBudget} fmt={(v) => `${v}M`} /></SettingRow>
+                <SettingRow label="Budget">
+                  <div className="stack" style={{ gap: 10 }}>
+                    <div className="seg" role="group" aria-label="Budget">
+                      {[150, 200, 250].map((v) => (
+                        <button key={v} type="button" aria-pressed={!customBudget && budget === v} onClick={() => { setCustomBudget(false); setBudget(v); }}>{v}M</button>
+                      ))}
+                      <button type="button" aria-pressed={customBudget} onClick={() => setCustomBudget(true)}>Custom</button>
+                    </div>
+                    {customBudget && (
+                      <div className="input" style={{ maxWidth: 220 }}>
+                        <input type="number" aria-label="Custom budget in millions" className="mono" min={50} max={10000} step={10} value={budget}
+                          onChange={(e) => setBudget(Math.round(Number(e.target.value) || 0))}
+                          onBlur={() => setBudget((b) => Math.min(10000, Math.max(50, b)))} />
+                        <span className="mono muted">M</span>
+                      </div>
+                    )}
+                  </div>
+                </SettingRow>
                 <SettingRow label="Squad size"><Seg label="Squad size" options={[14, 16, 18]} value={squad} onChange={setSquad} /></SettingRow>
                 <SettingRow label="Pick timer"><Seg label="Pick timer" options={[30, 45, 60]} value={timer} onChange={setTimer} fmt={(v) => `${v}s`} /></SettingRow>
                 <SettingRow label="Draft">
