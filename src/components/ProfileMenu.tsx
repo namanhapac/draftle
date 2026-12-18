@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Figurine } from './Figurine';
 import { Icon, type IconName } from './ui';
-import type { Look } from '@/lib/kit';
+import { shortName, type Look } from '@/lib/kit';
 
 export function ProfileMenu({ name, look, staff }: { name: string; look: Look | null; staff?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -41,14 +41,14 @@ export function ProfileMenu({ name, look, staff }: { name: string; look: Look | 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <button type="button" className="pm-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>{name}</span>
+        <span>{shortName(name)}</span>
         <Figurine look={look} size={48} label="Your manager" />
       </button>
       {open && (
         <div role="menu" className="pm-menu">
           <div className="row" style={{ gap: 12, padding: '14px 16px', borderBottom: '2px solid var(--ink)', flexWrap: 'nowrap' }}>
             <Figurine look={look} size={48} />
-            <span className="px" style={{ fontSize: 18, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+            <span className="px" style={{ fontSize: 18, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shortName(name)}</span>
           </div>
           {items.map(([href, label, icon]) => (
             <Link key={href} role="menuitem" href={href} className="pm-item" onClick={() => setOpen(false)}><Icon name={icon} size={12} /> {label}</Link>

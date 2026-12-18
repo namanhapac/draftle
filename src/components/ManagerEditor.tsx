@@ -5,7 +5,7 @@ import { Figurine, KitLayers } from './Figurine';
 import { Icon } from './ui';
 import {
   BACKGROUND_SWATCHES, BEARDS, EXTRAS, HAIRS, HAIR_COLOURS, HATS, OUTFITS, OUTFIT_COLOURS, PHILOSOPHIES, SKINS,
-  lookOf, randomPicks, type Philosophy, type Picks,
+  lookOf, randomPicks, shortName, type Philosophy, type Picks,
 } from '@/lib/kit';
 
 export interface ManagerDraft { name: string; picks: Picks; philosophy: Philosophy }
@@ -106,7 +106,7 @@ export function ManagerEditor({ initial, onSave, saving, error, cta = 'Save mana
               <Figurine look={lookOf(p)} size={264} frame label={`${name || 'Manager'} figurine`} />
             </div>
             <div className="row" style={{ justifyContent: 'space-between', marginTop: 10 }}>
-              <span className="px" style={{ fontSize: 20 }}>{name || 'Manager'}</span>
+              <span className="px" style={{ fontSize: 20 }}>{shortName(name || 'Manager')}</span>
               <span className="lbl" style={{ color: 'var(--red)' }}>{philName}</span>
             </div>
           </div>

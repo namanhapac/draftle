@@ -6,7 +6,7 @@ import { SiteFooter } from '@/components/legal';
 import { Figurine } from '@/components/Figurine';
 import { ProfileMenu } from '@/components/ProfileMenu';
 import { Crest, Icon, Sprite } from '@/components/ui';
-import { philosophyName, type Look } from '@/lib/kit';
+import { philosophyName, shortName, type Look } from '@/lib/kit';
 import type { HomeModel, Mgr, Row } from './home-model';
 
 const MODE: Record<string, [string, string]> = { league: ['League', 'var(--ink)'], tournament: ['Tournament', 'var(--pitch)'], quick: ['Quick game', 'var(--navy)'] };
@@ -95,7 +95,7 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
     <div className="home-wrap">
       <TopBar right={<ProfileMenu name={name} look={look} staff={staff} />} />
       <main className="page" style={{ paddingTop: 44 }}>
-        <h1 className="title" style={{ fontSize: 56, marginBottom: 28, overflowWrap: 'anywhere' }}>{greeting()}, {name}</h1>
+        <h1 className="title" style={{ fontSize: 56, marginBottom: 28, overflowWrap: 'anywhere' }}>{greeting()}, {shortName(name)}</h1>
 
         <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 32 }}>
           <div className="stack" style={{ gap: 36, minWidth: 0 }}>
@@ -172,7 +172,7 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
               <div className="row" style={{ padding: 18, gap: 16, flexWrap: 'nowrap' }}>
                 <Figurine look={look} size={96} label="Your manager" />
                 <div className="stack" style={{ gap: 6, minWidth: 0, flex: 1 }}>
-                  <span className="px" style={{ fontSize: name.length > 12 ? 18 : 26, lineHeight: 1.1, overflowWrap: 'anywhere' }}>{name}</span>
+                  <span className="px" style={{ fontSize: 24, lineHeight: 1.1, whiteSpace: 'nowrap' }}>{shortName(name)}</span>
                   <span className="lbl">{philosophyName(philosophy) ?? 'Manager'}</span>
                 </div>
               </div>

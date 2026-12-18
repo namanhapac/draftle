@@ -84,3 +84,6 @@ export const BOT_LOOKS: Look[] = [
   { layers: ['body-suit-1', 'head-2', 'beard-tache-1', 'hair-side-1', 'hat-trilby'], bg: 6 },
   { layers: ['body-track-0', 'head-1', 'hair-long-3', 'hat-cap', 'extra-whistle'], bg: 5 },
 ];
+
+/** Manager names on screen: at most 12 characters, then "…". */
+export const shortName = (name: string, max = 12) => (name.length > max ? name.slice(0, max).trimEnd() + '…' : name);

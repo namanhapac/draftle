@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon, Wordmark, type IconName } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
-import { asLook } from '@/lib/kit';
+import { asLook, shortName } from '@/lib/kit';
 import { Lobby } from './Lobby';
 import { DraftRoom, DraftBoard } from './Draft';
 import { Hub, TablesAndFixtures } from './Hub';
@@ -75,7 +75,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     setManagers(new Map(list.map((x): [string, Manager] => {
       if (x.is_bot || !x.owner_id) return [x.id, { name: x.manager_name ?? 'Bot', look: asLook(x.manager_look), bot: true }];
       const pr = byId.get(x.owner_id);
-      return [x.id, { name: pr?.display_name ?? 'Manager', look: asLook(pr?.manager_look), bot: false }];
+      return [x.id, { name: shortName(pr?.display_name ?? 'Manager'), look: asLook(pr?.manager_look), bot: false }];
     })));
     if ((f.data ?? []).some((x) => x.status === 'played')) {
       const { data } = await supabase.from('matches').select('fixture_id, player_lines').eq('game_id', gameId);

@@ -1,5 +1,5 @@
 // Signed-in home: turns rows from Supabase into what the home page shows.
-import { asLook, type Look } from '@/lib/kit';
+import { asLook, shortName, type Look } from '@/lib/kit';
 import { snake, tableFor, type Club as RoomClub, type Fixture as RoomFixture } from './[id]/types';
 
 export interface HGame { id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished'; lobby_code: string; max_players: number; squad_size: number; pick_no: number; pick_deadline: string | null; created_at: string; started_at: string | null }
@@ -45,7 +45,7 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
   const gameById = new Map(games.map((g) => [g.id, g]));
   const mgr = (c: HClub): Mgr => c.is_bot || !c.owner_id
     ? { name: c.manager_name ?? 'Bot', look: asLook(c.manager_look), me: false, bot: true }
-    : { name: c.owner_id === userId ? 'You' : prof.get(c.owner_id)?.display_name ?? 'Manager', look: asLook(prof.get(c.owner_id)?.manager_look), me: c.owner_id === userId, bot: false };
+    : { name: c.owner_id === userId ? 'You' : shortName(prof.get(c.owner_id)?.display_name ?? 'Manager'), look: asLook(prof.get(c.owner_id)?.manager_look), me: c.owner_id === userId, bot: false };
   const statsBy = new Map(matches.map((m) => [m.fixture_id, m.stats]));
 
   const rows: Row[] = [];
