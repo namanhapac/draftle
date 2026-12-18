@@ -74,7 +74,7 @@ function LoginForm() {
 
   async function forgot() {
     if (!email) return setErr('Type your email first.');
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: callback() });
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/auth/callback?next=/account/password` });
     setErr(error ? error.message : null);
     if (!error) setSent(true);
   }
