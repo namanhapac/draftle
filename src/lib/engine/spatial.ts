@@ -17,6 +17,7 @@ import type { ChanceType, Competition, MatchEvent, MatchOptions, Mentality, Play
 import { Rng } from './rng.ts';
 import { FORMATIONS, roleFit, roleOffset, slotBaseY } from './formations.ts';
 import { attrOf, FAMILIARITY_WEIGHT, groupOf, type AnyAttr } from './attributes.ts';
+import { talkLine, type TalkTone } from './talks.ts';
 import { slotScore } from './selection.ts';
 import { dutyMods, lean, validDuty, type DutyMods } from './duties.ts';
 import { chemistryMultiplier, teamLinks, type LinkInfo } from './chemistry.ts';
@@ -94,6 +95,15 @@ export const SPATIAL = {
     kick: { goal: 0.45, conceded: 0.35, onTarget: 0.06, bigChance: 0.05, save: 0.05, duel: 0.012 },
     chase: 0.55,
     protect: 0.35,
+    // Half-time talks: confidence a talk gives, by tone and scoreline. A line
+    // in the manager's own voice lands harder; a borrowed one rings hollow.
+    talk: {
+      behind: { calm: 0.05, encourage: 0.2, demand: 0.3, praise: -0.15, gamble: 0.35 },
+      level: { calm: 0.1, encourage: 0.2, demand: 0.15, praise: 0.05, gamble: 0.05 },
+      ahead: { calm: 0.15, encourage: 0.05, demand: -0.1, praise: 0.2, gamble: -0.2 },
+    } as Record<'behind' | 'level' | 'ahead', Record<TalkTone, number>>,
+    inCharacter: 1.5,
+    outOfCharacter: 0.7,
   },
   pressingFatigue: { low: 0.85, mid: 1, high: 1.7 } as Record<string, number>,
   // Dead-ball time (seconds) before a restart is taken.
@@ -258,6 +268,7 @@ export class SpatialMatch {
   // Confidence: lifted by goals, good chances and won duels, knocked by
   // conceding. It fades back to zero over a few minutes.
   private conf: [number, number] = [0, 0];
+  private talked = false;
 
   constructor(home: TeamSheet, away: TeamSheet, opts: MatchOptions) {
     this.teams = [home, away];
@@ -421,7 +432,7 @@ export class SpatialMatch {
     // a player is running on empty.
     const energy = 1 - 0.4 * (1 - o.st.energy / 100) ** 1.5;
     // Confidence: calm heads (high mental) swing less either way.
-    const conf = 1 + SPATIAL.momentum.effect * this.conf[o.st.team] * (1.4 - raw(p, 'composure') / 20);
+    const conf = 1 + SPATIAL.momentum.effect * clamp(this.conf[o.st.team] + (o.st.talk ?? 0), -1, 1) * (1.4 - raw(p, 'composure') / 20);
     return this.squash(raw(p, attr)) * fit * form * energy * conf * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, groupOf(attr));
   }
 
@@ -442,6 +453,45 @@ export class SpatialMatch {
     const out = { ...base };
     for (const k of Object.keys(out) as (keyof typeof out)[]) out[k] = base[k] + (to[k] - base[k]) * pull;
     return out;
+  }
+
+  /**
+   * What a half-time talk would do: the team's lift, and each player's. How it
+   * lands depends on the tone against the scoreline, whether the line is in
+   * the manager's own voice, and the player: hot heads feed on being
+   * demanded of, nervous ones on calm and encouragement.
+   */
+  talkEffect(team: 0 | 1, talkId: string): { lift: number; players: Map<string, number> } | null {
+    const line = talkLine(talkId);
+    if (!line) return null;
+    const m = SPATIAL.momentum;
+    const diff = this.score[team] - this.score[team === 0 ? 1 : 0];
+    const state = diff > 0 ? 'ahead' : diff < 0 ? 'behind' : 'level';
+    const own = line.philosophy === this.teams[team].philosophy;
+    const lift = m.talk[state][line.tone] * (own ? m.inCharacter : m.outOfCharacter);
+    const players = new Map<string, number>();
+    for (const st of this.states.values()) {
+      if (st.team !== team || st.sentOff) continue;
+      const p = this.byId.get(st.id)!;
+      const nerves = (10 - raw(p, 'composure')) / 10; // -1 (ice cold) .. 0.9 (nervous)
+      const fire = (raw(p, 'aggression') - 10) / 10;
+      const head = (raw(p, 'decisions') - 10) / 10;
+      const react = line.tone === 'demand' ? 1 + 0.5 * fire - 0.3 * nerves
+        : line.tone === 'gamble' ? 1 + 0.4 * fire
+        : line.tone === 'praise' ? 1 + 0.3 * head
+        : 1 + 0.5 * nerves; // calm, encourage
+      players.set(st.id, lift * clamp(react, 0.4, 1.6));
+    }
+    return { lift, players };
+  }
+
+  /** Gives a half-time team talk (see talkEffect). Returns false for an unknown talk. */
+  teamTalk(team: 0 | 1, talkId: string): boolean {
+    const fx = this.talkEffect(team, talkId);
+    if (!fx) return false;
+    for (const [id, v] of fx.players) this.states.get(id)!.talk = v;
+    this.talked = true;
+    return true;
   }
 
   /** How an event lifts or knocks each side's confidence. */
@@ -712,6 +762,7 @@ export class SpatialMatch {
     const fade = Math.exp(-DT / SPATIAL.momentum.fade);
     this.conf[0] *= fade;
     this.conf[1] *= fade;
+    if (this.talked) for (const st of this.states.values()) if (st.talk) st.talk *= fade;
     for (const b of this.bodies.values()) {
       const sp = hyp(b.vx, b.vy);
       const tac = this.tactics[b.team];

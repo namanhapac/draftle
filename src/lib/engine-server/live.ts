@@ -13,13 +13,17 @@ import { TACTIC_OPTIONS } from './sheet.ts';
 export type Phase = 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done';
 export type LiveSpeed = 'slow' | 'normal' | 'fast';
 
-/** What a manager changed in the half-time team talk. xi is in formation slot order. */
+/**
+ * What a manager changed at half-time. xi is in formation slot order; a change
+ * can be just a team talk (talk = a line id from engine/talks.ts) with no xi.
+ */
 export interface HalftimeChange {
-  formation: string;
-  xi: string[];
+  formation?: string;
+  xi?: string[];
   roles?: string[];
-  mentality: string;
-  tactics: Record<string, string>;
+  mentality?: string;
+  tactics?: Record<string, string>;
+  talk?: string | null;
 }
 export interface HalftimeChanges { home?: HalftimeChange | null; away?: HalftimeChange | null }
 
@@ -57,6 +61,8 @@ export function availableSubs(m: SpatialMatch, team: 0 | 1): string[] {
 
 /** Applies one side's half-time changes. Returns an error message, or null when it all went in. */
 export function applyChange(m: SpatialMatch, team: 0 | 1, ch: HalftimeChange): string | null {
+  if (ch.talk && !m.teamTalk(team, ch.talk)) return 'Unknown team talk';
+  if (!ch.xi) return null;
   if (MENTALITIES.includes(ch.mentality as Mentality)) m.setMentality(team, ch.mentality as Mentality);
   const tac: Record<string, string> = {};
   for (const [k, opts] of Object.entries(TACTIC_OPTIONS)) {
@@ -80,7 +86,7 @@ export function applyChange(m: SpatialMatch, team: 0 | 1, ch: HalftimeChange): s
     left.splice(left.indexOf(outId), 1);
     if (!m.substitute(team, outId, inId)) return 'That substitution is not allowed (no subs left, or the player cannot come on)';
   }
-  if (FORMATIONS[ch.formation] && ch.xi.length === 11) {
+  if (ch.formation && FORMATIONS[ch.formation] && ch.xi.length === 11) {
     if (!m.setShape(team, ch.formation, ch.xi, ch.roles)) return 'That formation could not be set';
   } else if (ch.xi.join() !== currentXI(m, team).join()) {
     // ten men (or fewer): keep the shape, but put players where they were asked

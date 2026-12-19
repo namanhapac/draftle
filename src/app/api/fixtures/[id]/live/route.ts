@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/server';
 import { finishFixture, loadSheets, playBotFixtures, type FixtureRef } from '@/lib/engine-server/play-fixture';
 import { ENGINE_VERSION, newSeed } from '@/lib/engine-server/run';
 import { shootout } from '@/lib/engine-server/penalties';
+import { SPATIAL } from '@/lib/engine/spatial';
+import { botTalk, type TalkTone } from '@/lib/engine/talks';
 import {
   applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, LIVE_COLUMNS, resultOf, runLive,
   type HalftimeChange, type HalftimeChanges, type LiveRow,
@@ -124,6 +126,8 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const expired = now - Date.parse(live.phase_at) > HALFTIME_LIMIT * 1000;
         if (!side && !expired) return err('Only the managers can restart the match', 403);
         const changes: HalftimeChanges = { ...(live.ht_changes ?? {}) };
+        const talksOn = await teamTalksOn(admin, fixture.game_id);
+        if (body.change && !talksOn) delete body.change.talk;
         if (side && body.change !== undefined) {
           if (body.change) {
             const check = runLive(live.home_sheet!, live.away_sheet!, Number(live.seed), null, true);
@@ -138,6 +142,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const homeOk = (side === 'home' || live.ht_home_ready || !human(home));
         const awayOk = (side === 'away' || live.ht_away_ready || !human(away));
         if (!(homeOk && awayOk) && !expired) return NextResponse.json({ ok: true, waiting: true });
+        if (talksOn) addBotTalks(live, changes, human(home), human(away));
         await startSecondHalf(admin, fixture as FixtureRef, live, changes, now);
         return NextResponse.json({ ok: true, resumed: true });
       }
@@ -157,6 +162,23 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
   } catch (e) {
     console.error('live match action failed', body.action, e);
     return err('Something went wrong with the match', 500);
+  }
+}
+
+/** Whether the game uses half-time team talks (a lobby setting, on by default). */
+async function teamTalksOn(admin: Admin, gameId: string) {
+  const { data } = await admin.from('games').select('team_talks').eq('id', gameId).maybeSingle();
+  return data?.team_talks !== false;
+}
+
+/** A bot manager gives the in-character talk that suits the score best. */
+function addBotTalks(live: LiveRow, changes: HalftimeChanges, homeHuman: boolean, awayHuman: boolean) {
+  const ht = runLive(live.home_sheet!, live.away_sheet!, Number(live.seed), null, true);
+  const fit = (tone: TalkTone, diff: number) => SPATIAL.momentum.talk[diff > 0 ? 'ahead' : diff < 0 ? 'behind' : 'level'][tone];
+  for (const [side, t, isHuman] of [['home', 0, homeHuman], ['away', 1, awayHuman]] as const) {
+    if (isHuman || changes[side]?.talk) continue;
+    const talk = botTalk(ht.teams[t].philosophy, ht.score[t] - ht.score[t === 0 ? 1 : 0], fit);
+    if (talk) changes[side] = { ...(changes[side] ?? {}), talk };
   }
 }
 

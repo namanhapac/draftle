@@ -89,6 +89,9 @@ export function Lobby({ game, clubs, userId, onStart, call, onEditClub }: {
             <span style={{ fontWeight: 700 }}>Lobby</span>
             <Seg label="Lobby" options={['Public', 'Private']} value={game.is_public ? 'Public' : 'Private'} disabled={!isHost}
               onChange={(v) => call('set_lobby_public', { p_game_id: game.id, p_public: v === 'Public', p_region: game.region ?? regionGuess() })} />
+            <span style={{ fontWeight: 700 }}>Team talks</span>
+            <Seg label="Team talks" options={['On', 'Off']} value={game.team_talks === false ? 'Off' : 'On'} disabled={!isHost}
+              onChange={(v) => call('set_team_talks', { p_game_id: game.id, p_on: v === 'On' })} />
           </div>
         </section>
 

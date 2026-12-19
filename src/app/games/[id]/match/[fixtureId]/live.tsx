@@ -8,6 +8,7 @@ import { SPATIAL } from '@/lib/engine/spatial';
 import type { Pacing, Speed } from '@/lib/engine/pacing';
 import { availableSubs, currentXI, HALFTIME_LIMIT, liveRatings, type HalftimeChange, type LiveRow } from '@/lib/engine-server/live';
 import type { MatchEvent } from '@/lib/engine/types';
+import { PHILOSOPHY_LABEL, talkOptions } from '@/lib/engine/talks';
 import { Crest, Icon } from '@/components/ui';
 import type { Club, SquadPlayer } from '../../types';
 import { LineupEditor, MENTALITIES, type LineupValue } from '../../LineupEditor';
@@ -176,9 +177,63 @@ export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnr
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
+/** How a talk landed, as the dressing room shows it. */
+function moodOf(v: number): [string, string] {
+  if (v > 0.3) return ['Fired up', 'var(--gold)'];
+  if (v > 0.15) return ['Lifted', '#7fd1a8'];
+  if (v > 0) return ['Settled', 'var(--ground)'];
+  if (v > -0.1) return ['Flat', 'var(--muted)'];
+  return ['Rattled', 'var(--red-l)'];
+}
+
+/** The half-time team talk: five lines (two in the manager's own voice) and how the room takes the one picked. */
+function TeamTalk({ ht, team, seed, value, onChange }: { ht: SpatialMatch; team: 0 | 1; seed: number; value: string | null; onChange: (id: string | null) => void }) {
+  const ph = ht.teams[team].philosophy;
+  const options = useMemo(() => talkOptions(ph, seed, team), [ph, seed, team]);
+  const fx = value ? ht.talkEffect(team, value) : null;
+  const xi = currentXI(ht, team);
+  const [mood, moodColor] = fx ? moodOf(fx.lift) : ['', ''];
+  return (
+    <div className="talk">
+      <div className="stack" style={{ gap: 8, minWidth: 0 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <span className="lbl" style={{ color: 'var(--ink)' }}>Team talk</span>
+          {ph && <span className="lbl">{PHILOSOPHY_LABEL[ph]}</span>}
+        </div>
+        {options.map((o) => (
+          <button key={o.id} type="button" className="talk-opt" aria-pressed={value === o.id} onClick={() => onChange(value === o.id ? null : o.id)}>
+            <span className="lbl talk-tone">{o.tone}</span>
+            <span className="talk-text">{o.text}</span>
+            {o.own && <Icon name="star" size={12} label="In character" />}
+          </button>
+        ))}
+      </div>
+      <div className="panel dark talk-room" aria-live="polite">
+        <span className="lbl" style={{ color: 'var(--gold)' }}>Dressing room</span>
+        {fx ? (
+          <>
+            <span className="px" style={{ fontSize: 26, color: moodColor }}>{mood}</span>
+            <div className="talk-players">
+              {xi.map((id) => {
+                const [w, c] = moodOf(fx.players.get(id) ?? 0);
+                return (
+                  <div key={id} className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', gap: 8 }}>
+                    <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ht.byId.get(id)?.shortName}</span>
+                    <span className="lbl" style={{ color: c, flexShrink: 0 }}>{w}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        ) : <span className="px" style={{ fontSize: 20, color: 'var(--muted)' }}>Waiting for the gaffer</span>}
+      </div>
+    </div>
+  );
+}
+
 /** Half-time: both managers can make subs and change shape and plan, then ready up. */
-export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }: {
-  ht: SpatialMatch | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
+export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, talksOn = true }: {
+  talksOn?: boolean; ht: SpatialMatch | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
   onReady: (change: HalftimeChange | null) => void; err: string | null; busy: boolean;
 }) {
   const team = mySide === 'away' ? 1 : 0;
@@ -199,6 +254,7 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }
     };
   }, [ht, team]);
   const [plan, setPlan] = useState<LineupValue | null>(null);
+  const [talk, setTalk] = useState<string | null>(null);
   const cur = plan ?? start;
   const squad = useMemo<SquadPlayer[]>(() => (ht ? ht.teams[team].players.map((p) => ({
     id: p.id, name: p.name, short_name: p.shortName, nation: p.nation, roles: p.roles, attrs: p.attrs, overall: null, kit_number: p.number ?? null,
@@ -229,6 +285,7 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }
       </div>
       {mySide && !meReady && cur ? (
         <div className="pad stack" style={{ gap: 16 }}>
+          {talksOn && ht && <TeamTalk ht={ht} team={team} seed={Number(live.seed)} value={talk} onChange={setTalk} />}
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="muted" style={{ fontSize: 14 }}>{full ? 'Drag a sub onto a player to bring him on. Change shape, roles and game plan for the second half.' : 'Down to ten: you can change the game plan, not the shape.'}</span>
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {SPATIAL.maxSubs}</span>
@@ -241,7 +298,7 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }
             </div>
           )}
           <div className="row" style={{ gap: 12 }}>
-            <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics } : null)}><Icon name="check" /> Ready for the second half</button>
+            <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, talk } : talk ? { talk } : null)}><Icon name="check" /> Ready for the second half</button>
             {plan && <button className="btn ghost small" onClick={() => setPlan(null)}>Undo changes</button>}
           </div>
         </div>
