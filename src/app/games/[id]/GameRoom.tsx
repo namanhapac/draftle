@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { Crest, Icon, Wordmark, type IconName } from '@/components/ui';
+import { Crest, Icon, Logo, type IconName } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, LIVE_LITE, type LiveLite, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
 import { asLook, shortName } from '@/lib/kit';
 import { Lobby } from './Lobby';
@@ -11,6 +11,8 @@ import { DraftRoom, DraftBoard } from './Draft';
 import { Hub, TablesAndFixtures } from './Hub';
 import { Lineup } from './Lineup';
 import { Squads } from './Squads';
+import { DraftRail, LobbyRail, TableRail } from './Rail';
+import { ClubSheet, InviteSheet } from './Sheets';
 
 // The game room: lobby, draft, season hub, squads and tables in one page.
 // Realtime pushes every pick and status change to everyone in the game.
@@ -19,24 +21,43 @@ export type Tab = 'hub' | 'draft' | 'squad' | 'table';
 
 export interface MatchLines { fixture_id: string; player_lines: { id: string; name: string; team: 0 | 1; goals: number; assists: number; rating: number | null }[] }
 
-export function RoomBar({ game, myClub, tabs, current, onTab, onLeave }: { game: Game; myClub?: Club; tabs: [Tab, string, IconName][]; current: Tab; onTab: (t: Tab) => void; onLeave?: () => void }) {
+const STEPS = ['Lobby', 'Draft'] as const;
+
+/** One bar for the whole game. Setup (lobby, draft) shows the two steps and the
+ *  invite code; the season room shows its own tabs and how far the season is. */
+export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite, onClub, season }: {
+  game: Game; myClub?: Club; tabs: [Tab, string, IconName][]; current: Tab; onTab: (t: Tab) => void;
+  onLeave?: () => void; onInvite: () => void; onClub?: () => void; season?: string;
+}) {
+  const [menu, setMenu] = useState(false);
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
     if (!confirming) return;
     const t = setTimeout(() => setConfirming(false), 4000);
     return () => clearTimeout(t);
   }, [confirming]);
+  const setup = game.status === 'lobby' || game.status === 'drafting';
+  const step = game.status === 'drafting' ? 1 : 0;
   return (
-    <header className="appbar">
-      <Wordmark size={20} dark />
-      <span className="sep" />
-      <Link href="/games" className="row" style={{ gap: 10 }}>
-        {myClub && <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} look={myClub.club_look} size={22} />}
-        <span style={{ fontWeight: 700 }}>{game.name}</span>
-        <span className="tag line" style={{ color: 'var(--ground)', borderColor: 'var(--ink-2)' }}>{MODE_LABEL[game.mode]}</span>
+    <header className="appbar" style={{ position: 'relative', gap: 14 }}>
+      <Link href="/games" className="icon-btn" aria-label="My games" style={{ width: 'auto', padding: '0 10px', gap: 8 }}>
+        <Icon name="back" size={12} /><Logo size={16} />
       </Link>
-      {tabs.length > 0 && (
-        <nav aria-label="Game">
+      <span className="row" style={{ gap: 10, flexWrap: 'nowrap', minWidth: 0 }}>
+        {myClub && <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} look={myClub.club_look} size={22} />}
+        <span style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{game.name}</span>
+        <span className="tag line" style={{ color: 'var(--ground)', borderColor: 'var(--ink-2)' }}>{MODE_LABEL[game.mode]}</span>
+      </span>
+      {setup ? (
+        <nav className="steps" aria-label="Setup">
+          {STEPS.map((s, i) => (
+            <button key={s} type="button" aria-current={i === step ? 'step' : undefined} data-done={i < step} tabIndex={-1}>
+              <span className="n">{i + 1}</span>{s}
+            </button>
+          ))}
+        </nav>
+      ) : (
+        <nav aria-label="Season" style={{ margin: '0 auto' }}>
           {tabs.map(([key, label, icon]) => (
             <button key={key} aria-current={current === key ? 'page' : undefined} onClick={() => onTab(key)}>
               <Icon name={icon} size={14} /> {label}
@@ -44,14 +65,36 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave }: { game:
           ))}
         </nav>
       )}
-      {onLeave && (
-        <button
-          className={confirming ? 'btn small primary' : 'btn small'}
-          style={{ marginLeft: tabs.length > 0 ? 0 : 'auto' }}
-          onClick={() => (confirming ? onLeave() : setConfirming(true))}
-        >
-          <Icon name="out" size={12} /> {confirming ? 'Sure? Leave' : game.status === 'lobby' ? 'Leave lobby' : 'Leave game'}
-        </button>
+      <span className="row" style={{ gap: 8, padding: '10px 0', flexWrap: 'nowrap' }}>
+        {setup ? (
+          <>
+            <span className="bar-chip"><span className="lbl" style={{ color: 'var(--muted)' }}>Code</span><span className="px" style={{ fontSize: 18, letterSpacing: '.06em' }}>{game.lobby_code}</span></span>
+            <button className="btn small" onClick={onInvite}><Icon name="share" size={12} /> Invite</button>
+          </>
+        ) : (
+          <span className="bar-chip" style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
+            <span className="row" style={{ gap: 8, height: '100%', padding: '0 12px', background: game.status === 'finished' ? 'transparent' : 'var(--pitch)', flexWrap: 'nowrap' }}>
+              <span className="lbl" style={{ color: 'var(--on-red)' }}>Season</span>
+              {season && <span className="px" style={{ fontSize: 15 }}>{season}</span>}
+            </span>
+            <span className="row" style={{ gap: 6, height: '100%', padding: '0 12px', background: game.status === 'finished' ? 'var(--gold)' : 'transparent', color: game.status === 'finished' ? 'var(--ink)' : 'var(--muted)', flexWrap: 'nowrap' }}>
+              {game.status !== 'finished' && <Icon name="lock" size={10} />}<span className="lbl" style={{ color: 'inherit' }}>Final</span>
+            </span>
+          </span>
+        )}
+        <button className="icon-btn" aria-label="Game menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="list" size={14} /></button>
+      </span>
+      {menu && (
+        <div className="room-menu" onMouseLeave={() => setMenu(false)}>
+          <Link href="/games"><Icon name="home" size={12} /> My games</Link>
+          {onClub && <button onClick={() => { setMenu(false); onClub(); }}><Icon name="shirt" size={12} /> Your club</button>}
+          <button onClick={() => { setMenu(false); onInvite(); }}><Icon name="share" size={12} /> Invite friends</button>
+          {onLeave && (
+            <button style={{ color: 'var(--red)' }} onClick={() => (confirming ? onLeave() : setConfirming(true))}>
+              <Icon name="out" size={12} /> {confirming ? 'Sure? Leave' : game.status === 'lobby' ? 'Leave lobby' : 'Leave game'}
+            </button>
+          )}
+        </div>
       )}
     </header>
   );
@@ -70,6 +113,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const [squad, setSquad] = useState<SquadPlayer[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
+  const [sheet, setSheet] = useState<'invite' | 'club' | null>(null);
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -212,36 +256,42 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   }
   if (!game) return <div className="page"><span className="lbl">Loading</span></div>;
 
-  const defaultTab: Tab = game.status === 'drafting' ? 'draft' : 'hub';
-  const current = tab ?? defaultTab;
-  const tabs: [Tab, string, IconName][] =
-    game.status === 'drafting'
-      ? [['draft', 'Draft', 'list'], ['squad', 'Squads', 'shirt']]
-      : [['hub', 'Hub', 'home'], ['squad', 'Squad', 'shirt'], ['table', 'Table', 'chart'], ['draft', 'Draft', 'list']];
+  const setup = game.status === 'lobby' || game.status === 'drafting';
+  const current: Tab = setup ? 'draft' : tab ?? 'hub';
+  const tabs: [Tab, string, IconName][] = [['hub', 'Hub', 'home'], ['squad', 'Squad', 'shirt'], ['table', 'Table', 'chart'], ['draft', 'Draft', 'list']];
+  const byId = new Map(pool.map((f) => [f.id, f]));
+  const open = fixtures.filter((f) => f.status !== 'played');
+  const lastDay = fixtures.length ? Math.max(...fixtures.map((f) => f.matchday)) : 0;
+  const season = game.status === 'in_season' && open.length ? `MD ${Math.min(...open.map((f) => f.matchday))}/${lastDay}` : undefined;
 
   return (
     <>
-      <RoomBar game={game} myClub={myClub} tabs={game.status === 'lobby' ? [] : tabs} current={current} onTab={setTab} onLeave={myClub ? leave : undefined} />
+      <RoomBar game={game} myClub={myClub} tabs={tabs} current={current} onTab={setTab} season={season}
+        onLeave={myClub ? leave : undefined} onInvite={() => setSheet('invite')} onClub={game.status === 'lobby' && myClub ? () => setSheet('club') : undefined} />
       {err && <div className="toast" role="alert" onClick={() => setErr(null)}>{err}</div>}
 
-      {game.status === 'lobby' && <Lobby game={game} clubs={clubs} managers={managers} userId={userId} call={call} onStart={() => call('start_draft', { p_game_id: gameId })} />}
+      <div className="room">
+        {game.status === 'lobby' && <LobbyRail game={game} clubs={clubs} managers={managers} userId={userId} call={call} onInvite={() => setSheet('invite')} />}
+        {game.status === 'drafting' && <DraftRail game={game} clubs={clubs} picks={picks} byId={byId} managers={managers} userId={userId} />}
+        {!setup && <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />}
+        <div className="room-main">
+          {game.status === 'lobby' && <Lobby game={game} clubs={clubs} userId={userId} call={call} onEditClub={() => setSheet('club')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
+          {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} />}
+          {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
+          {!setup && current === 'squad' && (
+            myClub && squad.length >= 11
+              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'} />
+              : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
+          )}
+          {!setup && current === 'hub' && (
+            <Hub game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} squadSize={squad.length} onTab={setTab} onKickOff={kickOff} />
+          )}
+          {!setup && current === 'table' && <TablesAndFixtures game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />}
+        </div>
+      </div>
 
-      {game.status !== 'lobby' && current === 'draft' && (
-        game.status === 'drafting'
-          ? <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} />
-          : <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />
-      )}
-      {game.status !== 'lobby' && current === 'squad' && (
-        game.status !== 'drafting' && myClub && squad.length >= 11
-          ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'} />
-          : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
-      )}
-      {(game.status === 'in_season' || game.status === 'finished') && current === 'hub' && (
-        <Hub game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} squadSize={squad.length} onTab={setTab} onKickOff={kickOff} />
-      )}
-      {(game.status === 'in_season' || game.status === 'finished') && current === 'table' && (
-        <TablesAndFixtures game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />
-      )}
+      {sheet === 'invite' && <InviteSheet game={game} onClose={() => setSheet(null)} />}
+      {sheet === 'club' && myClub && <ClubSheet club={myClub} onClose={() => setSheet(null)} onSaved={load} />}
     </>
   );
 }

@@ -3,7 +3,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireManager, useRequireUser } from '@/lib/hooks/useUser';
-import { ClubStep, clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/components/ClubEditor';
+import { clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/components/ClubEditor';
 import { CloseLink, TopBar } from '@/components/shell';
 import { Crest, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
@@ -24,9 +24,8 @@ function JoinForm() {
   const router = useRouter();
   const [code, setCode] = useState(params.get('code') ?? '');
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [step, setStep] = useState<1 | 2>(1);
   const saved = useSavedClubs(userId);
-  const [club, setClub] = useClubDraft(saved);
+  const [club] = useClubDraft(saved);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -48,13 +47,13 @@ function JoinForm() {
     return () => { live = false; clearTimeout(timer); };
   }, [userId, clean, valid]);
 
-  async function join(e: React.FormEvent) {
-    e.preventDefault();
+  async function join() {
+    if (!club) return;
     setErr(null);
     setBusy(true);
     const { data, error } = await createClient().rpc('join_game', {
       p_lobby_code: clean,
-      ...clubArgs(club!),
+      ...clubArgs(club),
     });
     if (error) { setBusy(false); return setErr(error.message); }
     // the look is cosmetic: a failed save still lets you into the game
@@ -68,11 +67,6 @@ function JoinForm() {
   }
 
   if (!userId) return <TopBar right={<CloseLink />} />;
-
-  if (step === 2 && preview && !preview.pending) {
-    if (!club || !saved) return <TopBar right={<CloseLink />} />;
-    return <ClubStep tag={preview.name} value={club} onChange={setClub} saved={saved} onBack={() => setStep(1)} onSubmit={join} busy={busy} err={err} cta="Join game" />;
-  }
 
   const ready = preview && !preview.pending ? preview : null;
   const full = ready ? ready.clubs.length >= ready.max_players : false;
@@ -97,11 +91,12 @@ function JoinForm() {
             {valid && preview && !preview.pending && <span className="row" style={{ color: 'var(--pitch)', fontWeight: 700 }}><Icon name="check" size={14} /> Game found</span>}
             {valid && preview?.pending && <span className="row" style={{ color: 'var(--ink-2)', fontWeight: 700 }}><Icon name="clock" size={14} /> {preview.host ?? 'The host'} is still setting this game up</span>}
             {valid && !preview && <span className="err">No game with that code</span>}
+            {err && <span className="err" role="alert">{err}</span>}
             <button
               type="button"
               className="btn primary large"
-              disabled={!ready || full || started}
-              onClick={() => setStep(2)}
+              disabled={!ready || full || started || busy || !club}
+              onClick={join}
             >
               {preview?.pending ? 'Waiting for the host' : started ? 'Already started' : full ? 'Game is full' : 'Join this game'} <Icon name="arrow" size={16} />
             </button>

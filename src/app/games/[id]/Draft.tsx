@@ -225,24 +225,6 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
           </div>
 
           <aside className="stack" style={{ gap: 20, position: 'sticky', top: 16 }}>
-            <section className="panel dark pad" aria-live="polite">
-              <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-                <div className="row" style={{ flexWrap: 'nowrap' }}>
-                  {onClock && <Figurine look={managers.get(onClock.id)?.look} size={48} label={managers.get(onClock.id)?.name} />}
-                  <div>
-                    <div className="lbl" style={{ color: 'var(--muted)' }}>{myTurn ? 'Your pick' : onClock?.is_bot ? 'Bot picking' : 'On the clock'}</div>
-                    <div style={{ fontWeight: 700 }}>{onClock?.name}</div>
-                    <div style={{ fontSize: 13, color: 'var(--muted)' }}>{onClock && managers.get(onClock.id)?.name}</div>
-                  </div>
-                </div>
-                <div className="px" style={{ fontSize: 44, color: secondsLeft !== null && secondsLeft <= 10 ? 'var(--red-l)' : 'var(--ground)' }}>
-                  {secondsLeft ?? '–'}
-                </div>
-              </div>
-              <div className="bar" style={{ marginTop: 14, borderColor: 'var(--ground)', background: '#3a3e40' }}>
-                <span style={{ width: `${secondsLeft === null ? 0 : (100 * secondsLeft) / game.pick_seconds}%`, background: secondsLeft !== null && secondsLeft <= 10 ? 'var(--red-l)' : 'var(--gold)' }} />
-              </div>
-            </section>
 
             {sel && view === 'players' && (
               <section className="panel shadow" aria-label="Selected player">

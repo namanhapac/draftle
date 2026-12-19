@@ -13,7 +13,7 @@ export interface Game {
 export interface Club {
   id: string; name: string; short_code: string; owner_id: string | null; draft_position: number | null; budget_left_m: number;
   is_bot: boolean; manager_name: string | null; manager_look: unknown; philosophy: string | null;
-  primary_color: string; secondary_color: string; club_look?: unknown; nickname?: string | null; home_ground: string | null; formation: string; starting_xi: string[]; bench: string[];
+  primary_color: string; secondary_color: string; club_look?: unknown; nickname?: string | null; founded?: number | null; home_ground: string | null; formation: string; starting_xi: string[]; bench: string[];
   mentality: string; tactics: Record<string, string> | null; xi_roles?: string[] | null;
 }
 export interface Pick { id: number; club_id: string; footballer_id: string; pick_no: number; price_m: number; auto: boolean }
@@ -31,7 +31,7 @@ export const LIVE_LITE = 'fixture_id, phase, home_ready, away_ready, phase_at';
 export const isLive = (l?: LiveLite) => !!l && (l.phase === 'first_half' || l.phase === 'halftime' || l.phase === 'second_half');
 
 export const CLUB_COLUMNS =
-  'id, name, short_code, owner_id, is_bot, manager_name, manager_look, philosophy, draft_position, budget_left_m, primary_color, secondary_color, club_look, nickname, home_ground, formation, starting_xi, bench, mentality, tactics, xi_roles';
+  'id, name, short_code, owner_id, is_bot, manager_name, manager_look, philosophy, draft_position, budget_left_m, primary_color, secondary_color, club_look, nickname, founded, home_ground, formation, starting_xi, bench, mentality, tactics, xi_roles';
 export const FIXTURE_COLUMNS =
   'id, matchday, home_club_id, away_club_id, status, home_score, away_score, stage, group_label, home_pens, away_pens, winner_club_id';
 

@@ -1,111 +1,128 @@
 'use client';
 import { useState } from 'react';
-import { Crest, Icon } from '@/components/ui';
-import { Steps } from '@/components/shell';
-import { MODE_LABEL, type Club, type Game, type Manager } from './types';
-import { Figurine } from '@/components/Figurine';
+import { Icon } from '@/components/ui';
+import { PixelGrid } from '@/components/PixelGrid';
+import { asClubLook, crestGrid, kitGrid, legacyLook, pitchBg } from '@/lib/club-look';
+import { MODE_LABEL, type Club, type Game } from './types';
 
-export function Lobby({ game, clubs, managers, userId, onStart, call }: {
-  game: Game; clubs: Club[]; managers: Map<string, Manager>; userId: string; onStart: () => void;
+type Mode = Game['mode'];
+const MODES: { id: Mode; line: string }[] = [
+  { id: 'league', line: 'Every rival twice' },
+  { id: 'tournament', line: 'Groups, then knockouts' },
+  { id: 'quick', line: 'Every rival once' },
+];
+const BUDGETS = [200, 300, 400, 500];
+
+/** Matchdays for n clubs, matching generate_fixtures in the database. */
+function matchdays(mode: Mode, n: number) {
+  const rounds = (k: number) => (k % 2 === 0 ? k - 1 : k);
+  if (mode === 'league') return 2 * rounds(n);
+  if (mode === 'quick') return rounds(n);
+  if (n <= 5) return rounds(n) + 2;
+  return Math.max(rounds(Math.ceil(n / 2)), rounds(Math.floor(n / 2))) + 2;
+}
+
+function Seg<T extends string | number>({ options, value, onChange, label, fmt = String, disabled }: {
+  options: T[]; value: T; onChange: (v: T) => void; label: string; fmt?: (v: T) => string; disabled?: boolean;
+}) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {options.map((o) => <button key={String(o)} type="button" aria-pressed={o === value} disabled={disabled && o !== value} onClick={() => onChange(o)}>{fmt(o)}</button>)}
+    </div>
+  );
+}
+
+export function Lobby({ game, clubs, userId, onStart, call, onEditClub }: {
+  game: Game; clubs: Club[]; userId: string; onStart: () => void; onEditClub: () => void;
   call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void>;
 }) {
-  const [copied, setCopied] = useState<string | null>(null);
-  const link = typeof window !== 'undefined' ? `${window.location.origin}/join?code=${game.lobby_code}` : '';
   const isHost = game.host_id === userId;
+  const myClub = clubs.find((c) => c.owner_id === userId);
   const ready = clubs.length >= game.min_players;
+  const [name, setName] = useState(game.name);
+  const [seen, setSeen] = useState(game.name);
+  if (seen !== game.name) { setSeen(game.name); setName(game.name); }
 
-  async function copy(text: string, what: string) {
-    await navigator.clipboard.writeText(text).catch(() => {});
-    setCopied(what);
-    setTimeout(() => setCopied(null), 1600);
-  }
-  async function share() {
-    if (navigator.share) await navigator.share({ title: game.name, text: `Join ${game.name} on DRAF-TLE`, url: link }).catch(() => {});
-    else copy(link, 'Invite link copied');
-  }
-
-  const seats = Math.max(game.min_players, Math.min(game.max_players, clubs.length + 1));
-  const sorted = [...clubs].sort((a, b) => Number(b.owner_id === game.host_id) - Number(a.owner_id === game.host_id) || Number(a.is_bot) - Number(b.is_bot));
-  const full = clubs.length >= game.max_players;
+  const save = (patch: Partial<Pick<Game, 'name' | 'mode' | 'budget_m' | 'squad_size' | 'pick_seconds'>>) => {
+    const g = { ...game, ...patch };
+    call('update_game_settings', { p_game_id: game.id, p_name: g.name, p_mode: g.mode, p_budget_m: g.budget_m, p_squad_size: g.squad_size, p_pick_seconds: g.pick_seconds });
+  };
+  const budgets = BUDGETS.includes(game.budget_m) ? BUDGETS : [...BUDGETS, game.budget_m].sort((a, b) => a - b);
+  const look = myClub ? asClubLook(myClub.club_look) ?? legacyLook(myClub.primary_color, myClub.secondary_color) : null;
+  const n = Math.max(clubs.length, game.min_players);
 
   return (
-    <div className="page">
-      <Steps at={3} />
-      <div className="grid-main">
-        <div className="stack" style={{ gap: 24 }}>
-          <div className="stack" style={{ gap: 16 }}>
-            <h1 className="title">{game.name}</h1>
-            <div className="row" style={{ gap: 16 }}>
-              <span className="code-chip">
-                <span className="lbl" style={{ color: 'var(--muted)' }}>Code</span>
-                <span className="px" style={{ fontSize: 30, letterSpacing: '.06em' }}>{game.lobby_code}</span>
-              </span>
-              <button className="btn" onClick={() => copy(game.lobby_code, 'Code copied')}><Icon name="copy" /> Copy</button>
-              <button className="btn" onClick={share}><Icon name="share" /> Share invite</button>
-            </div>
-          </div>
-
-          <section className="panel shadow" aria-label="Managers">
-            <div className="panel-head">
-              <span className="lbl">Managers</span>
-              <span className="px" style={{ fontSize: 18 }}>{clubs.length}/{game.max_players}</span>
-            </div>
-            {sorted.map((c) => (
-              <div key={c.id} className="row" style={{ padding: '14px 18px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
-                <Figurine look={managers.get(c.id)?.look} size={48} label={managers.get(c.id)?.name} />
-                <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={30} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700 }}>{c.name} <span className="mono muted" style={{ fontSize: 12 }}>{c.short_code}</span></div>
-                  <div className="muted" style={{ fontSize: 13 }}>{managers.get(c.id)?.name ?? 'Manager'}{c.owner_id === userId ? ' (you)' : ''}</div>
-                </div>
-                {c.owner_id === game.host_id && <span className="tag">Host</span>}
-                {c.is_bot && <span className="tag line" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="bot" size={10} /> Bot</span>}
-                {c.is_bot && isHost ? (
-                  <button className="btn small" onClick={() => call('remove_bot', { p_club_id: c.id })} aria-label={`Remove ${c.name}`}><Icon name="x" size={10} /> Remove</button>
-                ) : (
-                  <span className="tag MID" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="check" size={10} /> In</span>
-                )}
-              </div>
-            ))}
-            {Array.from({ length: Math.max(0, seats - clubs.length) }, (_, i) => (
-              <div key={i} className="row" style={{ padding: '14px 18px', borderBottom: '2px solid var(--ground-2)', color: 'var(--ink-2)' }}>
-                <span style={{ width: 48, height: 48, border: '2px dashed var(--ink-2)', borderRadius: 4, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="user" size={14} />
-                </span>
-                <span className="lbl" style={{ flex: 1 }}>Open seat</span>
-                {isHost && i === 0 && !full && <button className="btn small" onClick={() => call('add_bot', { p_game_id: game.id })}><Icon name="bot" size={12} /> Add bot</button>}
-              </div>
-            ))}
-          </section>
-        </div>
-
-        <aside className="stack" style={{ gap: 20 }}>
-          <section className="panel" aria-label="Settings">
-            <div className="panel-head"><span className="lbl">Settings</span></div>
-            {[
-              ['Mode', MODE_LABEL[game.mode]],
-              ['Budget', `£${game.budget_m}M`],
-              ['Squad', `${game.squad_size} players`],
-              ['Draft', 'Snake'],
-              ['Pick timer', `${game.pick_seconds}s`],
-              ['Managers', `${game.min_players}–${game.max_players}`],
-            ].map(([k, v]) => (
-              <div key={k} className="row" style={{ justifyContent: 'space-between', padding: '12px 18px', borderBottom: '2px solid var(--ground-2)' }}>
-                <span className="lbl">{k}</span>
-                <span style={{ fontWeight: 700 }}>{v}</span>
-              </div>
-            ))}
-          </section>
+    <div className="stack" style={{ gap: 24, padding: '28px 32px 64px', maxWidth: 1180 }}>
+      <div className="row" style={{ justifyContent: 'space-between', gap: 16 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <span className="lbl">Lobby</span>
           {isHost ? (
-            <button className="btn primary large full" disabled={!ready} onClick={onStart}>
-              <Icon name="play" /> {ready ? 'Start draft' : `Need ${game.min_players - clubs.length} more`}
-            </button>
-          ) : (
-            <div className="btn full" aria-disabled="true"><Icon name="clock" /> Waiting for host</div>
-          )}
-        </aside>
+            <input aria-label="Game name" className="px lobby-name" value={name} maxLength={60}
+              onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== game.name && save({ name: name.trim() })}
+              onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+          ) : <h1 className="title" style={{ margin: '6px 0 0' }}>{game.name}</h1>}
+        </div>
+        {isHost && <span className="tag" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>You&apos;re the host</span>}
       </div>
-      {copied && <div className="toast" role="status">{copied}</div>}
+
+      <div className="row" style={{ gap: 24, alignItems: 'stretch' }}>
+        <section className="panel" aria-label="Format and rules" style={{ flex: '999 1 440px', minWidth: 0 }}>
+          <div className="panel-head"><span className="lbl">Format</span></div>
+          <div role="radiogroup" aria-label="Format" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, padding: 18 }}>
+            {MODES.map((m) => (
+              <button key={m.id} type="button" role="radio" aria-checked={game.mode === m.id} className="fmt-pick" disabled={!isHost} onClick={() => game.mode !== m.id && save({ mode: m.id })}>
+                <span className="px" style={{ fontSize: 20 }}>{MODE_LABEL[m.id]}</span>
+                <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>{m.line}</span>
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '120px minmax(0, 1fr)', alignItems: 'center', gap: '12px 16px', padding: '0 18px 18px' }}>
+            <span style={{ fontWeight: 700 }}>Budget</span>
+            <Seg label="Budget" options={budgets} value={game.budget_m} onChange={(v) => save({ budget_m: v })} fmt={(v) => `£${v}M`} disabled={!isHost} />
+            <span style={{ fontWeight: 700 }}>Squad size</span>
+            <Seg label="Squad size" options={[14, 16, 18]} value={game.squad_size} onChange={(v) => save({ squad_size: v })} disabled={!isHost} />
+            <span style={{ fontWeight: 700 }}>Pick timer</span>
+            <Seg label="Pick timer" options={[30, 45, 60]} value={game.pick_seconds} onChange={(v) => save({ pick_seconds: v })} fmt={(v) => `${v}s`} disabled={!isHost} />
+            <span style={{ fontWeight: 700 }}>Draft</span>
+            <Seg label="Draft" options={['Snake']} value="Snake" onChange={() => {}} />
+          </div>
+        </section>
+
+        {myClub && look && (
+          <section className="panel" aria-label="Your club" style={{ flex: '1 1 280px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            <div className="panel-head"><span className="lbl">Your club</span><span className="tag">{myClub.short_code}</span></div>
+            <div style={{ flex: 1, minHeight: 190, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, background: pitchBg(look.pitch), borderBottom: '2px solid var(--ink)', padding: 16 }}>
+              <PixelGrid grid={crestGrid(look)} px={4} label={`${myClub.name} crest`} />
+              <span className="stack" style={{ gap: 6 }}>
+                <PixelGrid grid={kitGrid(look.home)} px={3} label="Home kit" />
+                <PixelGrid grid={kitGrid(look.away)} px={3} label="Away kit" />
+              </span>
+            </div>
+            <div style={{ padding: '14px 18px' }}>
+              <div className="px" style={{ fontSize: 22 }}>{myClub.name}</div>
+              {myClub.nickname && <span className="lbl" style={{ color: 'var(--red)' }}>{myClub.nickname}</span>}
+            </div>
+            <div style={{ padding: '0 18px 18px' }}>
+              <button className="btn full" onClick={onEditClub}><Icon name="shirt" size={14} /> Edit club</button>
+            </div>
+          </section>
+        )}
+      </div>
+
+      <section className="panel dark row" style={{ justifyContent: 'space-between', padding: '16px 18px', gap: 16 }}>
+        <span className="row" style={{ gap: 24 }}>
+          {([['Managers', `${clubs.length}`], ['Picks', `${n * game.squad_size}`], ['Matchdays', `${matchdays(game.mode, n)}`]] as const).map(([k, v]) => (
+            <span key={k} className="row" style={{ gap: 8 }}><span className="lbl" style={{ color: 'var(--muted)' }}>{k}</span><span className="px" style={{ fontSize: 18 }}>{v}</span></span>
+          ))}
+        </span>
+        {isHost ? (
+          <button className="btn primary large" disabled={!ready} onClick={onStart} style={{ minWidth: 220 }}>
+            <Icon name="play" /> {ready ? 'Start draft' : `Need ${game.min_players - clubs.length} more`}
+          </button>
+        ) : (
+          <span className="row" style={{ gap: 8, fontWeight: 700 }}><Icon name="clock" /> Waiting for the host to start</span>
+        )}
+      </section>
     </div>
   );
 }
