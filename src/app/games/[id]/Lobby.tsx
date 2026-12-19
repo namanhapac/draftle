@@ -8,19 +8,20 @@ import { MODE_LABEL, type Club, type Game } from './types';
 
 type Mode = Game['mode'];
 const MODES: { id: Mode; line: string }[] = [
-  { id: 'league', line: 'Every rival twice' },
+  { id: 'league', line: 'Most points wins' },
   { id: 'tournament', line: 'Groups, then knockouts' },
   { id: 'quick', line: '1v1, one match' },
 ];
 const BUDGETS = [200, 300, 400, 500];
 
 /** Matchdays for n clubs, matching generate_fixtures in the database. */
-function matchdays(mode: Mode, n: number) {
+function matchdays(mode: Mode, n: number, legs = 2, knockout = 'semis') {
   const rounds = (k: number) => (k % 2 === 0 ? k - 1 : k);
-  if (mode === 'league') return 2 * rounds(n);
+  const ko = knockout === 'final' ? 1 : 2;
+  if (mode === 'league') return legs * rounds(n);
   if (mode === 'quick') return rounds(n);
-  if (n <= 5) return rounds(n) + 2;
-  return Math.max(rounds(Math.ceil(n / 2)), rounds(Math.floor(n / 2))) + 2;
+  if (n <= 5) return rounds(n) + ko;
+  return Math.max(rounds(Math.ceil(n / 2)), rounds(Math.floor(n / 2))) + ko;
 }
 
 function Seg<T extends string | number>({ options, value, onChange, label, fmt = String, disabled }: {
@@ -39,7 +40,17 @@ export function Lobby({ game, clubs, userId, onStart, call, onEditClub }: {
 }) {
   const isHost = game.host_id === userId;
   const myClub = clubs.find((c) => c.owner_id === userId);
-  const ready = clubs.length >= game.min_players;
+  const fill = !!game.fill_bots && game.mode !== 'quick';
+  const ready = clubs.length >= game.min_players || fill;
+  const rules = (args: Record<string, unknown>) => call('update_game_rules', { p_game_id: game.id, ...args });
+  const [starting, setStarting] = useState(false);
+  async function start() {
+    setStarting(true);
+    // empty seats are filled with bots at kick-off
+    if (fill) for (let i = clubs.length; i < game.max_players; i++) await call('add_bot', { p_game_id: game.id }, true);
+    onStart();
+    setStarting(false);
+  }
   const [name, setName] = useState(game.name);
   const [seen, setSeen] = useState(game.name);
   if (seen !== game.name) { setSeen(game.name); setName(game.name); }
@@ -50,7 +61,7 @@ export function Lobby({ game, clubs, userId, onStart, call, onEditClub }: {
   };
   const budgets = BUDGETS.includes(game.budget_m) ? BUDGETS : [...BUDGETS, game.budget_m].sort((a, b) => a - b);
   const look = myClub ? asClubLook(myClub.club_look) ?? legacyLook(myClub.primary_color, myClub.secondary_color) : null;
-  const n = Math.max(clubs.length, game.min_players);
+  const n = fill ? game.max_players : Math.max(clubs.length, game.min_players);
 
   return (
     <div className="stack" style={{ gap: 24, padding: '28px 32px 64px', maxWidth: 1180 }}>
@@ -78,12 +89,38 @@ export function Lobby({ game, clubs, userId, onStart, call, onEditClub }: {
             ))}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '120px minmax(0, 1fr)', alignItems: 'center', gap: '12px 16px', padding: '0 18px 18px' }}>
+            {game.mode !== 'quick' && (
+              <>
+                <span style={{ fontWeight: 700 }}>Managers</span>
+                <Seg label="Managers" options={[4, 5, 6, 7, 8]} value={game.max_players} onChange={(v) => rules({ p_max_players: v })} disabled={!isHost} />
+                <span style={{ fontWeight: 700 }}>Empty seats</span>
+                <Seg label="Empty seats" options={['Wait for people', 'Fill with bots']} value={fill ? 'Fill with bots' : 'Wait for people'} onChange={(v) => rules({ p_fill_bots: v === 'Fill with bots' })} disabled={!isHost} />
+              </>
+            )}
+            {game.mode === 'league' && (
+              <>
+                <span style={{ fontWeight: 700 }}>Rounds</span>
+                <Seg label="Rounds" options={['Home and away', 'Once each']} value={game.legs === 1 ? 'Once each' : 'Home and away'} onChange={(v) => rules({ p_legs: v === 'Once each' ? 1 : 2 })} disabled={!isHost} />
+              </>
+            )}
+            {game.mode === 'tournament' && (
+              <>
+                <span style={{ fontWeight: 700 }}>Knockouts</span>
+                <Seg label="Knockouts" options={['Semis + final', 'Final only']} value={game.knockout === 'final' ? 'Final only' : 'Semis + final'} onChange={(v) => rules({ p_knockout: v === 'Final only' ? 'final' : 'semis' })} disabled={!isHost} />
+              </>
+            )}
+            {(game.mode === 'quick' || fill || clubs.some((c) => c.is_bot)) && (
+              <>
+                <span style={{ fontWeight: 700 }}>Bot level</span>
+                <Seg label="Bot level" options={['Easy', 'Normal', 'Hard']} value={({ easy: 'Easy', hard: 'Hard' } as Record<string, string>)[game.bot_level ?? ''] ?? 'Normal'} onChange={(v) => rules({ p_bot_level: v.toLowerCase() })} disabled={!isHost} />
+              </>
+            )}
             <span style={{ fontWeight: 700 }}>Budget</span>
             <Seg label="Budget" options={budgets} value={game.budget_m} onChange={(v) => save({ budget_m: v })} fmt={(v) => `£${v}M`} disabled={!isHost} />
             <span style={{ fontWeight: 700 }}>Squad size</span>
-            <Seg label="Squad size" options={[14, 16, 18]} value={game.squad_size} onChange={(v) => save({ squad_size: v })} disabled={!isHost} />
+            <Seg label="Squad size" options={game.mode === 'quick' ? [11, 14, 16] : [14, 16, 18]} value={game.squad_size} onChange={(v) => save({ squad_size: v })} disabled={!isHost} />
             <span style={{ fontWeight: 700 }}>Pick timer</span>
-            <Seg label="Pick timer" options={[30, 45, 60]} value={game.pick_seconds} onChange={(v) => save({ pick_seconds: v })} fmt={(v) => `${v}s`} disabled={!isHost} />
+            <Seg label="Pick timer" options={game.mode === 'quick' ? [15, 30, 45] : [30, 45, 60]} value={game.pick_seconds} onChange={(v) => save({ pick_seconds: v })} fmt={(v) => `${v}s`} disabled={!isHost} />
             <span style={{ fontWeight: 700 }}>Draft</span>
             <Seg label="Draft" options={['Snake']} value="Snake" onChange={() => {}} />
             <span style={{ fontWeight: 700 }}>Lobby</span>
@@ -115,13 +152,13 @@ export function Lobby({ game, clubs, userId, onStart, call, onEditClub }: {
 
       <section className="panel dark row" style={{ justifyContent: 'space-between', padding: '16px 18px', gap: 16 }}>
         <span className="row" style={{ gap: 24 }}>
-          {([['Managers', `${clubs.length}`], ['Picks', `${n * game.squad_size}`], ['Matchdays', `${matchdays(game.mode, n)}`]] as const).map(([k, v]) => (
+          {([['Managers', `${clubs.length}`], ['Picks', `${n * game.squad_size}`], ['Matchdays', `${matchdays(game.mode, n, game.legs ?? 2, game.knockout ?? 'semis')}`]] as const).map(([k, v]) => (
             <span key={k} className="row" style={{ gap: 8 }}><span className="lbl" style={{ color: 'var(--muted)' }}>{k}</span><span className="px" style={{ fontSize: 18 }}>{v}</span></span>
           ))}
         </span>
         {isHost ? (
-          <button className="btn primary large" disabled={!ready} onClick={onStart} style={{ minWidth: 220 }}>
-            <Icon name="play" /> {ready ? 'Start draft' : `Need ${game.min_players - clubs.length} more`}
+          <button className="btn primary large" disabled={!ready || starting} onClick={start} style={{ minWidth: 220 }}>
+            <Icon name="play" /> {!ready ? `Need ${game.min_players - clubs.length} more` : fill && clubs.length < game.max_players ? 'Start with bots' : 'Start draft'}
           </button>
         ) : (
           <span className="row" style={{ gap: 8, fontWeight: 700 }}><Icon name="clock" /> Waiting for the host to start</span>

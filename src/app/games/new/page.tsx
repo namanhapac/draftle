@@ -7,40 +7,73 @@ import { clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/compo
 import { PixelGrid } from '@/components/PixelGrid';
 import { crestGrid } from '@/lib/club-look';
 import { CloseLink, TopBar } from '@/components/shell';
-import { Icon, Sprite } from '@/components/ui';
+import { Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook } from '@/lib/kit';
 import { REGION_LABEL, regionGuess } from '@/lib/region';
 
 type Mode = 'league' | 'tournament' | 'quick';
-const MODES: { id: Mode; name: string; lines: string[] }[] = [
-  { id: 'league', name: 'League', lines: ['Play every rival twice', 'Most points wins'] },
-  { id: 'tournament', name: 'Tournament', lines: ['Groups, then knockouts', 'Win the final'] },
-  { id: 'quick', name: 'Quick game', lines: ['1v1 with a friend or a bot', 'Draft, then one match'] },
+const MODES: { id: Mode; name: string; facts: string[]; bg: string }[] = [
+  { id: 'league', name: 'League', facts: ['4–8 managers', 'Most points wins'], bg: 'var(--navy)' },
+  { id: 'tournament', name: 'Tournament', facts: ['4–8 managers', 'Groups', 'Knockouts'], bg: 'var(--pitch)' },
+  { id: 'quick', name: 'Quick game', facts: ['1v1', 'Friend or bot', 'One match'], bg: 'var(--red)' },
 ];
+const DEFAULTS: Record<Mode, { budget: number; squad: number; timer: number }> = {
+  league: { budget: 400, squad: 18, timer: 45 }, tournament: { budget: 400, squad: 18, timer: 45 }, quick: { budget: 300, squad: 14, timer: 30 },
+};
+const SQUADS: Record<Mode, number[]> = { league: [14, 16, 18], tournament: [14, 16, 18], quick: [11, 14, 16] };
+const TIMERS: Record<Mode, number[]> = { league: [30, 45, 60], tournament: [30, 45, 60], quick: [15, 30, 45] };
+const BOT_TONES = ['var(--navy)', 'var(--gold)', 'var(--pitch)', 'var(--card)', 'var(--red)'];
 
-function FormatArt({ mode }: { mode: Mode }) {
-  const cell = (bg: string, key: number | string) => <span key={key} style={{ width: 14, height: 12, background: bg, border: '2px solid var(--ink)' }} />;
+function Shirt({ fill, band }: { fill: string; band?: string }) {
   return (
-    <span aria-hidden="true" style={{ height: 96, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, border: '2px solid var(--ink)', background: 'repeating-linear-gradient(90deg, var(--pitch) 0 28px, var(--pitch-2) 28px 56px)' }}>
+    <svg width="72" height="58" viewBox="0 0 24 19" shapeRendering="crispEdges" aria-hidden="true">
+      <path d="M7 0h10l7 5-3 4-3-2v12H6V7L3 9 0 5z" fill={fill} stroke="var(--ink)" strokeWidth="1" />
+      {band ? <path d="M6 7h12v3H6z" fill={band} /> : <path d="M10 0h4l-2 3z" fill="var(--card)" />}
+    </svg>
+  );
+}
+
+function FormatArt({ mode, bg }: { mode: Mode; bg: string }) {
+  return (
+    <span aria-hidden="true" className="fmt-art" style={{ background: `repeating-linear-gradient(90deg, ${bg} 0 30px, color-mix(in srgb, ${bg} 86%, #fff) 30px 60px)` }}>
       {mode === 'league' && (
-        <span style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 14px)', gap: 2 }}>
-          {Array.from({ length: 20 }, (_, i) => cell(i % 5 === 0 ? 'var(--ink)' : [3, 7, 9, 13].includes(i) ? 'var(--gold)' : 'var(--card)', i))}
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 200 }}>
+          {[42, 38, 31, 27, 19].map((pts, i) => (
+            <span key={i} style={{ display: 'grid', gridTemplateColumns: '18px 16px 1fr 26px', alignItems: 'center', gap: 6, height: 18, padding: '0 6px', background: i ? 'var(--card)' : 'var(--ink)', border: '2px solid var(--ink)' }}>
+              <span className="px" style={{ fontSize: 12, color: i ? 'var(--ink)' : 'var(--gold)' }}>{i + 1}</span>
+              <span style={{ width: 12, height: 12, background: ['var(--red)', 'var(--navy)', 'var(--gold)', 'var(--pitch)', 'var(--card)'][i], border: '2px solid var(--ink)' }} />
+              <span style={{ height: 6, width: `${[100, 88, 70, 58, 38][i]}%`, background: i ? '#B9AD95' : 'var(--gold)' }} />
+              <span className="px" style={{ fontSize: 12, textAlign: 'right', color: i ? 'var(--ink)' : 'var(--gold)' }}>{pts}</span>
+            </span>
+          ))}
         </span>
       )}
       {mode === 'tournament' && (
-        <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
-          <span className="stack" style={{ gap: 4 }}>{[0, 1, 2, 3].map((i) => <span key={i} style={{ width: 26, height: 10, background: 'var(--card)', border: '2px solid var(--ink)' }} />)}</span>
-          <span className="stack" style={{ gap: 18 }}>{[0, 1].map((i) => <span key={i} style={{ width: 26, height: 10, background: 'var(--card)', border: '2px solid var(--ink)' }} />)}</span>
-          <Sprite src="trophy.png" w={28} h={32} />
-        </span>
+        <svg width="220" height="120" viewBox="0 0 55 30" shapeRendering="crispEdges">
+          <g fill="var(--card)" stroke="var(--ink)" strokeWidth="1">
+            {[2, 9, 17, 24].map((y) => <rect key={y} x="1" y={y} width="9" height="4" />)}
+            <rect x="17" y="5.5" width="9" height="4" fill="var(--gold)" /><rect x="17" y="20.5" width="9" height="4" />
+          </g>
+          <g fill="var(--card)">
+            <rect x="10" y="4" width="3" height="1" /><rect x="10" y="11" width="3" height="1" /><rect x="12" y="4" width="1" height="8" /><rect x="12" y="7" width="5" height="1" />
+            <rect x="10" y="19" width="3" height="1" /><rect x="10" y="26" width="3" height="1" /><rect x="12" y="19" width="1" height="8" /><rect x="12" y="22" width="5" height="1" />
+            <rect x="26" y="7" width="3" height="1" /><rect x="26" y="22" width="3" height="1" /><rect x="28" y="7" width="1" height="16" /><rect x="28" y="15" width="6" height="1" />
+          </g>
+          <g fill="var(--gold)">
+            <rect x="36" y="8" width="14" height="2" /><rect x="37" y="10" width="12" height="5" /><rect x="34" y="9" width="2" height="4" /><rect x="50" y="9" width="2" height="4" /><rect x="38" y="15" width="10" height="2" />
+          </g>
+          <rect x="41" y="17" width="4" height="4" fill="#C98A14" /><rect x="38" y="21" width="10" height="3" fill="var(--ink)" /><rect x="40" y="10" width="2" height="4" fill="#FFF7E8" />
+        </svg>
       )}
       {mode === 'quick' && (
-        <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
-          <span style={{ width: 22, height: 26, background: 'var(--red)', border: '2px solid var(--ink)' }} />
-          <span className="px" style={{ fontSize: 22, color: 'var(--card)' }}>VS</span>
-          <span style={{ width: 22, height: 26, background: 'var(--navy)', border: '2px solid var(--ink)' }} />
-          <Icon name="bolt" size={26} color="var(--gold)" />
+        <span className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
+          <Shirt fill="var(--red)" />
+          <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+            <Icon name="bolt" size={30} color="var(--gold)" />
+            <span className="px" style={{ fontSize: 26, color: 'var(--card)' }}>VS</span>
+          </span>
+          <Shirt fill="var(--card)" band="var(--navy)" />
         </span>
       )}
     </span>
@@ -143,8 +176,19 @@ function Play() {
 
   // New game
   const [name, setName] = useState('DRAF-TLE game');
-  const [mode, setMode] = useState<Mode>('league');
+  const [mode, setModeRaw] = useState<Mode>('league');
   const [isPublic, setPublic] = useState(false);
+  const [budget, setBudget] = useState(400);
+  const [squad, setSquad] = useState(18);
+  const [timer, setTimer] = useState(45);
+  const [seats, setSeats] = useState(6);
+  const [fillBots, setFillBots] = useState(false);
+  const [legs, setLegs] = useState<1 | 2>(2);
+  const [knockout, setKnockout] = useState<'semis' | 'final'>('semis');
+  const [opp, setOpp] = useState<'friend' | 'bot'>('friend');
+  const [botLevel, setBotLevel] = useState<'easy' | 'normal' | 'hard'>('normal');
+  const setMode = (m: Mode) => { setModeRaw(m); setBudget(DEFAULTS[m].budget); setSquad(DEFAULTS[m].squad); setTimer(DEFAULTS[m].timer); };
+  const vsBot = mode === 'quick' && opp === 'bot';
 
   // Join game
   const [code, setCode] = useState('');
@@ -181,12 +225,21 @@ function Play() {
     const sb = createClient();
     const { data, error } = await sb.rpc('create_game', {
       p_name: name, p_mode: mode, ...clubArgs(club),
-      p_min_players: mode === 'quick' ? 2 : 4, p_budget_m: 400, p_squad_size: mode === 'quick' ? 14 : 18, p_pick_seconds: mode === 'quick' ? 30 : 45, p_bots: 0,
+      p_min_players: mode === 'quick' ? 2 : 4, p_budget_m: budget, p_squad_size: squad, p_pick_seconds: timer, p_bots: vsBot ? 1 : 0,
     });
     if (error) { setBusy(false); return setErr(error.message); }
-    await sb.rpc('set_lobby_public', { p_game_id: data.id, p_public: isPublic, p_region: regionGuess() });
+    const rules = await sb.rpc('update_game_rules', {
+      p_game_id: data.id, p_max_players: mode === 'quick' ? null : seats, p_fill_bots: mode !== 'quick' && fillBots,
+      p_legs: legs, p_knockout: knockout, p_bot_level: botLevel,
+    });
+    if (rules.error) { setBusy(false); return setErr(rules.error.message); }
+    if (!vsBot) await sb.rpc('set_lobby_public', { p_game_id: data.id, p_public: isPublic, p_region: regionGuess() });
     // the look is cosmetic: a failed save still lets you into the game
     if (userId) await saveClubIdentity(data.id, userId, club);
+    if (vsBot) {
+      const start = await sb.rpc('start_draft', { p_game_id: data.id });
+      if (start.error) { setBusy(false); return setErr(start.error.message); }
+    }
     router.push(`/games/${data.id}`);
   }
 
@@ -260,33 +313,126 @@ function Play() {
 
           {tab === 'new' && (
             <>
-              <div role="radiogroup" aria-label="Format" className="ng-formats">
+              <div role="radiogroup" aria-label="Format" className="fmt-cards">
                 {MODES.map((m) => {
                   const on = m.id === mode;
                   return (
-                    <button key={m.id} type="button" role="radio" aria-checked={on} onClick={() => setMode(m.id)} className="ng-format">
-                      <FormatArt mode={m.id} />
-                      <span className="px" style={{ fontSize: 24 }}>{m.name}</span>
-                      <span className="stack" style={{ gap: 4 }}>
-                        {m.lines.map((l) => <span key={l} className="row" style={{ gap: 8, fontSize: 14, flexWrap: 'nowrap' }}><Icon name="check" size={12} color="var(--pitch)" />{l}</span>)}
+                    <button key={m.id} type="button" role="radio" aria-checked={on} onClick={() => setMode(m.id)} className="fmt-card">
+                      <FormatArt mode={m.id} bg={m.bg} />
+                      <span className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+                        <span className="px" style={{ fontSize: 24, whiteSpace: 'nowrap' }}>{m.name}</span>
+                        <span className="fmt-chk">{on && <Icon name="check" size={12} color="var(--red)" />}</span>
+                      </span>
+                      <span className="row" style={{ gap: 6 }}>
+                        {m.facts.map((f) => <span key={f} className="tag fmt-fact">{f}</span>)}
                       </span>
                     </button>
                   );
                 })}
               </div>
-              <section className="panel shadow row" style={{ padding: '16px 18px', gap: 16, justifyContent: 'space-between' }}>
-                {playingAs}
-                <span className="row" style={{ gap: 12 }}>
-                  <span className="lbl">Lobby</span>
-                  <div className="seg" role="group" aria-label="Lobby">
-                    <button type="button" aria-pressed={isPublic} onClick={() => setPublic(true)}><Icon name="flag" size={12} /> Public</button>
-                    <button type="button" aria-pressed={!isPublic} onClick={() => setPublic(false)}><Icon name="lock" size={12} /> Private</button>
+
+              <div className="ng-grid">
+                <section className="ng-settings" aria-label="Settings">
+                  <div className="ng-settings-head px">{MODES.find((m) => m.id === mode)!.name} settings</div>
+                  <div style={{ padding: '4px 18px 8px' }}>
+                    {mode === 'quick' && (
+                      <>
+                        <div className="ng-set"><span className="ng-set-k">Opponent</span>
+                          <div className="row" style={{ gap: 12, flexWrap: 'nowrap' }}>
+                            <button type="button" className="ng-opp" aria-pressed={opp === 'friend'} onClick={() => setOpp('friend')}><Icon name="user" size={22} /><span className="px" style={{ fontSize: 20 }}>A friend</span></button>
+                            <button type="button" className="ng-opp" aria-pressed={opp === 'bot'} onClick={() => setOpp('bot')}><Icon name="bot" size={22} /><span className="px" style={{ fontSize: 20 }}>A bot</span></button>
+                          </div>
+                        </div>
+                        {opp === 'bot' && (
+                          <div className="ng-set"><span className="ng-set-k">Bot level</span>
+                            <Seg label="Bot level" value={botLevel} onChange={setBotLevel} options={[['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']]} />
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {mode !== 'quick' && (
+                      <>
+                        <div className="ng-set"><span className="ng-set-k">Managers</span>
+                          <Seg<number> label="Managers" value={seats} onChange={setSeats} options={[4, 5, 6, 7, 8].map((n) => [n, String(n)] as [number, string])} />
+                        </div>
+                        <div className="ng-set"><span className="ng-set-k">Empty seats</span>
+                          <div className="seg" role="group" aria-label="Empty seats">
+                            <button type="button" aria-pressed={!fillBots} onClick={() => setFillBots(false)}><Icon name="clock" size={12} /> Wait for people</button>
+                            <button type="button" aria-pressed={fillBots} onClick={() => setFillBots(true)}><Icon name="bot" size={12} /> Fill with bots</button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                    {mode === 'league' && (
+                      <div className="ng-set"><span className="ng-set-k">Rounds</span>
+                        <Seg<number> label="Rounds" value={legs} onChange={(v) => setLegs(v as 1 | 2)} options={[[2, 'Home and away'], [1, 'Once each']]} />
+                      </div>
+                    )}
+                    {mode === 'tournament' && (
+                      <div className="ng-set"><span className="ng-set-k">Knockouts</span>
+                        <Seg label="Knockouts" value={knockout} onChange={setKnockout} options={[['semis', 'Semis + final'], ['final', 'Final only']]} />
+                      </div>
+                    )}
+                    <div className="ng-set"><span className="ng-set-k">Budget</span>
+                      <Seg<number> label="Budget" value={budget} onChange={setBudget} options={[200, 300, 400, 500].map((v) => [v, `£${v}M`] as [number, string])} />
+                    </div>
+                    <div className="ng-set"><span className="ng-set-k">Squad size</span>
+                      <Seg<number> label="Squad size" value={squad} onChange={setSquad} options={SQUADS[mode].map((v) => [v, String(v)] as [number, string])} />
+                    </div>
+                    <div className="ng-set"><span className="ng-set-k">Pick timer</span>
+                      <Seg<number> label="Pick timer" value={timer} onChange={setTimer} options={TIMERS[mode].map((v) => [v, `${v}s`] as [number, string])} />
+                    </div>
                   </div>
-                  <button type="button" className="btn primary large" disabled={busy || !club} onClick={create} style={{ minWidth: 200 }}>
-                    <Icon name="arrow" size={16} /> Open lobby
-                  </button>
-                </span>
-              </section>
+                </section>
+
+                <div className="stack" style={{ gap: 14 }}>
+                  <section className="ng-seats" aria-label={mode === 'quick' ? 'Kick-off' : 'Seats'}>
+                    <span className="row" style={{ justifyContent: 'space-between' }}>
+                      <span className="px" style={{ fontSize: 20, color: 'var(--card)' }}>{mode === 'quick' ? 'Kick-off' : 'Seats'}</span>
+                      <span className="tag" style={{ background: 'var(--card)', color: 'var(--ink)' }}>{mode === 'quick' ? '1v1' : `1/${seats}`}</span>
+                    </span>
+                    {mode === 'quick' ? (
+                      <div className="row" style={{ justifyContent: 'center', gap: 18, padding: '18px 0', flexWrap: 'nowrap' }}>
+                        <span className="ng-side"><span className="ng-face" style={{ background: 'var(--card)' }}>{look ? <PixelGrid grid={crestGrid(look)} px={2} label="Your crest" /> : <Icon name="user" size={34} />}</span><span className="lbl" style={{ color: 'var(--card)' }}>You</span></span>
+                        <span className="px" style={{ fontSize: 30, color: 'var(--gold)' }}>VS</span>
+                        <span className="ng-side">
+                          <span className="ng-face" style={opp === 'bot' ? { background: 'var(--navy)' } : { background: 'transparent', borderStyle: 'dashed', borderColor: 'var(--card)' }}>
+                            {opp === 'bot' ? <Icon name="bot" size={34} color="var(--card)" /> : <span className="px blink" style={{ fontSize: 34, color: 'var(--card)' }}>?</span>}
+                          </span>
+                          <span className="lbl" style={{ color: 'var(--card)' }}>{opp === 'bot' ? `Bot · ${botLevel[0].toUpperCase()}${botLevel.slice(1)}` : 'Friend'}</span>
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="stack" style={{ gap: 6 }}>
+                        {Array.from({ length: seats }, (_, k) => {
+                          const you = k === 0, bot = !you && fillBots;
+                          return (
+                            <div key={k} className={`ng-seat${you || bot ? ' on' : ''}`}>
+                              <span className="px" style={{ width: 16, fontSize: 14 }}>{k + 1}</span>
+                              <span className="ng-dot" style={{ background: you ? 'var(--red)' : bot ? BOT_TONES[k % BOT_TONES.length] : 'transparent' }} />
+                              <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{you ? (club?.name ?? 'You') : bot ? `Bot ${k}` : 'Open seat'}</span>
+                              <span className="tag" style={you ? { background: 'var(--gold)', color: 'var(--ink)' } : bot ? undefined : { background: 'transparent', border: '2px dashed var(--card)' }}>{you ? 'Host' : bot ? 'Bot' : 'Open'}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {playingAs}
+                    {!vsBot && (
+                      <div className="seg" role="group" aria-label="Lobby">
+                        <button type="button" aria-pressed={isPublic} onClick={() => setPublic(true)}><Icon name="flag" size={12} /> Public</button>
+                        <button type="button" aria-pressed={!isPublic} onClick={() => setPublic(false)}><Icon name="lock" size={12} /> Private</button>
+                      </div>
+                    )}
+                    <button type="button" className="btn primary large full" disabled={busy || !club} onClick={create}>
+                      {vsBot ? <><Icon name="play" size={16} /> Start the draft</> : <><Icon name="arrow" size={16} /> Open lobby</>}
+                    </button>
+                  </section>
+                </div>
+              </div>
             </>
           )}
 
