@@ -490,9 +490,9 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 .ng-set-k { font-weight: 700; }
 .ng-opp { flex: 1; display: flex; align-items: center; gap: 14px; padding: 14px; border: 2px solid var(--ink); border-radius: 4px; background: #FFF7E8; cursor: pointer; font: inherit; color: var(--ink); }
 .ng-opp[aria-pressed='true'] { background: var(--ink); color: var(--card); }
-.ng-seats { border: 2px solid var(--ink); border-radius: 4px; padding: 16px; display: flex; flex-direction: column; gap: 14px; background: repeating-linear-gradient(90deg, var(--pitch) 0 30px, #186444 30px 60px); box-shadow: 4px 4px 0 var(--ink); }
-.ng-seat { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 2px dashed var(--card); border-radius: 4px; color: var(--card); }
-.ng-seat.on { border-style: solid; border-color: var(--ink); background: var(--card); color: var(--ink); }
+.pg-seats { border: 2px solid var(--ink); border-radius: 4px; padding: 16px; display: flex; flex-direction: column; gap: 14px; background: repeating-linear-gradient(90deg, var(--pitch) 0 30px, #186444 30px 60px); box-shadow: 4px 4px 0 var(--ink); }
+.pg-seat { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 2px dashed var(--card); border-radius: 4px; color: var(--card); }
+.pg-seat.on { border-style: solid; border-color: var(--ink); background: var(--card); color: var(--ink); }
 .ng-dot { width: 22px; height: 22px; border-radius: 2px; border: 2px solid var(--ink); flex: none; }
 .ng-side { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .ng-face { width: 64px; height: 76px; border: 2px solid var(--ink); border-radius: 4px; display: flex; align-items: center; justify-content: center; }

@@ -386,7 +386,7 @@ function Play() {
                 </section>
 
                 <div className="stack" style={{ gap: 14 }}>
-                  <section className="ng-seats" aria-label={mode === 'quick' ? 'Kick-off' : 'Seats'}>
+                  <section className="pg-seats" aria-label={mode === 'quick' ? 'Kick-off' : 'Seats'}>
                     <span className="row" style={{ justifyContent: 'space-between' }}>
                       <span className="px" style={{ fontSize: 20, color: 'var(--card)' }}>{mode === 'quick' ? 'Kick-off' : 'Seats'}</span>
                       <span className="tag" style={{ background: 'var(--card)', color: 'var(--ink)' }}>{mode === 'quick' ? '1v1' : `1/${seats}`}</span>
@@ -399,7 +399,7 @@ function Play() {
                           <span className="ng-face" style={opp === 'bot' ? { background: 'var(--navy)' } : { background: 'transparent', borderStyle: 'dashed', borderColor: 'var(--card)' }}>
                             {opp === 'bot' ? <Icon name="bot" size={34} color="var(--card)" /> : <span className="px blink" style={{ fontSize: 34, color: 'var(--card)' }}>?</span>}
                           </span>
-                          <span className="lbl" style={{ color: 'var(--card)' }}>{opp === 'bot' ? `Bot · ${botLevel[0].toUpperCase()}${botLevel.slice(1)}` : 'Friend'}</span>
+                          <span className="lbl" style={{ color: 'var(--card)' }}>{opp === 'bot' ? `Bot · ${botLevel[0].toUpperCase()}${botLevel.slice(1)}` : '?'}</span>
                         </span>
                       </div>
                     ) : (
@@ -407,7 +407,7 @@ function Play() {
                         {Array.from({ length: seats }, (_, k) => {
                           const you = k === 0, bot = !you && fillBots;
                           return (
-                            <div key={k} className={`ng-seat${you || bot ? ' on' : ''}`}>
+                            <div key={k} className={`pg-seat${you || bot ? ' on' : ''}`}>
                               <span className="px" style={{ width: 16, fontSize: 14 }}>{k + 1}</span>
                               <span className="ng-dot" style={{ background: you ? 'var(--red)' : bot ? BOT_TONES[k % BOT_TONES.length] : 'transparent' }} />
                               <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{you ? (club?.name ?? 'You') : bot ? `Bot ${k}` : 'Open seat'}</span>
