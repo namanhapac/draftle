@@ -186,7 +186,9 @@ export function xgAt(x: number, y: number): number {
   const a1 = Math.atan2(dy - GOAL_HALF, dx);
   const a2 = Math.atan2(dy + GOAL_HALF, dx);
   const ang = Math.abs(a2 - a1);
-  return sig(-1.1 + 1.6 * ang - 0.1 * d);
+  // Fitted to public xG-by-location figures: about 0.4 from 6 m, 0.17 from the
+  // penalty spot, 0.08 from 16 m and 0.03 from 25 m, central, before pressure.
+  return sig(-1.5 + 1.6 * ang - 0.1 * d);
 }
 
 /** How valuable it is to have the ball at a spot (attacking frame). */

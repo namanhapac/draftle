@@ -106,7 +106,7 @@ interface Row {
   score: [number, number]; shots: [number, number]; onT: [number, number]; xg: [number, number]; corners: [number, number];
   offsides: [number, number]; fouls: [number, number]; yellows: [number, number]; poss: [number, number];
   maxPlayerShots: number; tens: number; ratings: number[]; headers: number; allShots: number;
-  blockShots: [number, number][]; firstScorer: number;
+  blockShots: [number, number][]; firstScorer: number; shotDists: number[];
 }
 
 function runJob(j: Job): Row {
@@ -124,6 +124,11 @@ function runJob(j: Job): Row {
       const b: [number, number] = [0, 0];
       for (const e of shotEv) if (Math.min(5, Math.floor(e.minute / 15)) === k) b[e.team]++;
       return b;
+    }),
+    // Distance to goal (m) of every shot, from the event position (0..100 of the pitch).
+    shotDists: shotEv.filter((e) => e.pos && e.shot!.chance !== 'penalty').map((e) => {
+      const x = e.team === 0 ? 100 - e.pos!.x : e.pos!.x; // home attacks toward x = 100
+      return Math.hypot((x / 100) * 105, ((e.pos!.y - 50) / 100) * 68);
     }),
     firstScorer: r.events.find((e) => e.kind === 'goal')?.team ?? -1,
   };
@@ -238,6 +243,10 @@ if (!isMainThread) {
   }).length;
   const scoredFirst = L.filter((r) => r.firstScorer >= 0);
   const fsWin = scoredFirst.filter((r) => r.score[r.firstScorer] > r.score[1 - r.firstScorer]).length;
+  const gx = L.reduce((t, r) => t + r.score[0] + r.score[1], 0) / Math.max(0.01, L.reduce((t, r) => t + r.xg[0] + r.xg[1], 0));
+  const dists = L.flatMap((r) => r.shotDists);
+  console.log(`\nSHOTS: average distance ${avg(dists).toFixed(1)} m (top leagues about 16-17), inside the box ${Math.round((100 * dists.filter((d) => d < 18).length) / dists.length)}% (about 60%), xG per shot ${(L.reduce((t, r) => t + r.xg[0] + r.xg[1], 0) / L.reduce((t, r) => t + r.shots[0] + r.shots[1], 0)).toFixed(3)} (about 0.10)`);
+  console.log(`\nGOALS PER xG: ${gx.toFixed(2)} (1.00 = finishing and keeping cancel out on average)`);
   checks.push(['first scorer goes on to win %', (100 * fsWin) / Math.max(1, scoredFirst.length), 60, 75, 0]);
   console.log(`\nPENDULUM: second-best side out-shoots the other in some 15-min spell in ${Math.round((100 * swing) / L.length)}% of matches`);
   console.log(`\nREAL-WORLD RANGES (league of ${leagueSquads.length} drafted squads, mixed tactics, ${L.length} matches)`);
