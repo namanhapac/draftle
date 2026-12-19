@@ -1020,7 +1020,8 @@ export class SpatialMatch {
       const goalAng = Math.atan2(H / 2 - cy, W - cx);
       for (const da of [0, 0.6, -0.6, 1.2, -1.2]) {
         const a = (cx < 70 ? 0 : goalAng * 0.7) + da;
-        const len = 7;
+        // In the crowded last 20 m a dribble gains a few metres, not seven.
+        const len = cx > W - 20 ? 4 : 7;
         const px = clamp(cx + Math.cos(a) * len, 2, W - 1.5);
         const py = clamp(cy + Math.sin(a) * len, 1.5, H - 1.5);
         const ax = fx(t, px);
