@@ -1,5 +1,6 @@
 // Shared DRAFTLE UI pieces: pixel icons, club crests, wordmark, sprites.
 import Link from 'next/link';
+import { asClubLook, cachedCrest } from '@/lib/club-look';
 
 const ICONS: Record<string, string[]> = {
   plus: ['...#...', '...#...', '...#...', '#######', '...#...', '...#...', '...#...'],
@@ -19,6 +20,7 @@ const ICONS: Record<string, string[]> = {
   chart: ['.....#.', '.....#.', '...#.#.', '...#.#.', '.#.#.#.', '.#.#.#.', '#######'],
   cal: ['.#...#.', '#######', '#.....#', '#######', '#.#.#.#', '#.....#', '#######'],
   shirt: ['.##.##.', '#######', '#######', '.#####.', '.#####.', '.#####.', '.#####.'],
+  shuffle: ['.....#.', '##.####', '..#..#.', '...#...', '..#..#.', '##.####', '.....#.'],
   swap: ['....#..', '#######', '....#..', '.......', '..#....', '#######', '..#....'],
   search: ['.###...', '#...#..', '#...#..', '#...#..', '.####..', '....##.', '.....##'],
   bot: ['...#...', '.#####.', '#.#.#.#', '#.....#', '#.###.#', '.#####.', '.#...#.'],
@@ -76,7 +78,18 @@ const CREST_PATHS = (['A', 'B', 'C'] as const).map((k) => {
   return d;
 });
 
-export function Crest({ primary, secondary = '#EADCBE', size = 24, label }: { primary: string; secondary?: string; size?: number; label?: string }) {
+/** Club crest. Pass the club's club_look to draw its own crest; without one it falls back to the two-colour shield. */
+export function Crest({ primary, secondary = '#EADCBE', size = 24, label, look }: { primary: string; secondary?: string; size?: number; label?: string; look?: unknown }) {
+  const l = look ? asClubLook(look) : null;
+  const a11y = label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true as const };
+  if (l) {
+    const g = cachedCrest(l);
+    return (
+      <svg width={size} height={Math.round((size * 26) / 24)} viewBox="0 0 24 26" shapeRendering="crispEdges" style={{ flexShrink: 0, display: 'block' }} {...a11y}>
+        {g.flatMap((row, y) => row.map((c, x) => (c ? <rect key={x + '-' + y} x={x} y={y} width={1} height={1} fill={c} /> : null)))}
+      </svg>
+    );
+  }
   return (
     <svg
       width={size}
@@ -84,7 +97,7 @@ export function Crest({ primary, secondary = '#EADCBE', size = 24, label }: { pr
       viewBox="0 0 12 13"
       shapeRendering="crispEdges"
       style={{ flexShrink: 0, display: 'block' }}
-      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+      {...a11y}
     >
       <path d={CREST_PATHS[0]} fill="#22201C" />
       <path d={CREST_PATHS[1]} fill={primary} />

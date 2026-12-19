@@ -3,8 +3,8 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireManager, useRequireUser } from '@/lib/hooks/useUser';
-import { ClubFields, ClubPreview, emptyClub } from '@/components/ClubFields';
-import { CloseLink, PitchPanel, Split, Steps, TopBar } from '@/components/shell';
+import { ClubStep, clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/components/ClubEditor';
+import { CloseLink, TopBar } from '@/components/shell';
 import { Crest, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook } from '@/lib/kit';
@@ -12,7 +12,7 @@ import { asLook } from '@/lib/kit';
 interface Preview {
   pending?: boolean; host?: string | null;
   name: string; mode: string; status: string; budget_m: number; squad_size: number; draft_type: string; pick_seconds: number; max_players: number; min_players: number;
-  clubs: { name: string; short_code: string; primary_color: string; secondary_color: string; manager: string | null; host: boolean; bot?: boolean; look?: unknown }[];
+  clubs: { name: string; short_code: string; primary_color: string; secondary_color: string; club_look?: unknown; manager: string | null; host: boolean; bot?: boolean; look?: unknown }[];
 }
 const MODE_NAME: Record<string, string> = { league: 'League', tournament: 'Tournament', quick: 'Quick game' };
 
@@ -25,7 +25,8 @@ function JoinForm() {
   const [code, setCode] = useState(params.get('code') ?? '');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [step, setStep] = useState<1 | 2>(1);
-  const [club, setClub] = useState(emptyClub('#C42E24'));
+  const saved = useSavedClubs(userId);
+  const [club, setClub] = useClubDraft(saved);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -53,15 +54,12 @@ function JoinForm() {
     setBusy(true);
     const { data, error } = await createClient().rpc('join_game', {
       p_lobby_code: clean,
-      p_club_name: club.name,
-      p_club_short: club.short,
-      p_primary_color: club.primary,
-      p_secondary_color: club.secondary,
-      p_home_ground: club.ground || null,
+      ...clubArgs(club!),
     });
-    setBusy(false);
-    if (error) setErr(error.message);
-    else router.push(`/games/${data.id}`);
+    if (error) { setBusy(false); return setErr(error.message); }
+    // the look is cosmetic: a failed save still lets you into the game
+    if (userId && club) await saveClubIdentity(data.id, userId, club);
+    router.push(`/games/${data.id}`);
   }
 
   function paste(text: string) {
@@ -72,23 +70,8 @@ function JoinForm() {
   if (!userId) return <TopBar right={<CloseLink />} />;
 
   if (step === 2 && preview && !preview.pending) {
-    return (
-      <>
-        <TopBar right={<CloseLink />} />
-        <Split art={<PitchPanel><ClubPreview value={club} /></PitchPanel>}>
-          <form onSubmit={join} className="stack" style={{ gap: 18 }}>
-            <Steps at={2} />
-            <div className="row"><h1 className="title">Your club</h1><span className="tag">{preview.name}</span></div>
-            <ClubFields value={club} onChange={setClub} />
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <button type="button" className="btn ghost" onClick={() => setStep(1)}><Icon name="back" size={14} /> Back</button>
-              <button type="submit" className="btn primary large" disabled={busy}><Icon name="check" size={16} /> Join game</button>
-            </div>
-            {err && <p className="err" role="alert">{err}</p>}
-          </form>
-        </Split>
-      </>
-    );
+    if (!club || !saved) return <TopBar right={<CloseLink />} />;
+    return <ClubStep tag={preview.name} value={club} onChange={setClub} saved={saved} onBack={() => setStep(1)} onSubmit={join} busy={busy} err={err} cta="Join game" />;
   }
 
   const ready = preview && !preview.pending ? preview : null;
@@ -144,7 +127,7 @@ function JoinForm() {
                 {ready.clubs.map((c) => (
                   <li key={c.short_code + c.name} className="row" style={{ padding: '12px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
                     <Figurine look={asLook(c.look)} size={48} />
-                    <Crest primary={c.primary_color} secondary={c.secondary_color} size={28} />
+                    <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={28} />
                     <span className="stack" style={{ gap: 0, flex: 1 }}>
                       <strong>{c.name}</strong>
                       <span className="muted" style={{ fontSize: 13 }}>{c.manager ?? 'Manager'}{c.host ? ' · Host' : ''}{c.bot ? ' · Bot' : ''}</span>

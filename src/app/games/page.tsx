@@ -7,7 +7,7 @@ import { asLook, type Look } from '@/lib/kit';
 import { HomeView } from './HomeView';
 import { buildHome, type HClub, type HFixture, type HGame, type HMatch, type HomeModel, type HProfile } from './home-model';
 
-const CLUB = 'id, game_id, name, short_code, owner_id, is_bot, manager_name, manager_look, draft_position, primary_color, secondary_color, formation, mentality, tactics, created_at';
+const CLUB = 'id, game_id, name, short_code, owner_id, is_bot, manager_name, manager_look, draft_position, primary_color, secondary_color, club_look, formation, mentality, tactics, created_at';
 const GAME = 'id, name, mode, status, lobby_code, max_players, squad_size, pick_no, pick_deadline, created_at, started_at';
 const FIX = 'id, game_id, matchday, home_club_id, away_club_id, status, home_score, away_score, stage, group_label, home_pens, away_pens, winner_club_id, played_at';
 

@@ -31,7 +31,7 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave }: { game:
       <Wordmark size={20} dark />
       <span className="sep" />
       <Link href="/games" className="row" style={{ gap: 10 }}>
-        {myClub && <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} size={22} />}
+        {myClub && <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} look={myClub.club_look} size={22} />}
         <span style={{ fontWeight: 700 }}>{game.name}</span>
         <span className="tag line" style={{ color: 'var(--ground)', borderColor: 'var(--ink-2)' }}>{MODE_LABEL[game.mode]}</span>
       </Link>

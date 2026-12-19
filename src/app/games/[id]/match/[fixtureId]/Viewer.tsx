@@ -343,7 +343,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px 1fr', alignItems: 'center', gap: 24 }}>
             <div className="row" style={{ justifyContent: 'flex-end', gap: 14, flexWrap: 'nowrap' }}>
               <span className="px" style={{ fontSize: 26, textAlign: 'right' }}>{home.name}</span>
-              <Crest primary={home.primary_color} secondary={home.secondary_color} size={48} />
+              <Crest primary={home.primary_color} secondary={home.secondary_color} look={home.club_look} size={48} />
             </div>
             <div style={{ textAlign: 'center' }}>
               <div className="px" style={{ fontSize: 56, lineHeight: 1 }} aria-live="polite">{score[0]} – {score[1]}</div>
@@ -351,7 +351,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
               {shown && <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>{row.home_pens}–{row.away_pens} on penalties</div>}
             </div>
             <div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
-              <Crest primary={away.primary_color} secondary={away.secondary_color} size={48} />
+              <Crest primary={away.primary_color} secondary={away.secondary_color} look={away.club_look} size={48} />
               <span className="px" style={{ fontSize: 26 }}>{away.name}</span>
             </div>
           </div>
@@ -375,7 +375,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
         <div className="match-grid">
           <aside className="match-stats stack" style={{ gap: 16 }}>
             <section className="panel" aria-label="Match stats">
-              <div className="panel-head"><span className="lbl">Stats</span><span className="row" style={{ gap: 6 }}><Crest primary={home.primary_color} secondary={home.secondary_color} size={14} /><Crest primary={away.primary_color} secondary={away.secondary_color} size={14} /></span></div>
+              <div className="panel-head"><span className="lbl">Stats</span><span className="row" style={{ gap: 6 }}><Crest primary={home.primary_color} secondary={home.secondary_color} look={home.club_look} size={14} /><Crest primary={away.primary_color} secondary={away.secondary_color} look={away.club_look} size={14} /></span></div>
               <div className="pad stack" style={{ gap: 14 }}>
                 {([
                   ['Possession', 'possession', '%'], ['Shots', 'shots', ''], ['On target', 'onTarget', ''], ['xG', 'xg', ''], ['Corners', 'corners', ''], ['Fouls', 'fouls', ''],
@@ -405,7 +405,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
                   const c = l.team === 0 ? home : away;
                   return (
                     <div key={l.id} className="row" style={{ padding: '8px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
-                      <Crest primary={c.primary_color} secondary={c.secondary_color} size={16} />
+                      <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} />
                       <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{l.name}</span>
                       <span className="px" style={{ fontSize: 18, color: (l.rating ?? 0) >= 8 ? 'var(--pitch)' : 'var(--ink)' }}>{l.rating?.toFixed(1)}</span>
                     </div>

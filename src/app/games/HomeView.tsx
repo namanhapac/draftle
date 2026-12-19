@@ -132,7 +132,7 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
                         const [kName, kBg] = KIND[r.kind];
                         return (
                           <tr key={r.club.id} style={{ background: r.kind === 'done' ? 'var(--ground)' : undefined }}>
-                            <td><Crest primary={r.club.primary_color} secondary={r.club.secondary_color} size={40} /></td>
+                            <td><Crest primary={r.club.primary_color} secondary={r.club.secondary_color} look={r.club.club_look} size={40} /></td>
                             <td>
                               <div className="stack" style={{ gap: 6 }}>
                                 <Headline r={r} />

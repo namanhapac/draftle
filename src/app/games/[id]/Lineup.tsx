@@ -39,7 +39,7 @@ export function Lineup({ club, squad, onSaved, readOnly }: { club: Club; squad: 
     <div className="page">
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 20 }}>
         <div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
-          <Crest primary={club.primary_color} secondary={club.secondary_color} size={44} />
+          <Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={44} />
           <h1 className="title" style={{ fontSize: 36 }}>{readOnly ? 'Final lineup' : 'Set lineup'}</h1>
         </div>
         {!readOnly && (

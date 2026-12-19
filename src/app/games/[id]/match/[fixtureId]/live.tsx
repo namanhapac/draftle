@@ -119,7 +119,7 @@ export function Watchers({ list, clubs }: { list: Watcher[]; clubs: [Club, Club]
           <div key={w.uid} className="row" style={{ padding: '8px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap', gap: 10 }}>
             <span style={{ width: 8, height: 8, borderRadius: 4, background: 'var(--pitch)', flexShrink: 0 }} aria-hidden />
             <span style={{ flex: 1, fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.name}</span>
-            {c ? <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><Crest primary={c.primary_color} secondary={c.secondary_color} size={14} /><span className="tag">Manager</span></span>
+            {c ? <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={14} /><span className="tag">Manager</span></span>
               : <span className="tag line" style={{ color: 'var(--ink)' }}>Spectator</span>}
           </div>
         );
@@ -142,7 +142,7 @@ export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnr
       <div className="row" style={{ justifyContent: 'center', gap: 32, flexWrap: 'nowrap' }}>
         {clubs.map((c, i) => (
           <div key={c.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, width: 190, order: i * 2 }}>
-            <Crest primary={c.primary_color} secondary={c.secondary_color} size={80} />
+            <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={80} />
             <span className="px" style={{ fontSize: 22 }}>{c.name}</span>
             <span className={ready(i as 0 | 1) ? 'tag' : 'tag line'} style={ready(i as 0 | 1) ? { background: 'var(--pitch)' } : { color: 'var(--ink)' }}>
               {ready(i as 0 | 1) ? (c.is_bot ? 'Bot ready' : 'Ready') : 'Not ready'}
@@ -220,7 +220,7 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }
         <span className="row" style={{ gap: 12 }}>
           {clubs.map((c, i) => (
             <span key={c.id} className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-              <Crest primary={c.primary_color} secondary={c.secondary_color} size={14} />
+              <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={14} />
               <span className={readyOf(i as 0 | 1) ? 'tag' : 'tag line'} style={readyOf(i as 0 | 1) ? { background: 'var(--pitch)' } : { color: 'var(--ink)' }}>{readyOf(i as 0 | 1) ? 'Ready' : 'Thinking'}</span>
             </span>
           ))}
@@ -299,7 +299,7 @@ export function Lineups({ m, vt, clubs, finalLines }: { m: SpatialMatch; vt: num
         return (
           <div key={t} className="panel" style={{ overflow: 'hidden' }}>
             <div className="panel-head">
-              <span className="row" style={{ gap: 8 }}><Crest primary={c.primary_color} secondary={c.secondary_color} size={16} /><span className="lbl" style={{ color: 'var(--ink)' }}>{c.name}</span></span>
+              <span className="row" style={{ gap: 8 }}><Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} /><span className="lbl" style={{ color: 'var(--ink)' }}>{c.name}</span></span>
               <span className="lbl">{m.formationOf(t)} · Rating</span>
             </div>
             {sheet.startingXI.map((id) => row(id, false))}

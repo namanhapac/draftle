@@ -117,7 +117,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                 color: now ? 'var(--on-red)' : 'var(--ink)', boxShadow: now ? '3px 3px 0 var(--ink)' : 'none',
               }}>
                 <span className="mono" style={{ fontSize: 11, opacity: 0.8 }}>{p + 1}</span>
-                {c && <Crest primary={c.primary_color} secondary={c.secondary_color} size={18} />}
+                {c && <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={18} />}
                 <span className="px" style={{ fontSize: 15 }}>{c?.short_code}</span>
               </li>
             );
@@ -182,7 +182,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                         <td style={{ width: 90 }}>
                           {by && (
                             <span className="row" title={`Picked by ${by.name}`} style={{ gap: 6, flexWrap: 'nowrap', justifyContent: 'center', border: '2px solid var(--ink)', borderRadius: 4, padding: '5px 8px', background: 'var(--card)' }}>
-                              <Crest primary={by.primary_color} secondary={by.secondary_color} size={14} />
+                              <Crest primary={by.primary_color} secondary={by.secondary_color} look={by.club_look} size={14} />
                               <span className="px" style={{ fontSize: 14 }}>{by.short_code}</span>
                             </span>
                           )}
@@ -292,7 +292,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
               <section className="panel" aria-label="Your club">
                 <div className="panel-head">
                   <div className="row" style={{ flexWrap: 'nowrap' }}>
-                    <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} size={22} />
+                    <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} look={myClub.club_look} size={22} />
                     <span style={{ fontWeight: 700 }}>{myClub.name}</span>
                   </div>
                   <span className="mono" style={{ fontSize: 12 }}>{myPicks.length}/{game.squad_size}</span>
@@ -400,7 +400,7 @@ function LiveBoard({ game, clubs, picks, byId, managers, onClockId, myClubId }: 
                 <Figurine look={m?.look} size={48} label={m?.name} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
-                    <Crest primary={c.primary_color} secondary={c.secondary_color} size={16} />
+                    <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} />
                     <span style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name}</span>
                     {picking && <span className="tag GK">Picking</span>}
                     {!picking && c.id === myClubId && <span className="tag">You</span>}
@@ -458,7 +458,7 @@ function PickRow({ p, f, club }: { p: Pick; f?: Footballer; club?: Club }) {
       {f && <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={28} />}
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 700, fontSize: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f?.short_name ?? p.footballer_id}</div>
-        {club && <div className="row muted" style={{ gap: 6, fontSize: 12, flexWrap: 'nowrap' }}><Crest primary={club.primary_color} secondary={club.secondary_color} size={11} />{club.short_code}</div>}
+        {club && <div className="row muted" style={{ gap: 6, fontSize: 12, flexWrap: 'nowrap' }}><Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={11} />{club.short_code}</div>}
       </div>
       <span className="px" style={{ fontSize: 16 }}>£{p.price_m}M</span>
     </li>
@@ -483,7 +483,7 @@ function LiveStrip({ picks, byId, clubs, onOpen }: { picks: Pick[]; byId: ById; 
               {f && <PlayerFace id={f.id} name={f.name} role={f.roles[0]} portrait={portraitUrl(f.id)} size={28} />}
               <div>
                 <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap' }}>{f?.short_name ?? p.footballer_id}</div>
-                {c && <div className="row muted" style={{ gap: 5, fontSize: 11, flexWrap: 'nowrap' }}><Crest primary={c.primary_color} secondary={c.secondary_color} size={10} />{c.short_code} · #{p.pick_no + 1}</div>}
+                {c && <div className="row muted" style={{ gap: 5, fontSize: 11, flexWrap: 'nowrap' }}><Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={10} />{c.short_code} · #{p.pick_no + 1}</div>}
               </div>
             </div>
           );
@@ -513,7 +513,7 @@ export function DraftBoard({ clubs, picks, pool }: Props) {
             <tr>
               <th style={{ width: 48 }}>Rd</th>
               {order.map((c) => (
-                <th key={c.id}><span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}><Crest primary={c.primary_color} secondary={c.secondary_color} size={16} />{c.short_code}</span></th>
+                <th key={c.id}><span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}><Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} />{c.short_code}</span></th>
               ))}
             </tr>
           </thead>

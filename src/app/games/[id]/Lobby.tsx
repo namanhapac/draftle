@@ -53,7 +53,7 @@ export function Lobby({ game, clubs, managers, userId, onStart, call }: {
             {sorted.map((c) => (
               <div key={c.id} className="row" style={{ padding: '14px 18px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
                 <Figurine look={managers.get(c.id)?.look} size={48} label={managers.get(c.id)?.name} />
-                <Crest primary={c.primary_color} secondary={c.secondary_color} size={30} />
+                <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={30} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 700 }}>{c.name} <span className="mono muted" style={{ fontSize: 12 }}>{c.short_code}</span></div>
                   <div className="muted" style={{ fontSize: 13 }}>{managers.get(c.id)?.name ?? 'Manager'}{c.owner_id === userId ? ' (you)' : ''}</div>
