@@ -157,7 +157,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
       for (let from = 0; ; from += 1000) {
         const { data } = await supabase
           .from('footballers')
-          .select('id, name, short_name, nation, roles, price_m, club, overall, position, form, season_stats')
+          .select('id, name, short_name, nation, roles, price_m, club, overall, position, form, season_stats, attrs')
           .order('price_m', { ascending: false })
           .order('id')
           .range(from, from + 999);

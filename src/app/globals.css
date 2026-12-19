@@ -412,3 +412,9 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 }
 .lobby-name { display: block; width: 100%; margin-top: 6px; padding: 2px 6px; font-size: 44px; line-height: 1.1; background: transparent; border: 2px dashed transparent; border-radius: 4px; color: var(--ink); }
 .lobby-name:hover, .lobby-name:focus { border-color: var(--ink-2); background: var(--card); outline: none; }
+
+/* Centered dialog (draft filters, confirmations) */
+.modal-scrim { position: fixed; inset: 0; z-index: 70; background: rgba(34, 32, 28, .55); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.modal { width: 100%; max-width: var(--modal-w, 640px); max-height: calc(100vh - 48px); display: flex; flex-direction: column; overflow: hidden; background: var(--ground); border: 2px solid var(--ink); border-radius: 4px; box-shadow: 6px 6px 0 var(--ink); }
+.filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+@media (max-width: 700px) { .filter-grid { grid-template-columns: 1fr; } }
