@@ -71,15 +71,17 @@ function toggle<T>(list: T[], v: T) {
 function Range({ label, min, max, value, onChange, fmt }: { label: string; min: number; max: number; value: [number, number] | null; onChange: (v: [number, number] | null) => void; fmt: (n: number) => string }) {
   const [lo, hi] = value ?? [min, max];
   const set = (a: number, b: number) => onChange(a <= min && b >= max ? null : [a, b]);
+  const pct = (v: number) => (max > min ? (100 * (v - min)) / (max - min) : 0);
   return (
-    <div className="stack" style={{ gap: 8 }}>
+    <div className="stack" style={{ gap: 10 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="lbl">{label}</span>
-        <span className="mono" style={{ fontSize: 13 }}>{fmt(lo)} – {fmt(hi)}</span>
+        <span className="px" style={{ fontSize: 16 }}>{fmt(lo)} – {fmt(hi)}</span>
       </div>
-      <div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
-        <input type="range" aria-label={`${label} from`} min={min} max={max} value={lo} onChange={(e) => set(Math.min(+e.target.value, hi), hi)} style={{ flex: 1 }} />
-        <input type="range" aria-label={`${label} to`} min={min} max={max} value={hi} onChange={(e) => set(lo, Math.max(+e.target.value, lo))} style={{ flex: 1 }} />
+      <div className="px-range" style={{ ['--lo' as string]: `${pct(lo)}%`, ['--hi' as string]: `${pct(hi)}%` }}>
+        <span className="px-range-fill" />
+        <input type="range" aria-label={`${label} from`} min={min} max={max} value={lo} onChange={(e) => set(Math.min(+e.target.value, hi), hi)} />
+        <input type="range" aria-label={`${label} to`} min={min} max={max} value={hi} onChange={(e) => set(lo, Math.max(+e.target.value, lo))} />
       </div>
     </div>
   );
@@ -134,9 +136,6 @@ export function FilterModal({ pool, value, onApply, onClose, count }: {
   }, [pool]);
   const set = (patch: Partial<Filters>) => setF((cur) => ({ ...cur, ...patch }));
   const n = count(f);
-  const groups = [
-    ['Goalkeeper', ['GK']], ['Defence', ['CB', 'LB', 'RB']], ['Midfield', ['DM', 'CM', 'AM']], ['Wide', ['LW', 'RW']], ['Attack', ['ST']],
-  ] as const;
 
   return (
     <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -170,10 +169,10 @@ export function FilterModal({ pool, value, onApply, onClose, count }: {
               {f.role && <button className="btn small ghost" onClick={() => set({ role: null, sort: f.sort === 'fit' ? 'price' : f.sort })}><Icon name="x" size={10} /> Any role</button>}
             </div>
             <div className="stack" style={{ gap: 6 }}>
-              {groups.map(([g, ps]) => (
-                <div key={g} className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                  <span className="mono muted" style={{ fontSize: 11, width: 82 }}>{g}</span>
-                  {DUTIES.filter((d) => (ps as readonly string[]).includes(d.positions[0])).map((d) => (
+              {LINES.map((g) => (
+                <div key={g} className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ width: 56 }}><span className={`tag ${g}`} style={{ minWidth: 42, textAlign: 'center', display: 'inline-block' }}>{g}</span></span>
+                  {DUTIES.filter((d) => lineOf(d.positions[0]) === g).map((d) => (
                     <button key={d.key} className="btn small" aria-pressed={f.role === d.key} title={d.positions.join(' / ')}
                       onClick={() => set({ role: f.role === d.key ? null : d.key, sort: f.role === d.key ? 'price' : 'fit' })}
                       style={f.role === d.key ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>{d.name}</button>
