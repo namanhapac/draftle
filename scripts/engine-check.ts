@@ -106,7 +106,7 @@ interface Row {
   score: [number, number]; shots: [number, number]; onT: [number, number]; xg: [number, number]; corners: [number, number];
   offsides: [number, number]; fouls: [number, number]; yellows: [number, number]; poss: [number, number];
   maxPlayerShots: number; tens: number; ratings: number[]; headers: number; allShots: number;
-  blockShots: [number, number][]; firstScorer: number; shotDists: number[];
+  blockShots: [number, number][]; firstScorer: number; shotDists: number[]; chances: Record<string, [number, number]>; boxEv: Record<string, number>;
 }
 
 function runJob(j: Job): Row {
@@ -130,6 +130,15 @@ function runJob(j: Job): Row {
       const x = e.team === 0 ? 100 - e.pos!.x : e.pos!.x; // home attacks toward x = 100
       return Math.hypot((x / 100) * 105, ((e.pos!.y - 50) / 100) * 68);
     }),
+    chances: shotEv.reduce((m, e) => { const k = e.shot!.chance; m[k] ??= [0, 0]; m[k][0]++; m[k][1] += e.shot!.xg; return m; }, {} as Record<string, [number, number]>),
+    // Events in the attacking box (x within 16.5 m of goal, central 40 m), by kind.
+    boxEv: r.events.reduce((m, e) => {
+      if (!e.pos) return m;
+      const att = e.kind === 'tackle' || e.kind === 'interception' || e.kind === 'penalty' ? 1 - e.team : e.team;
+      const x = att === 0 ? e.pos.x : 100 - e.pos.x;
+      if (x > 84.3 && Math.abs(e.pos.y - 50) < 29.6) m[e.kind] = (m[e.kind] ?? 0) + 1;
+      return m;
+    }, {} as Record<string, number>),
     firstScorer: r.events.find((e) => e.kind === 'goal')?.team ?? -1,
   };
 }
@@ -246,6 +255,13 @@ if (!isMainThread) {
   const gx = L.reduce((t, r) => t + r.score[0] + r.score[1], 0) / Math.max(0.01, L.reduce((t, r) => t + r.xg[0] + r.xg[1], 0));
   const dists = L.flatMap((r) => r.shotDists);
   console.log(`\nSHOTS: average distance ${avg(dists).toFixed(1)} m (top leagues about 16-17), inside the box ${Math.round((100 * dists.filter((d) => d < 18).length) / dists.length)}% (about 60%), xG per shot ${(L.reduce((t, r) => t + r.xg[0] + r.xg[1], 0) / L.reduce((t, r) => t + r.shots[0] + r.shots[1], 0)).toFixed(3)} (about 0.10)`);
+  const ch: Record<string, [number, number]> = {};
+  for (const r of L) for (const [k, [n, x]] of Object.entries(r.chances)) { ch[k] ??= [0, 0]; ch[k][0] += n; ch[k][1] += x; }
+  const nAll = Object.values(ch).reduce((t, v) => t + v[0], 0);
+  console.log('CHANCE TYPES: ' + Object.entries(ch).sort((a, b) => b[1][0] - a[1][0]).map(([k, [n, x]]) => `${k} ${Math.round((100 * n) / nAll)}% (xG ${(x / n).toFixed(2)})`).join(', '));
+  const bx: Record<string, number> = {};
+  for (const r of L) for (const [k, n] of Object.entries(r.boxEv)) bx[k] = (bx[k] ?? 0) + n;
+  console.log('IN THE BOX per match: ' + Object.entries(bx).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${(n / L.length).toFixed(1)}`).join(', '));
   console.log(`\nGOALS PER xG: ${gx.toFixed(2)} (1.00 = finishing and keeping cancel out on average)`);
   checks.push(['first scorer goes on to win %', (100 * fsWin) / Math.max(1, scoredFirst.length), 60, 75, 0]);
   console.log(`\nPENDULUM: second-best side out-shoots the other in some 15-min spell in ${Math.round((100 * swing) / L.length)}% of matches`);
