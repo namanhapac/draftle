@@ -30,7 +30,7 @@ function JoinForm() {
   const [busy, setBusy] = useState(false);
 
   const clean = code.trim().toUpperCase();
-  const valid = /^DRFT-[A-Z0-9]{3}$/.test(clean);
+  const valid = /^DRFT-[A-Z0-9]{3,4}$/.test(clean);
 
   useEffect(() => {
     if (!userId || !valid) return;
@@ -62,7 +62,7 @@ function JoinForm() {
   }
 
   function paste(text: string) {
-    const m = text.toUpperCase().match(/DRFT-[A-Z0-9]{3}/);
+    const m = text.toUpperCase().match(/DRFT-[A-Z0-9]{3,4}/);
     setCode(m ? m[0] : text.toUpperCase());
   }
 
@@ -84,7 +84,7 @@ function JoinForm() {
               id="code"
               value={code}
               onChange={(e) => paste(e.target.value)}
-              placeholder="DRFT-7K2"
+              placeholder="DRFT-7K2Q"
               autoComplete="off"
               style={{ fontFamily: 'var(--px)', fontWeight: 700, fontSize: 44, letterSpacing: '.12em', padding: '18px 20px', border: '3px solid var(--ink)', borderRadius: 4, background: 'var(--card)', color: 'var(--ink)', boxShadow: '4px 4px 0 var(--ink)', width: '100%' }}
             />

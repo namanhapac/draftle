@@ -1,4 +1,5 @@
 'use client';
+import { regionGuess } from '@/lib/region';
 import { useState } from 'react';
 import { Icon } from '@/components/ui';
 import { PixelGrid } from '@/components/PixelGrid';
@@ -85,6 +86,9 @@ export function Lobby({ game, clubs, userId, onStart, call, onEditClub }: {
             <Seg label="Pick timer" options={[30, 45, 60]} value={game.pick_seconds} onChange={(v) => save({ pick_seconds: v })} fmt={(v) => `${v}s`} disabled={!isHost} />
             <span style={{ fontWeight: 700 }}>Draft</span>
             <Seg label="Draft" options={['Snake']} value="Snake" onChange={() => {}} />
+            <span style={{ fontWeight: 700 }}>Lobby</span>
+            <Seg label="Lobby" options={['Public', 'Private']} value={game.is_public ? 'Public' : 'Private'} disabled={!isHost}
+              onChange={(v) => call('set_lobby_public', { p_game_id: game.id, p_public: v === 'Public', p_region: game.region ?? regionGuess() })} />
           </div>
         </section>
 

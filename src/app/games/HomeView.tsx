@@ -112,15 +112,15 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
                       ))}
                     </div>
                   )}
-                  <Link href="/join" className="btn"><Icon name="hash" size={14} /> Join</Link>
-                  <Link href="/games/new" className="btn primary"><Icon name="plus" size={14} /> New game</Link>
+                  <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join</Link>
+                  <Link href="/games/new?tab=new" className="btn primary"><Icon name="plus" size={14} /> New game</Link>
                 </div>
               </div>
 
               {model === null ? null : rows.length === 0 ? (
                 <div className="empty stack" style={{ alignItems: 'center', gap: 16, padding: 48 }}>
                   <Sprite src="trophy.png" w={70} h={80} />
-                  <Link href="/games/new" className="btn primary large"><Icon name="play" size={16} /> Start your first draft</Link>
+                  <Link href="/games/new?tab=new" className="btn primary large"><Icon name="play" size={16} /> Start your first draft</Link>
                 </div>
               ) : (
                 <div className="panel shadow" style={{ overflow: 'hidden' }}>

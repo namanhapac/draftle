@@ -82,7 +82,7 @@ export default function Landing() {
               <p className="px album-line">Draft the stars. Fill the album. Beat your mates.</p>
             </div>
             <nav className="album-actions" aria-label="Get started">
-              <Link href="/games/new" className="btn primary large full"><Icon name="plus" size={16} /> New game</Link>
+              <Link href="/games/new?tab=new" className="btn primary large full"><Icon name="plus" size={16} /> New game</Link>
               <form onSubmit={join} aria-label="Join with code" className="album-join">
                 <label htmlFor="code" className="sr-only">Game code</label>
                 <input id="code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="DRFT-7K2" autoComplete="off" />

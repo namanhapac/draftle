@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Instrument_Sans, JetBrains_Mono, Pixelify_Sans, Silkscreen } from 'next/font/google';
 import './globals.css';
+import { Presence } from '@/components/Presence';
 
 const pixelify = Pixelify_Sans({ subsets: ['latin'], variable: '--font-pixelify' });
 const instrument = Instrument_Sans({ subsets: ['latin', 'latin-ext'], variable: '--font-instrument' });
@@ -15,7 +16,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
     <html lang="en" className={`${pixelify.variable} ${instrument.variable} ${silkscreen.variable} ${jetbrains.variable}`}>
-      <body>{children}</body>
+      <body>{children}<Presence /></body>
     </html>
   );
 }
