@@ -4,10 +4,10 @@ import { Crest, Icon, lineOf, PlayerFace, PosTag } from '@/components/ui';
 import { portraitUrl } from '@/lib/portraits';
 import { snake, type Club, type Footballer, type Game, type Manager, type Pick } from './types';
 import { Figurine } from '@/components/Figurine';
+import { DUTY_BY_KEY } from '@/lib/engine/duties';
+import { activeCount, applyFilters, FilterModal, NO_FILTERS, randomChoice, roleFit, type Filters } from './DraftFilters';
 
-type Line = 'ALL' | 'GK' | 'DEF' | 'MID' | 'FWD';
 type View = 'board' | 'players';
-const LINES: Line[] = ['ALL', 'GK', 'DEF', 'MID', 'FWD'];
 
 interface Props { game: Game; clubs: Club[]; picks: Pick[]; pool: Footballer[] }
 
@@ -29,18 +29,14 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
   const myTurn = onClock?.owner_id === userId;
   const secondsLeft = useClock(game.pick_deadline);
 
-  const [line, setLine] = useState<Line>('ALL');
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [confirmRandom, setConfirmRandom] = useState(false);
   const [q, setQ] = useState('');
-  const [fits, setFits] = useState(false);
   const [selId, setSelId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Board (every club's picks, live) while others pick; the player list when it's your turn.
+  // Opens on the player list when it's your turn; after that the view only changes when you switch it.
   const [view, setView] = useState<View>(myTurn ? 'players' : 'board');
-  const [wasMyTurn, setWasMyTurn] = useState(myTurn);
-  if (myTurn !== wasMyTurn) {
-    setWasMyTurn(myTurn);
-    if (myTurn) setView('players');
-  }
 
   const taken = useMemo(() => new Set(picks.map((p) => p.footballer_id)), [picks]);
   const available = useMemo(() => pool.filter((f) => !taken.has(f.id)), [pool, taken]);
@@ -82,17 +78,27 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
     const clubById = new Map(clubs.map((c) => [c.id, c]));
     return new Map(picks.map((p) => [p.footballer_id, clubById.get(p.club_id)]));
   }, [picks, clubs]);
-  const rows = pool
-    .filter((f) => line === 'ALL' || lineOf(f.roles[0]) === line)
-    .filter((f) => !needle || `${f.name} ${f.club ?? ''} ${f.nation}`.toLowerCase().includes(needle))
-    .filter((f) => !fits || (!taken.has(f.id) && canAfford(f)))
-    .slice(0, 100);
+  const ctx = { needle, taken, canAfford };
+  const matching = applyFilters(pool, filters, ctx);
+  const rows = matching.slice(0, 100);
+  const nFilters = activeCount(filters);
+  const role = filters.role ? DUTY_BY_KEY.get(filters.role) : undefined;
   const sel = (selId && !taken.has(selId) ? byId.get(selId) : undefined) ?? rows.find((f) => !taken.has(f.id));
 
   async function pick(f: Footballer) {
     setBusy(true);
     await call('make_pick', { p_game_id: game.id, p_footballer_id: f.id });
     setBusy(false);
+  }
+
+  // Random pick: any player you can afford, from the current filters when they leave someone.
+  const mySquad = myPicks.map((p) => byId.get(p.footballer_id)).filter(Boolean) as Footballer[];
+  async function pickRandom() {
+    setConfirmRandom(false);
+    const ok = (f: Footballer) => !taken.has(f.id) && canAfford(f);
+    const filtered = matching.filter(ok);
+    const f = randomChoice(filtered.length ? filtered : available.filter(ok), mySquad, game.squad_size);
+    if (f) { setSelId(f.id); await pick(f); }
   }
 
   const upcoming = Array.from({ length: Math.min(12, total - game.pick_no) }, (_, i) => game.pick_no + i);
@@ -140,25 +146,26 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
             {view === 'players' && <>
             <LiveStrip picks={picks} byId={byId} clubs={clubs} onOpen={() => setView('board')} />
             <div className="row">
-              <div className="seg" role="group" aria-label="Position">
-                {LINES.map((l) => (
-                  <button key={l} aria-pressed={line === l} onClick={() => setLine(l)}>{l === 'ALL' ? 'All' : l}</button>
-                ))}
-              </div>
+              <button className="btn" onClick={() => setFilterOpen(true)} style={nFilters ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>
+                <Icon name="filter" /> Filter{nFilters ? ` · ${nFilters}` : ''}
+              </button>
               <label className="input" style={{ flex: 1, minWidth: 200 }}>
                 <Icon name="search" />
                 <span className="sr-only">Search players</span>
                 <input placeholder="Player, club or nation" value={q} onChange={(e) => setQ(e.target.value)} />
               </label>
-              <button className="btn" aria-pressed={fits} onClick={() => setFits(!fits)} style={fits ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>
-                <Icon name={fits ? 'check' : 'bolt'} /> Fits budget
+              <button className="btn" aria-pressed={filters.fits} onClick={() => setFilters({ ...filters, fits: !filters.fits })} style={filters.fits ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>
+                <Icon name={filters.fits ? 'check' : 'bolt'} /> Fits budget
               </button>
+              {nFilters > 0 && (
+                <button className="btn ghost" onClick={() => setFilters({ ...NO_FILTERS, fits: filters.fits })}><Icon name="x" size={12} /> Clear</button>
+              )}
             </div>
 
             <div className="panel" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 230px)', minHeight: 420 }}>
               <table className="t sticky">
                 <thead>
-                  <tr><th>Player</th><th>Pos</th><th className="num">OVR</th><th className="num" title="Live form this season, -3 to +3">Form</th><th className="num">Price</th><th aria-label="Pick" /></tr>
+                  <tr><th>Player</th><th>Pos</th><th className="num">OVR</th>{role && <th className="num" title={role.name}>{role.short} fit</th>}<th className="num" title="Live form this season, -3 to +3">Form</th><th className="num">Price</th><th aria-label="Pick" /></tr>
                 </thead>
                 <tbody>
                   {rows.map((f) => {
@@ -177,6 +184,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                         </td>
                         <td style={{ opacity: 0.45 }}><PosTag role={f.roles[0]} /> <span className="mono muted" style={{ fontSize: 11 }}>{f.roles[0]}</span></td>
                         <td className="num" style={{ opacity: 0.45 }}>{f.overall}</td>
+                        {role && <td className="num" style={{ opacity: 0.45 }}><Fit f={f} role={role.key} /></td>}
                         <td className="num" style={{ opacity: 0.45 }}><FormBadge form={f.form} /></td>
                         <td className="num" style={{ opacity: 0.45 }}>£{f.price_m}M</td>
                         <td style={{ width: 90 }}>
@@ -205,6 +213,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                         </td>
                         <td><PosTag role={f.roles[0]} /> <span className="mono muted" style={{ fontSize: 11 }}>{f.roles[0]}</span></td>
                         <td className="num">{f.overall}</td>
+                        {role && <td className="num"><Fit f={f} role={role.key} /></td>}
                         <td className="num"><FormBadge form={f.form} /></td>
                         <td className="num" style={{ color: afford || !myTurn ? undefined : 'var(--red)' }}>£{f.price_m}M</td>
                         <td style={{ width: 90 }}>
@@ -217,7 +226,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
                       </tr>
                     );
                   })}
-                  {!rows.length && <tr><td colSpan={6}><div className="empty">No players match</div></td></tr>}
+                  {!rows.length && <tr><td colSpan={role ? 7 : 6}><div className="empty">No players match</div></td></tr>}
                 </tbody>
               </table>
             </div>
@@ -270,6 +279,12 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
               </section>
             )}
 
+            {view === 'players' && myTurn && (
+              <button className="btn dark full" disabled={busy} onClick={() => setConfirmRandom(true)}>
+                <Icon name="dice" /> Random pick
+              </button>
+            )}
+
             {myClub && (
               <section className="panel" aria-label="Your club">
                 <div className="panel-head">
@@ -316,11 +331,37 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
           </aside>
         </div>
       </div>
+      {filterOpen && (
+        <FilterModal pool={pool} value={filters} onApply={setFilters} onClose={() => setFilterOpen(false)}
+          count={(f) => applyFilters(pool, f, ctx).length} />
+      )}
+      {confirmRandom && (
+        <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) setConfirmRandom(false); }}>
+          <div className="modal" role="alertdialog" aria-modal="true" aria-label="Random pick" style={{ ['--modal-w' as string]: '440px' }}>
+            <div className="sheet-head"><span className="px" style={{ fontSize: 24 }}>Random pick?</span></div>
+            <div className="stack" style={{ gap: 8, padding: 24 }}>
+              <div style={{ fontWeight: 700 }}>
+                {matching.some((f) => !taken.has(f.id) && canAfford(f)) && nFilters + (q.trim() ? 1 : 0) > 0 ? 'From the players your filters show' : 'From every player you can afford'}
+              </div>
+            </div>
+            <div className="row" style={{ justifyContent: 'space-between', padding: '14px 24px', borderTop: '2px solid var(--ink)', background: 'var(--card)' }}>
+              <button className="btn" autoFocus onClick={() => setConfirmRandom(false)}><Icon name="x" size={12} /> Cancel</button>
+              <button className="btn primary" onClick={pickRandom}><Icon name="dice" /> Pick for me</button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
 
 type ById = Map<string, Footballer>;
+function Fit({ f, role }: { f: Footballer; role: string }) {
+  const v = roleFit(f, role);
+  if (v == null) return <span className="muted">-</span>;
+  return <span className="mono" style={{ fontWeight: 700, color: v >= 15 ? 'var(--pitch)' : v < 10 ? 'var(--ink-2)' : undefined }}>{v.toFixed(1)}</span>;
+}
+
 const recentFirst = (picks: Pick[]) => [...picks].sort((a, b) => b.pick_no - a.pick_no);
 
 /** Live board: the latest pick in the spotlight, then every club's squad as rows. */

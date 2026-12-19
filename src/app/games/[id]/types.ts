@@ -18,7 +18,7 @@ export interface Club {
 }
 export interface Pick { id: number; club_id: string; footballer_id: string; pick_no: number; price_m: number; auto: boolean }
 export interface Footballer { id: string; name: string; short_name: string; nation: string; roles: string[]; price_m: number; club: string | null; overall: number | null; position: string | null;
-  form: number | string; season_stats: { apps: number; minutes: number; rating: number | null; goals: number; assists: number; recent?: number[]; out?: { type: string; reason: string } | null } | null }
+  form: number | string; attrs?: Player['attrs'] | null; season_stats: { apps: number; minutes: number; rating: number | null; goals: number; assists: number; recent?: number[]; out?: { type: string; reason: string } | null } | null }
 export interface Fixture {
   id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null;
   stage: 'league' | 'group' | 'semi' | 'final'; group_label: string | null; home_pens: number | null; away_pens: number | null; winner_club_id: string | null;
