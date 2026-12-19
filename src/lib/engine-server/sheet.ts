@@ -1,5 +1,6 @@
 // Turns database rows into engine TeamSheets.
-import { FORMATIONS, roleFit } from '../engine/formations.ts';
+import { FORMATIONS } from '../engine/formations.ts';
+import { bestXI } from '../engine/selection.ts';
 import { validDuty } from '../engine/duties.ts';
 import type { Mentality, Philosophy, Player, Role, TeamSheet } from '../engine/types.ts';
 
@@ -46,37 +47,9 @@ export function toPlayer(f: FootballerRow): Player {
   };
 }
 
-const strength = (p: Player) => {
-  const a = p.attrs;
-  return a.attacking + a.creativity + a.defending + a.physical + a.mental + (p.roles[0] === 'GK' ? a.goalkeeping * 3 : 0);
-};
-
-/** Best XI for a formation: fill the slots greedily by role fit x strength. */
+/** Best XI for a formation, by position-specific attributes and familiarity. */
 export function autoXI(players: Player[], formation: string): string[] {
-  const slots = FORMATIONS[formation] ?? FORMATIONS['4-3-3'];
-  const used = new Set<string>();
-  const xi: string[] = new Array(slots.length);
-  // fill the hardest slots first (GK, then by how few natural options exist)
-  const order = slots
-    .map((s, i) => ({ s, i, options: players.filter((p) => p.roles.includes(s.role)).length }))
-    .sort((a, b) => (a.s.role === 'GK' ? -1 : b.s.role === 'GK' ? 1 : a.options - b.options));
-  for (const { s, i } of order) {
-    let best: Player | null = null;
-    let bestScore = -Infinity;
-    for (const p of players) {
-      if (used.has(p.id)) continue;
-      const score = roleFit(p.roles, s.role) * strength(p);
-      if (score > bestScore) {
-        best = p;
-        bestScore = score;
-      }
-    }
-    if (best) {
-      used.add(best.id);
-      xi[i] = best.id;
-    }
-  }
-  return xi;
+  return bestXI(players, formation);
 }
 
 // Only known instructions reach the engine; anything else falls back to the middle option.

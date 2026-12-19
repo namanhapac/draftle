@@ -13,10 +13,11 @@
 // stats, ratings, commentary and the consistency checks work unchanged. Each
 // tick is also recorded as a frame for the pitch viewer.
 
-import type { ChanceType, Competition, MatchEvent, MatchOptions, Mentality, Player, PlayerMatchState, ShotOutcome, Slot, Tactics, TeamSheet } from './types.ts';
+import type { ChanceType, Competition, MatchEvent, MatchOptions, Mentality, Player, PlayerMatchState, Role, ShotOutcome, Slot, Tactics, TeamSheet } from './types.ts';
 import { Rng } from './rng.ts';
 import { FORMATIONS, roleFit, roleOffset, slotBaseY } from './formations.ts';
 import { attrOf, FAMILIARITY_WEIGHT, groupOf, type AnyAttr } from './attributes.ts';
+import { slotScore } from './selection.ts';
 import { dutyMods, lean, validDuty, type DutyMods } from './duties.ts';
 import { chemistryMultiplier, teamLinks, type LinkInfo } from './chemistry.ts';
 import type { Counters } from './engine.ts';
@@ -2254,8 +2255,7 @@ export class SpatialMatch {
     for (const s of options) {
       const p = this.byId.get(s.id)!;
       if ((role === 'GK') !== (p.roles[0] === 'GK')) continue;
-      const a = p.attrs;
-      const score = (roleFit(p.roles, role) * (a.attacking + a.creativity + a.defending + a.physical + a.mental)) / 5;
+      const score = slotScore(p, role as Role);
       if (score > bestScore) {
         bestScore = score;
         best = s.id;
