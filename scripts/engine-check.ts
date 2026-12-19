@@ -34,6 +34,13 @@ function loadPool(): PoolRow[] {
     });
   }
   if (out.length < 2000) throw new Error(`parsed only ${out.length} players`);
+  // Detailed attributes are merged in by a later migration.
+  const det = readFileSync(new URL('../supabase/migrations/20261219100000_detailed_attributes.sql', import.meta.url), 'utf8');
+  const byId = new Map(out.map((p) => [p.id, p]));
+  for (const m of det.matchAll(/^\('((?:[^']|'')*)', '([^']*)'::jsonb\)/gm)) {
+    const p = byId.get(m[1]);
+    if (p) p.attrs = { ...p.attrs, ...JSON.parse(m[2]) };
+  }
   return out;
 }
 
@@ -93,7 +100,7 @@ const LEAGUE_SETUPS: Setup[] = [
 // For a weaker side facing a stronger one, which approach gives the best results?
 const UNDERDOG = ['default', 'attacking', 'defensive', 'high press', 'low press', 'all-out (att+high+press+fast)', 'park the bus (def+deep+low)', 'counter (def+deep+fast)'];
 
-interface Job { kind: 'matrix' | 'league' | 'underdog'; label: string; home: TeamSheet; away: TeamSheet; seed: number; flip: boolean }
+interface Job { kind: 'matrix' | 'league' | 'underdog' | 'personnel'; label: string; home: TeamSheet; away: TeamSheet; seed: number; flip: boolean }
 interface Row {
   label: string; kind: Job['kind']; flip: boolean;
   score: [number, number]; shots: [number, number]; onT: [number, number]; xg: [number, number]; corners: [number, number];
@@ -141,6 +148,19 @@ if (!isMainThread) {
       jobs.push({ kind: 'matrix', label, home: flip ? b : v, away: flip ? v : b, seed: seed++, flip });
     }
   }
+  // 1a. personnel: the same squad with players moved out of position
+  const shuffles: Record<string, (xi: string[]) => string[]> = {
+    'wingers <-> full backs': (xi) => { const o = [...xi]; [o[1], o[8]] = [o[8], o[1]]; [o[4], o[10]] = [o[10], o[4]]; return o; },
+    'outfield reversed': (xi) => [xi[0], ...xi.slice(1).reverse()],
+  };
+  for (const [label, fn] of Object.entries(shuffles)) {
+    const v = twin({ ...plain, startingXI: fn(plain.startingXI) }, 'V');
+    const b = twin(plain, 'B');
+    for (let i = 0; i < perMatchup; i++) {
+      const flip = i % 2 === 1;
+      jobs.push({ kind: 'personnel', label, home: flip ? b : v, away: flip ? v : b, seed: seed++, flip });
+    }
+  }
   // 1b. underdog: the base squad against a stronger one that plays the default
   const fav = twin(buildSheet(club('Fav', {}), favourite), 'F');
   for (const label of UNDERDOG) {
@@ -183,6 +203,8 @@ if (!isMainThread) {
     console.log(label.padEnd(32), `${pct(w)} ${pct(d)} ${pct(rs.length - w - d)}   ${f('score').padEnd(10)} ${f('shots').padEnd(10)} ${f('xg', 2).padEnd(11)} ${avg(rs.map((r) => me(r, 'poss'))).toFixed(0).padStart(3)}%  ${f('corners')}`);
   } };
   table('matrix', Object.keys(VARIANTS));
+  console.log(`\nOUT OF POSITION (same squad, players moved, vs itself in position)`);
+  table('personnel', ['wingers <-> full backs', 'outfield reversed']);
   const avgOvr = (sq: PoolRow[]) => (sq.slice(0, 15).reduce((a, p) => a + p.overall, 0) / 15).toFixed(1);
   console.log(`\nUNDERDOG (squad ${avgOvr(base)} using each approach vs a ${avgOvr(favourite)} squad on default tactics)`);
   console.log('approach'.padEnd(32), 'W%  D%  L%   goals      shots      xG          poss  corners');

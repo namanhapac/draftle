@@ -58,11 +58,17 @@ const RELATED: Record<string, string[]> = {
   ST: ['AM', 'LW', 'RW'],
 };
 
+/**
+ * Position familiarity, 0..1. Natural position 1, a listed second position
+ * 0.95, a neighbouring one 0.85, anything else 0.7. In the match engine this
+ * mostly hits reading the game (positioning, decisions), not pace.
+ */
 export function roleFit(playerRoles: string[], role: string): number {
-  if (playerRoles.includes(role)) return 1;
-  if (playerRoles.some((r) => RELATED[r]?.includes(role))) return 0.92;
+  if (playerRoles[0] === role) return 1;
+  if (playerRoles.includes(role)) return 0.95;
   if (role === 'GK' || playerRoles[0] === 'GK') return 0.35;
-  return 0.8;
+  if (playerRoles.some((r) => RELATED[r]?.includes(role))) return 0.85;
+  return 0.7;
 }
 
 const LINE_ORDER = { GK: 0, DEF: 1, MID: 2, ATT: 3 } as const;

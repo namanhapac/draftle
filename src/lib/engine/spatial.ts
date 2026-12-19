@@ -16,6 +16,7 @@
 import type { ChanceType, Competition, MatchEvent, MatchOptions, Mentality, Player, PlayerMatchState, ShotOutcome, Slot, Tactics, TeamSheet } from './types.ts';
 import { Rng } from './rng.ts';
 import { FORMATIONS, roleFit, roleOffset, slotBaseY } from './formations.ts';
+import { attrOf, FAMILIARITY_WEIGHT, groupOf, type AnyAttr } from './attributes.ts';
 import { dutyMods, lean, validDuty, type DutyMods } from './duties.ts';
 import { chemistryMultiplier, teamLinks, type LinkInfo } from './chemistry.ts';
 import type { Counters } from './engine.ts';
@@ -98,7 +99,8 @@ export const SPATIAL = {
   restartDelay: { kickoff: 4, goal: 45, throw: [10, 20], goalkick: [18, 30], corner: [22, 34], freekick: [16, 32], penalty: [35, 50] } as Record<string, number | [number, number]>,
 };
 
-type Attr = keyof Player['attrs'];
+type Attr = AnyAttr;
+const raw = (p: Player, k: AnyAttr) => attrOf(p.attrs, k);
 
 export interface Body {
   id: string;
@@ -409,14 +411,15 @@ export class SpatialMatch {
   eff(o: { player: Player; st: PlayerMatchState; slot?: Slot | null }, attr: Attr): number {
     const p = o.player;
     const slot = o.slot ?? o.st.slot;
-    const fit = slot ? roleFit(p.roles, slot.role) : 1;
+    // Out of position, reading the game suffers most; pace not at all.
+    const fit = slot ? 1 - (1 - roleFit(p.roles, slot.role)) * (FAMILIARITY_WEIGHT[attr] ?? 0.5) : 1;
     const form = 1 + SPATIAL.formPerPoint * p.form;
     // Tired legs and tired minds: little effect while fresh, a real drop once
     // a player is running on empty.
     const energy = 1 - 0.4 * (1 - o.st.energy / 100) ** 1.5;
     // Confidence: calm heads (high mental) swing less either way.
-    const conf = 1 + SPATIAL.momentum.effect * this.conf[o.st.team] * (1.4 - p.attrs.mental / 20);
-    return this.squash(p.attrs[attr]) * fit * form * energy * conf * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, attr);
+    const conf = 1 + SPATIAL.momentum.effect * this.conf[o.st.team] * (1.4 - raw(p, 'composure') / 20);
+    return this.squash(raw(p, attr)) * fit * form * energy * conf * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, groupOf(attr));
   }
 
   /**
@@ -549,7 +552,7 @@ export class SpatialMatch {
   }
 
   /** Manager philosophy. Small on purpose: attitude, not a cheat code. */
-  private philMod(t: 0 | 1, attr: Attr): number {
+  private philMod(t: 0 | 1, attr: keyof Player['attrs']): number {
     const ph = this.teams[t].philosophy;
     if (!ph) return 1;
     switch (ph) {
@@ -592,7 +595,7 @@ export class SpatialMatch {
 
   private topSpeed(b: Body): number {
     const e = 0.82 + 0.18 * (b.st.energy / 100);
-    return (5.7 + 0.15 * this.squash(b.player.attrs.physical)) * e;
+    return (5.7 + 0.15 * this.squash(raw(b.player, 'pace'))) * e;
   }
 
   private teamBodies(t: 0 | 1): Body[] {
@@ -711,7 +714,7 @@ export class SpatialMatch {
       const tac = this.tactics[b.team];
       // Pressing costs most while we are out of possession, chasing the ball.
       const pressing = b.team !== this.poss ? SPATIAL.pressingFatigue[tac.pressing] : 1;
-      const rate = SPATIAL.fatigue * (0.4 + (sp / 7) ** 2) * (1.3 - b.player.attrs.physical / 20) * this.ment(b.team).fatigue * pressing * this.dm(b).fatigue;
+      const rate = SPATIAL.fatigue * (0.4 + (sp / 7) ** 2) * (1.3 - raw(b.player, 'stamina') / 20) * this.ment(b.team).fatigue * pressing * this.dm(b).fatigue;
       b.st.energy = Math.max(25, b.st.energy - rate * DT);
     }
     for (const t of [0, 1] as const) {
@@ -806,7 +809,7 @@ export class SpatialMatch {
     if (!this.gkHold && this.decideAt > this.t + 0.35) {
       const press = this.minDist(o.team === 0 ? 1 : 0, o.x, o.y);
       if (press < 2.6) {
-        this.decideAt = this.t + 0.15 + this.rng.next() * 0.35 * (1.3 - this.e(o, 'mental') / 20);
+        this.decideAt = this.t + 0.15 + this.rng.next() * 0.35 * (1.3 - this.e(o, 'decisions') / 20);
         this.carry = null;
       }
     }
@@ -902,7 +905,7 @@ export class SpatialMatch {
   private looseBall(x: number, y: number, attackerShare = 1) {
     const list = [...this.bodies.values()].filter((b) => hyp(b.x - x, b.y - y) < 12);
     const pool = list.length ? list : [this.nearest([...this.bodies.values()], x, y)!];
-    const winner = this.rng.weighted(pool, (b) => (1 / (1 + hyp(b.x - x, b.y - y)) ** 2) * (b.team === this.poss ? attackerShare : 1) * (0.6 + this.e(b, 'physical') / 25));
+    const winner = this.rng.weighted(pool, (b) => (1 / (1 + hyp(b.x - x, b.y - y)) ** 2) * (b.team === this.poss ? attackerShare : 1) * (0.6 + (this.e(b, 'anticipation') + this.e(b, 'acceleration')) / 50));
     this.bs = 'pending';
     this.ball.x = x;
     this.ball.y = y;
@@ -913,7 +916,7 @@ export class SpatialMatch {
     const t = by.team;
     // A clearance goes as far as it can be hit: against a high line that can be
     // over the top, into the space behind for someone to chase.
-    const tx = fx(t, clamp(fx(t, x) + 35 + this.rng.next() * 30 * (0.6 + this.e(by, 'physical') / 50), 38, 85));
+    const tx = fx(t, clamp(fx(t, x) + 35 + this.rng.next() * 30 * (0.6 + this.e(by, 'strength') / 50), 38, 85));
     const ty = clamp(y + (this.rng.next() - 0.5) * 40, 2, H - 2);
     this.poss = t;
     // Defensive headers under pressure often go behind; a clearance on the ground rarely does.
@@ -956,7 +959,7 @@ export class SpatialMatch {
     const xgNow = cx > 66 && !this.isGk(c) ? this.shotXg(c, false) : 0;
     if (xgNow >= 0.03) {
       const xg = xgNow;
-      const tendency = 0.8 + this.e(c, 'attacking') / 40;
+      const tendency = 0.8 + this.e(c, 'finishing') / 40;
       const far = hyp(W - cx, cy - H / 2) > 20 ? 0.75 : 1;
       // Players see the bodies in the way: shooting into a wall is a poor option.
       const open = 1 - this.blockOdds(c).pBlock;
@@ -973,7 +976,7 @@ export class SpatialMatch {
       if (dist0 < 4 || dist0 > 60) continue;
       if (this.isGk(m) && (press > 6 || cx > 30)) continue;
       // Offside position now = can't be passed to.
-      if (mx > offLine + 0.3 + this.rng.normal() * 0.9 * (1.4 - this.e(c, 'mental') / 20) && mx > cx) continue;
+      if (mx > offLine + 0.3 + this.rng.normal() * 0.9 * (1.4 - this.e(c, 'offTheBall') / 20) && mx > cx) continue;
       let kind: FlightKind = dist0 > 30 ? 'long' : 'pass';
       const running = m.run?.phase === 'go';
       if (running && mx > cx + 4) kind = 'through';
@@ -1059,7 +1062,7 @@ export class SpatialMatch {
       this.decideAt = this.t + 0.5;
       return;
     }
-    const tau = SPATIAL.noise * (1.4 - this.e(c, 'mental') / 20) * (0.3 + 0.7 * value(cx, cy) / 0.05);
+    const tau = SPATIAL.noise * (1.4 - this.e(c, 'decisions') / 20) * (0.3 + 0.7 * value(cx, cy) / 0.05);
     let best = opts[0];
     let bestS = -Infinity;
     for (const o of opts) {
@@ -1083,7 +1086,7 @@ export class SpatialMatch {
   private planPass(c: Body, m: Body, kind: FlightKind, overTop = false): { x: number; y: number; p: number; dur: number; speed: number; peak: number } | null {
     const t = c.team;
     const d: 0 | 1 = t === 0 ? 1 : 0;
-    const crea = this.e(c, 'creativity');
+    const crea = this.e(c, kind === 'through' ? 'vision' : kind === 'cross' ? 'crossing' : 'passing');
     const lofted = kind === 'long' || kind === 'cross';
     const speed = lofted ? SPATIAL.loftSpeed : SPATIAL.passSpeed + 0.25 * crea;
     let dist = hyp(m.x - c.x, m.y - c.y);
@@ -1106,11 +1109,11 @@ export class SpatialMatch {
       const opp = this.nearest(this.teamBodies(d), x, y);
       if (opp) {
         // The passer knows a long ball can drift toward the defender.
-        const reach = this.topSpeed(opp) * dur * 0.85 + 1.5 + this.loftError(c, dist);
+        const reach = this.topSpeed(opp) * dur * 0.85 + 1.5 + this.loftError(c, dist, kind === 'cross');
         const od = hyp(opp.x - x, opp.y - y);
         if (od < reach) {
-          const A = 0.5 * this.e(m, 'attacking') + 0.5 * this.e(m, 'physical');
-          const D = 0.5 * this.e(opp, this.isGk(opp) ? 'goalkeeping' : 'defending') + 0.5 * this.e(opp, 'physical');
+          const A = 0.6 * this.e(m, 'heading') + 0.4 * this.e(m, 'strength');
+          const D = this.isGk(opp) ? 0.5 * this.e(opp, 'goalkeeping') + 0.5 * this.e(opp, 'physical') : 0.4 * this.e(opp, 'heading') + 0.3 * this.e(opp, 'marking') + 0.3 * this.e(opp, 'strength');
           const closeness = clamp(1 - od / reach, 0, 1);
           p *= 1 - closeness * (1 - sig((A - D) * 0.22) * 0.9) - (kind === 'cross' ? 0.18 : 0.05);
         }
@@ -1129,8 +1132,8 @@ export class SpatialMatch {
   }
 
   /** Typical landing error (m) of a lofted ball over this distance. */
-  private loftError(c: Body, dist: number): number {
-    return dist * 0.07 * (1.35 - this.e(c, 'creativity') / 20);
+  private loftError(c: Body, dist: number, cross = false): number {
+    return dist * 0.07 * (1.35 - this.e(c, cross ? 'crossing' : 'passing') / 20);
   }
 
   private interceptChance(c: Body, x: number, y: number, dur: number, o: Body): number {
@@ -1146,7 +1149,7 @@ export class SpatialMatch {
     const tb = s * dur;
     const reach = Math.max(0, perp - (this.isGk(o) ? 1.6 : 1.0)) / (this.topSpeed(o) * 0.85) + SPATIAL.reachReact;
     const margin = reach - tb;
-    const skill = this.isGk(o) ? 0.8 + this.e(o, 'goalkeeping') / 60 : 0.75 + 0.25 * (this.e(o, 'defending') / 14);
+    const skill = this.isGk(o) ? 0.8 + this.e(o, 'goalkeeping') / 60 : 0.75 + 0.25 * (this.e(o, 'anticipation') / 14);
     return (SPATIAL.interceptMax / (1 + Math.exp(margin * SPATIAL.interceptSharp))) * skill;
   }
 
@@ -1176,7 +1179,7 @@ export class SpatialMatch {
     let dur = plan.dur;
     let cut = false;
     if (lofted) {
-      const overhit = 0.03 + hyp(plan.x - c.x, plan.y - c.y) * 0.0005 * (1.35 - this.e(c, 'creativity') / 20);
+      const overhit = 0.03 + hyp(plan.x - c.x, plan.y - c.y) * 0.0005 * (1.35 - this.e(c, kind === 'cross' ? 'crossing' : 'passing') / 20);
       if (this.rng.chance(overhit)) {
         const r = this.outOfPlayFrom(t, plan.x, plan.y, kind === 'cross');
         x1 = r.x;
@@ -1185,7 +1188,7 @@ export class SpatialMatch {
       } else {
         // A ball in the air is harder to place: it lands off target by more the
         // longer it is, less for a good passer, and the receiver has to get there.
-        const err = this.loftError(c, hyp(plan.x - c.x, plan.y - c.y));
+        const err = this.loftError(c, hyp(plan.x - c.x, plan.y - c.y), kind === 'cross');
         x1 = clamp(plan.x + this.rng.normal() * err, 1, W - 1);
         y1 = clamp(plan.y + this.rng.normal() * err, 1, H - 1);
         res = this.aerialRes(c, m, x1, y1, plan.dur, kind === 'cross' ? 1 : 0.6);
@@ -1196,7 +1199,7 @@ export class SpatialMatch {
       const opps = this.teamBodies(d)
         .map((o) => ({ o, s: this.projS(c, plan.x, plan.y, o) }))
         .sort((a, b) => a.s - b.s);
-      const accuracy = 1 - hyp(plan.x - c.x, plan.y - c.y) * SPATIAL.passErrPerM * (1.35 - this.e(c, 'creativity') / 20) * (kind === 'through' ? 1.4 : 1);
+      const accuracy = 1 - hyp(plan.x - c.x, plan.y - c.y) * SPATIAL.passErrPerM * (1.35 - this.e(c, kind === 'through' ? 'vision' : 'passing') / 20) * (kind === 'through' ? 1.4 : 1);
       if (!this.rng.chance(accuracy)) {
         // Misplaced: either out of play, or to the nearest opponent near the target.
         const opp = this.nearest(this.teamBodies(d), plan.x, plan.y);
@@ -1272,8 +1275,8 @@ export class SpatialMatch {
     // A ball dropping behind the defence: the keeper can come out and sweep.
     if (gk && dx >= 13 && dx < 26 && hyp(gk.x - x, gk.y - y) < reachOf(gk) * this.dm(gk).rush) defs.push(gk);
     const best = (list: Body[], f: (b: Body) => number) => list.reduce<Body | null>((a, b) => (!a || f(b) > f(a) ? b : a), null);
-    const aScore = (b: Body) => (0.5 * this.e(b, 'attacking') + 0.5 * this.e(b, 'physical')) * (1 - hyp(b.x - x, b.y - y) / (reachOf(b) * 2.2));
-    const dScore = (b: Body) => (0.5 * this.e(b, this.isGk(b) ? 'goalkeeping' : 'defending') + 0.5 * this.e(b, 'physical')) * (1 - hyp(b.x - x, b.y - y) / (reachOf(b) * 2.2));
+    const aScore = (b: Body) => (0.6 * this.e(b, 'heading') + 0.4 * this.e(b, 'strength')) * (1 - hyp(b.x - x, b.y - y) / (reachOf(b) * 2.2));
+    const dScore = (b: Body) => (this.isGk(b) ? 0.5 * this.e(b, 'goalkeeping') + 0.5 * this.e(b, 'physical') : 0.4 * this.e(b, 'heading') + 0.3 * this.e(b, 'marking') + 0.3 * this.e(b, 'strength')) * (1 - hyp(b.x - x, b.y - y) / (reachOf(b) * 2.2));
     const A = best(atts, aScore);
     const D = best(defs, dScore);
     if (!D) return A ? { type: 'aerial', by: A, attackWon: true } : { type: 'loose' };
@@ -1387,7 +1390,9 @@ export class SpatialMatch {
     let xg = opts.penalty ? 0.78 : this.shotXg(s, !!opts.header) * (opts.freekick ? 0.6 : 1);
     xg = Math.round(clamp(xg, 0.01, 0.85) * 100) / 100;
     const gk = this.gkOf(d);
-    const finish = this.e(s, 'attacking');
+    const far = hyp(fx(t, s.x) - W, fy(t, s.y) - H / 2) > 18;
+    const skillAttr = opts.header ? 'heading' : far && !opts.penalty ? 'longShots' : 'finishing';
+    const finish = 0.75 * this.e(s, skillAttr) + 0.25 * this.e(s, 'composure');
     const keeper = gk ? this.e(gk, 'goalkeeping') : 4;
     const slope = opts.penalty ? 0.5 : 1;
     const pGoal = clamp(xg * (1 + SPATIAL.finishSlope * slope * (finish - 12)) * (1 - SPATIAL.keeperSlope * slope * (keeper - 12)), 0.005, 0.95);
@@ -1427,7 +1432,7 @@ export class SpatialMatch {
     }
     if (outcome === 'goal') x1 = fx(t, W + 1.2);
     if (outcome === 'saved' && gk) x1 = fx(t, W - 0.8);
-    const speed = opts.header ? 13 : 23 + 0.3 * this.e(s, 'attacking');
+    const speed = opts.header ? 13 : 23 + 0.3 * this.e(s, 'longShots');
     const dur = hyp(x1 - this.ball.x, y1 - this.ball.y) / speed + 0.05;
     if (gk && outcome === 'saved') gk.task = { x: x1, y: y1 };
 
@@ -1505,9 +1510,9 @@ export class SpatialMatch {
     // Cover: a team-mate close behind the defender means beating him is not enough.
     let cover = 0;
     for (const o of this.teamBodies(def.team)) if (o !== def && !this.isGk(o) && hyp(o.x - att.x, o.y - att.y) < 5) cover++;
-    const D = 0.55 * this.e(def, this.isGk(def) ? 'goalkeeping' : 'defending') + 0.25 * this.e(def, 'physical') + 0.2 * this.e(def, 'mental') + 1.2 * Math.min(2, cover);
-    const A = 0.5 * this.e(att, 'creativity') + 0.3 * this.e(att, 'physical') + 0.2 * this.e(att, 'attacking');
-    const pFoul = SPATIAL.foulPerChallenge * (1 + (12 - def.player.attrs.mental) / 25) * (inBox(fx(att.team, att.x), fy(att.team, att.y)) ? 0.25 : 1);
+    const D = 0.55 * this.e(def, this.isGk(def) ? 'goalkeeping' : 'tackling') + 0.25 * this.e(def, 'acceleration') + 0.2 * this.e(def, 'marking') + 1.2 * Math.min(2, cover);
+    const A = 0.5 * this.e(att, 'dribbling') + 0.3 * this.e(att, 'acceleration') + 0.2 * this.e(att, 'firstTouch');
+    const pFoul = SPATIAL.foulPerChallenge * (1 + (raw(def.player, 'aggression') - 10) / 30 + (12 - raw(def.player, 'composure')) / 40) * (inBox(fx(att.team, att.x), fy(att.team, att.y)) ? 0.25 : 1);
     const pBeat = sig((A - D) * 0.18 - SPATIAL.tackleBias) * (1 - pFoul);
     return { pBeat, pFoul };
   }
@@ -1667,9 +1672,9 @@ export class SpatialMatch {
       case 'goalkick':
         return this.gkOf(team) ?? list[0];
       case 'penalty':
-        return list.find((b) => b.id === sheet.penaltyTaker) ?? [...outfield].sort((a, b) => b.player.attrs.attacking - a.player.attrs.attacking)[0];
+        return list.find((b) => b.id === sheet.penaltyTaker) ?? [...outfield].sort((a, b) => raw(b.player, 'finishing') + raw(b.player, 'composure') - raw(a.player, 'finishing') - raw(a.player, 'composure'))[0];
       case 'corner':
-        return list.find((b) => b.id === sheet.setPieceTaker) ?? [...outfield].sort((a, b) => b.player.attrs.creativity - a.player.attrs.creativity)[0];
+        return list.find((b) => b.id === sheet.setPieceTaker) ?? [...outfield].sort((a, b) => raw(b.player, 'crossing') - raw(a.player, 'crossing'))[0];
       case 'freekick':
         if (fx(team, x) > 70) return list.find((b) => b.id === sheet.setPieceTaker) ?? this.nearest(outfield, x, y);
         if (fx(team, x) < 20) return this.gkOf(team) ?? this.nearest(outfield, x, y);
@@ -1698,7 +1703,7 @@ export class SpatialMatch {
         return this.shoot(tk, { penalty: true });
       case 'corner': {
         const targets = this.teamBodies(t).filter((b) => b !== tk && inBox(fx(t, b.x), fy(t, b.y)));
-        const m = targets.length ? this.rng.weighted(targets, (b) => (0.5 * this.e(b, 'attacking') + 0.5 * this.e(b, 'physical')) ** 2) : null;
+        const m = targets.length ? this.rng.weighted(targets, (b) => (0.6 * this.e(b, 'heading') + 0.4 * this.e(b, 'strength')) ** 2) : null;
         const lx = m ? m.x : fx(t, W - 8);
         const ly = m ? m.y : H / 2;
         const dur = hyp(lx - r.x, ly - r.y) / 20 + 0.4;
@@ -1881,7 +1886,7 @@ export class SpatialMatch {
         const breakW = ({ ST: 1, LW: 0.85, RW: 0.85, AM: 0.5, CM: 0.15 } as Record<string, number>)[role] ?? 0;
         const bx = fx(t, b.x);
         if (breakW > 0 && bx > rx - 12 && off - bx < 30) {
-          const pace = this.e(b, 'physical') / 14;
+          const pace = this.e(b, 'pace') / 14;
           const rate = 1.4 * breakW * this.dm(b).runs * ment.counter * pace * Math.min(1.5, (space - 22) / 20 + 0.4);
           if (this.rng.chance(rate * DT)) {
             const by = fy(t, b.y);
@@ -1893,7 +1898,7 @@ export class SpatialMatch {
         const roleW = { ST: 1, LW: 0.8, RW: 0.8, AM: 0.55, CM: 0.2, LB: 0, RB: 0, DM: 0.03, CB: 0, GK: 0 }[role] ?? 0;
         const overlap = (role === 'LB' || role === 'RB') && rx > 50 && Math.sign(fy(t, b.y) - H / 2) === Math.sign(ry - H / 2) && Math.abs(ry - H / 2) > 14;
         const w = overlap ? 0.6 * this.dm(b).overlap : roleW * this.dm(b).runs;
-        const rate = 0.2 * w * (this.e(b, 'attacking') / 14) * ment.runs * (tac.tempo === 'fast' ? 1.2 : 1);
+        const rate = 0.2 * w * (this.e(b, 'offTheBall') / 14) * ment.runs * (tac.tempo === 'fast' ? 1.2 : 1);
         if (w > 0 && this.rng.chance(rate * DT)) {
           const by = fy(t, b.y);
           const yr = overlap ? by : by + (H / 2 - by) * 0.3 + (this.rng.next() - 0.5) * 8;
@@ -2004,7 +2009,7 @@ export class SpatialMatch {
       const p1 = sorted[0];
       const dist = hyp(p1.x - ref.x, p1.y - ref.y);
       // Just lost it: the nearest man needs a moment to react before he can press.
-      const switching = this.t - this.lostAt[d] < 0.3 + 0.6 * (1 - this.e(p1, 'mental') / 20);
+      const switching = this.t - this.lostAt[d] < 0.3 + 0.6 * (1 - this.e(p1, 'anticipation') / 20);
       const ptrig = switching ? 0 : trig * this.dm(p1).press;
       const g = goalSide(ref.x, ref.y, zoneOk && dist < ptrig ? 1.7 : 5);
       p1.tx = g.x;
@@ -2042,7 +2047,7 @@ export class SpatialMatch {
       let tgt: Body | null = null;
       let bd = b.st.slot!.line === 'DEF' ? 13 : 10;
       // A defender reads a run only after a moment; sharper minds read it sooner.
-      const lag = 0.2 + 0.6 * (1 - this.e(b, 'mental') / 20);
+      const lag = 0.2 + 0.6 * (1 - this.e(b, 'marking') / 20);
       const seen = (a: Body) => !!a.run && (a.run.overlap || (a.run.phase === 'go' && this.t - a.run.switchAt > lag));
       for (const a of attackers) {
         if (taken.has(a)) continue;
@@ -2078,7 +2083,7 @@ export class SpatialMatch {
     }
     if (r.kind === 'corner' || (r.kind === 'freekick' && fx(t, r.x) > 72 && !r.direct)) {
       const att = this.teamBodies(t).filter((b) => b !== r.taker && !this.isGk(b));
-      const headers = [...att].sort((a, b) => b.player.attrs.physical + b.player.attrs.attacking - (a.player.attrs.physical + a.player.attrs.attacking));
+      const headers = [...att].sort((a, b) => raw(b.player, 'heading') + raw(b.player, 'strength') - raw(a.player, 'heading') - raw(a.player, 'strength'));
       const spots = [
         { x: W - 5, y: H / 2 - 3 },
         { x: W - 8, y: H / 2 + 2 },
@@ -2093,7 +2098,7 @@ export class SpatialMatch {
         if (i < 4) inBoxAtt.push(b);
       });
       const defs = this.teamBodies(d).filter((b) => !this.isGk(b));
-      const markers = [...defs].sort((a, b) => b.player.attrs.defending - a.player.attrs.defending);
+      const markers = [...defs].sort((a, b) => raw(b.player, 'marking') - raw(a.player, 'marking'));
       inBoxAtt.forEach((a, i) => {
         const m = markers[i];
         if (!m) return;
@@ -2183,7 +2188,7 @@ export class SpatialMatch {
       }
       const wvx = d > 0 ? (dx / d) * want : 0;
       const wvy = d > 0 ? (dy / d) * want : 0;
-      const acc = (3.2 + 0.12 * b.player.attrs.physical) * DT;
+      const acc = (3.2 + 0.12 * raw(b.player, 'acceleration')) * DT;
       let ax = wvx - b.vx;
       let ay = wvy - b.vy;
       const am = hyp(ax, ay);
