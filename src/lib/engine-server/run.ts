@@ -7,7 +7,7 @@ import type { Match } from '../engine/engine.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 /** Bump when engine changes would change results for the same seed. */
-export const ENGINE_VERSION = 'spatial-0.8';
+export const ENGINE_VERSION = 'spatial-0.9';
 
 /**
  * Older versions whose stored matches still replay identically. 0.6 reworked
