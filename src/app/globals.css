@@ -377,3 +377,38 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 @media (max-width: 820px) { .lineups { grid-template-columns: 1fr; } .match-feed { align-self: start; height: 420px; } }
 .seg button:disabled { cursor: default; opacity: .75; }
 .seg button[aria-pressed="true"]:disabled { opacity: 1; }
+
+/* ---------- game room: setup bar / season bar, managers column, sheets ---------- */
+.room { display: flex; flex-wrap: wrap; align-items: stretch; min-height: calc(100vh - 64px); }
+.room-main { flex: 999 1 640px; min-width: 0; }
+.rail { flex: 1 1 260px; max-width: 300px; min-width: 0; background: var(--card); border-right: 2px solid var(--ink); }
+.rail-row { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 2px solid var(--ground-2); }
+.rail-row.me, .rail-item.me { background: #f2e2c8; }
+.rail-item { border-bottom: 2px solid var(--ground-2); }
+.rail-item.on { background: var(--ink); color: var(--ground); }
+.rail-extra { display: flex; flex-direction: column; gap: 7px; padding: 0 16px 12px 40px; }
+.rail-open { width: 48px; height: 48px; border: 2px dashed var(--ink-2); border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.steps { display: flex; margin: 0 auto; }
+.steps button { display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 14px; border: 0; border-bottom: 4px solid transparent; background: none; color: var(--ink-2); font-weight: 700; font-size: 14px; cursor: default; }
+.steps button .n { width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 2px; font-family: var(--mono); font-size: 12px; border: 2px solid var(--ink-2); }
+.steps button[data-done='true'] { color: var(--muted); }
+.steps button[data-done='true'] .n { background: var(--ground); color: var(--ink); border-color: var(--ground); }
+.steps button[aria-current='step'] { color: var(--ground); border-bottom-color: var(--red); }
+.steps button[aria-current='step'] .n { background: var(--red); color: var(--on-red); border-color: var(--red); }
+.bar-chip { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; border: 2px solid var(--ink-2); border-radius: 4px; }
+.icon-btn { width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 2px solid var(--ink-2); border-radius: 4px; color: var(--ground); cursor: pointer; }
+.room-menu { position: absolute; right: 24px; top: 62px; z-index: 40; width: 220px; background: var(--card); border: 2px solid var(--ink); border-radius: 4px; box-shadow: 4px 4px 0 var(--ink); display: flex; flex-direction: column; }
+.room-menu button, .room-menu a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 16px; background: none; border: 0; border-bottom: 2px solid var(--ground-2); font: inherit; font-weight: 700; color: var(--ink); cursor: pointer; text-decoration: none; text-align: left; }
+.room-menu > :last-child { border-bottom: 0; }
+.sheet-scrim { position: fixed; inset: 0; z-index: 60; background: rgba(34, 32, 28, .55); display: flex; justify-content: flex-end; }
+.sheet { width: 100%; max-width: var(--sheet-w, 520px); height: 100%; overflow-y: auto; background: var(--ground); border-left: 2px solid var(--ink); }
+.sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px; background: var(--ink); color: var(--ground); }
+.fmt-pick { display: flex; flex-direction: column; gap: 6px; padding: 14px; text-align: left; background: var(--card); border: 2px solid var(--ink); border-radius: 4px; cursor: pointer; font: inherit; color: var(--ink); }
+.fmt-pick[aria-checked='true'] { outline: 3px solid var(--red); outline-offset: -1px; box-shadow: 4px 4px 0 var(--red); }
+.fmt-pick:disabled { cursor: default; }
+@media (max-width: 900px) {
+  .rail { max-width: none; flex-basis: 100%; border-right: 0; border-bottom: 2px solid var(--ink); }
+  .steps { margin: 0; }
+}
+.lobby-name { display: block; width: 100%; margin-top: 6px; padding: 2px 6px; font-size: 44px; line-height: 1.1; background: transparent; border: 2px dashed transparent; border-radius: 4px; color: var(--ink); }
+.lobby-name:hover, .lobby-name:focus { border-color: var(--ink-2); background: var(--card); outline: none; }
