@@ -68,9 +68,52 @@ function Section({ label, onShuffle, children }: { label: string; onShuffle: () 
   );
 }
 
+interface SavedClub { name: string; short: string; nick: string; ground: string; est: string; look: ClubLook; game: string }
+const SAVED: SavedClub[] = [
+  { name: 'Port Rovers', short: 'POR', nick: 'The Gulls', ground: 'Harbour Park', est: '1898', game: 'DRAF-TLE game #1', look: DEFAULT_LOOK },
+  { name: 'Red Furnace', short: 'RFC', nick: 'The Smiths', ground: 'The Furnace', est: '1874', game: 'Friends league', look: {
+    shape: 'round', pattern: 'quarters', emblem: 'crown', cc1: '#C42E24', cc2: '#22201C', cc3: '#E9A426',
+    home: { style: 'halves', c1: '#C42E24', c2: '#22201C', shorts: '#22201C' }, away: { style: 'hoops', c1: '#E9A426', c2: '#22201C', shorts: '#22201C' }, pitch: 'checks' } },
+  { name: 'North Albion', short: 'NOA', nick: 'The Owls', ground: 'Kingsmeadow', est: '1902', game: 'Office cup', look: {
+    shape: 'diamond', pattern: 'stripes', emblem: 'tree', cc1: '#13563B', cc2: '#F6EEDC', cc3: '#F6EEDC',
+    home: { style: 'pinstripe', c1: '#13563B', c2: '#F6EEDC', shorts: '#22201C' }, away: { style: 'band', c1: '#22201C', c2: '#3FA34D', shorts: '#22201C' }, pitch: 'bands' } },
+];
+
+function SavedClubs({ on, use }: { on: number | null; use: (i: number) => void }) {
+  return (
+    <div className="field">
+      <span className="lbl">Your clubs</span>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 12 }}>
+        {SAVED.map((c, i) => (
+          <div key={c.name} className="panel" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, ...(on === i ? { outline: '3px solid var(--red)', outlineOffset: -1, boxShadow: '4px 4px 0 var(--red)' } : { boxShadow: '4px 4px 0 var(--ink)' }) }}>
+            <div style={{ width: 64, height: 64, flexShrink: 0, border: '2px solid var(--ink)', borderRadius: 4, background: pitchBg(c.look.pitch, 8), display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <PixelGrid grid={crestGrid(c.look)} px={2} />
+            </div>
+            <div className="stack" style={{ gap: 6, flex: 1, minWidth: 0 }}>
+              <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                <span className="px" style={{ fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name}</span>
+                {i === 0 && <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>Last</span>}
+              </span>
+              <span className="row" style={{ gap: 4, flexWrap: 'nowrap', minWidth: 0 }}>
+                <PixelGrid grid={shirtGrid(c.look.home)} px={1} />
+                <PixelGrid grid={shirtGrid(c.look.away)} px={1} />
+                <span className="lbl" style={{ marginLeft: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.game}</span>
+              </span>
+            </div>
+            <button type="button" className={on === i ? 'btn small dark' : 'btn small'} onClick={() => use(i)} aria-pressed={on === i}>
+              <Icon name={on === i ? 'check' : 'arrow'} size={12} /> {on === i ? 'Using' : 'Use'}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const NoneMark = () => <Icon name="x" size={20} color="var(--ground-3)" />;
 
 export function ClubEditor({ gameName }: { gameName: string }) {
+  const [used, setUsed] = useState<number | null>(0);
   const [name, setName] = useState('Port Rovers');
   const [short, setShort] = useState('POR');
   const [nick, setNick] = useState('The Gulls');
@@ -81,12 +124,15 @@ export function ClubEditor({ gameName }: { gameName: string }) {
   const set = <K extends keyof ClubLook>(k: K) => (v: ClubLook[K]) => setL((s) => ({ ...s, [k]: v }));
   const kit = l[side];
   const setKit = (patch: Partial<Kit>) => setL((s) => ({ ...s, [side]: { ...s[side], ...patch } }));
+  const useSaved = (i: number) => { const c = SAVED[i]; setUsed(i); setName(c.name); setShort(c.short); setNick(c.nick); setGround(c.ground); setEst(c.est); setL(c.look); };
   const shuffleNames = () => { const w = pick(WORDS), n = pick(NOUNS); setName(`${w} ${n}`); setShort((w.slice(0, 2) + n[0]).toUpperCase()); setNick(pick(NICKS)); };
   const shuffleCrest = () => setL((s) => ({ ...s, ...randCrest() }));
   const shuffleKits = () => setL((s) => ({ ...s, home: randKit(), away: randKit() }));
   const shuffleGround = () => { setGround(pick(GROUNDS)); setEst(String(1860 + Math.floor(Math.random() * 60))); setL((s) => ({ ...s, pitch: pick(PITCHES)[0] })); };
 
   return (
+    <div className="stack" style={{ gap: 28 }}>
+    <SavedClubs on={used} use={useSaved} />
     <div className="mgr">
       <div className="mgr-side">
         <div className="panel shadow" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -183,6 +229,7 @@ export function ClubEditor({ gameName }: { gameName: string }) {
           <button type="button" className="btn primary large"><Icon name="check" size={16} /> Create game</button>
         </div>
       </div>
+    </div>
     </div>
   );
 }
