@@ -163,4 +163,5 @@ export interface PlayerMatchState {
   minutesOn: number; // minute he came on (0 for starters)
   minutesOff: number | null; // minute he went off
   appeared: boolean;
+  talk?: number; // confidence from the half-time team talk (fades like the team's)
 }

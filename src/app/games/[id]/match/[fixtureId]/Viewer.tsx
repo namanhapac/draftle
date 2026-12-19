@@ -47,16 +47,19 @@ export function Viewer({ gameId, fixtureId, userId }: { gameId: string; fixtureI
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [myName, setMyName] = useState<string | null>(null);
+  const [talksOn, setTalksOn] = useState(true);
   const offset = useServerOffset();
 
   const load = useCallback(async () => {
     const { data: f } = await supabase.from('fixtures').select(FIXTURE_COLUMNS).eq('id', fixtureId).maybeSingle();
     if (!f) return setErr('Match not found, or you are not in this game.');
     setFixture(f as Fixture);
-    const [{ data: cs }, { data: lv }] = await Promise.all([
+    const [{ data: cs }, { data: lv }, { data: g }] = await Promise.all([
       supabase.from('clubs').select(CLUB_COLUMNS).in('id', [f.home_club_id, f.away_club_id]),
       supabase.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', fixtureId).maybeSingle(),
+      supabase.from('games').select('team_talks').eq('id', gameId).maybeSingle(),
     ]);
+    setTalksOn(g?.team_talks !== false);
     const h = cs?.find((c) => c.id === f.home_club_id);
     const a = cs?.find((c) => c.id === f.away_club_id);
     if (h && a) setClubs([h as Club, a as Club]);
@@ -113,7 +116,7 @@ export function Viewer({ gameId, fixtureId, userId }: { gameId: string; fixtureI
   const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
 
   if (inPlay && live?.seed != null) {
-    return <>{appbar}<LiveMatch live={live} clubs={clubs} fixture={fixture} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} /></>;
+    return <>{appbar}<LiveMatch live={live} clubs={clubs} fixture={fixture} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} /></>;
   }
 
   if (fixture.status !== 'played') {
@@ -155,8 +158,8 @@ function Replay({ row, clubs, fixture, atEnd, watchers }: { row: MatchRow; clubs
 }
 
 /** The match as it happens: same moment on every screen. */
-function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, actionErr }: {
-  live: LiveRow; clubs: [Club, Club]; fixture: Fixture; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
+function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, actionErr, talksOn }: {
+  talksOn: boolean; live: LiveRow; clubs: [Club, Club]; fixture: Fixture; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
   act: (a: string, extra?: Record<string, unknown>, quiet?: boolean) => Promise<boolean>; busy: boolean; actionErr: string | null;
 }) {
   const second = live.phase === 'second_half';
@@ -206,7 +209,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
         vt, countdown, speed: live.speed, halftime: live.phase === 'halftime',
         onSpeed: mySide ? (s) => act('speed', { speed: s, vt }, true) : undefined,
         panel: live.phase === 'halftime'
-          ? <Halftime ht={sims.ht} live={live} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
+          ? <Halftime ht={sims.ht} live={live} talksOn={talksOn} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
           : null,
       }} />
   );
