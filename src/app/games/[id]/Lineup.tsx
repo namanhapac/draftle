@@ -8,7 +8,10 @@ import type { Club, SquadPlayer } from './types';
 // The Set lineup page: the lineup editor plus saving to your club row. The
 // match runner reads formation, XI, roles and instructions at kickoff.
 
-export function Lineup({ club, squad, onSaved, readOnly, header }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode }) {
+/** Ready-up for the next match from the lineup page: 'can' shows Save and ready, 'waiting' means you are ready already. */
+export interface ReadyUp { state: 'can' | 'waiting' | 'blocked'; go: () => Promise<void>; open: () => void }
+
+export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode; ready?: ReadyUp }) {
   const supabase = useMemo(() => createClient(), []);
   const [value, setValue] = useState<LineupValue>(() =>
     normalizeLineup(squad, { formation: club.formation, xi: club.starting_xi, roles: club.xi_roles ?? [], mentality: club.mentality, tactics: club.tactics ?? {} }),
@@ -18,7 +21,7 @@ export function Lineup({ club, squad, onSaved, readOnly, header }: { club: Club;
   const [msg, setMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  async function save() {
+  async function save(): Promise<boolean> {
     setSaving(true);
     const onPitch = new Set(value.xi);
     const bench = [...squad]
@@ -33,6 +36,11 @@ export function Lineup({ club, squad, onSaved, readOnly, header }: { club: Club;
     setSaving(false);
     setMsg(error ? error.message : null);
     if (!error) { setDirty(false); onSaved(); }
+    return !error;
+  }
+  async function saveAndReady() {
+    if (dirty && !(await save())) return;
+    await ready?.go();
   }
 
   return (
@@ -47,9 +55,24 @@ export function Lineup({ club, squad, onSaved, readOnly, header }: { club: Club;
         {!readOnly && (
           <div className="row" style={{ gap: 12 }}>
             {msg && <span className="err">{msg}</span>}
-            <button className="btn primary large" disabled={!dirty || saving} onClick={save}>
-              <Icon name="check" /> {dirty ? 'Save lineup' : 'Lineup saved'}
-            </button>
+            {ready ? (
+              <>
+                <button className={dirty ? 'btn large' : 'btn large'} disabled={!dirty || saving} onClick={save}>
+                  <Icon name="check" /> {dirty ? 'Save lineup' : 'Lineup saved'}
+                </button>
+                {ready.state === 'waiting' ? (
+                  <button className="btn dark large" onClick={ready.open}><Icon name="clock" /> Ready · waiting</button>
+                ) : (
+                  <button className="btn primary large" disabled={saving || ready.state === 'blocked' || value.xi.length !== 11} onClick={saveAndReady}>
+                    <Icon name="ball" /> {dirty ? 'Save lineup and ready' : 'Ready up'}
+                  </button>
+                )}
+              </>
+            ) : (
+              <button className="btn primary large" disabled={!dirty || saving} onClick={save}>
+                <Icon name="check" /> {dirty ? 'Save lineup' : 'Lineup saved'}
+              </button>
+            )}
           </div>
         )}
       </div>

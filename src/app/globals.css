@@ -486,3 +486,30 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 .talk-text { flex: 1; min-width: 0; font-weight: 600; line-height: 1.3; }
 .talk-room { display: flex; flex-direction: column; gap: 10px; padding: 16px; min-height: 160px; }
 .talk-players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; border-top: 1px solid var(--ink-2); padding-top: 10px; }
+/* New game: format cards, settings, seats */
+.fmt-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.fmt-card { display: flex; flex-direction: column; gap: 12px; padding: 14px; text-align: left; background: #FFF7E8; border: 2px solid var(--ink); border-radius: 4px; cursor: pointer; font: inherit; color: var(--ink); min-width: 0; }
+.fmt-card[aria-checked='true'] { background: var(--card); outline: 3px solid var(--red); outline-offset: -1px; box-shadow: 4px 4px 0 var(--red); }
+.fmt-art { height: 150px; border: 2px solid var(--ink); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.fmt-chk { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 2px solid #B9AD95; border-radius: 2px; flex: none; }
+.fmt-card[aria-checked='true'] .fmt-chk { border-color: var(--red); }
+.fmt-fact { background: var(--ground); color: var(--ink); border: 2px solid var(--ink); }
+.ng-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+.ng-settings { border: 2px solid var(--ink); border-radius: 4px; background: #FFF7E8; min-width: 0; }
+.ng-settings-head { padding: 12px 18px; background: var(--ink); color: var(--card); font-size: 22px; }
+.ng-set { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 16px; padding: 12px 0; border-bottom: 2px solid #DCCBA6; }
+.ng-set:last-child { border-bottom: 0; }
+.ng-set-k { font-weight: 700; }
+.ng-opp { flex: 1; display: flex; align-items: center; gap: 14px; padding: 14px; border: 2px solid var(--ink); border-radius: 4px; background: #FFF7E8; cursor: pointer; font: inherit; color: var(--ink); }
+.ng-opp[aria-pressed='true'] { background: var(--ink); color: var(--card); }
+.pg-seats { border: 2px solid var(--ink); border-radius: 4px; padding: 16px; display: flex; flex-direction: column; gap: 14px; background: repeating-linear-gradient(90deg, var(--pitch) 0 30px, #186444 30px 60px); box-shadow: 4px 4px 0 var(--ink); }
+.pg-seat { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 2px dashed var(--card); border-radius: 4px; color: var(--card); }
+.pg-seat.on { border-style: solid; border-color: var(--ink); background: var(--card); color: var(--ink); }
+.ng-dot { width: 22px; height: 22px; border-radius: 2px; border: 2px solid var(--ink); flex: none; }
+.ng-side { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ng-face { width: 64px; height: 76px; border: 2px solid var(--ink); border-radius: 4px; display: flex; align-items: center; justify-content: center; }
+@keyframes ng-blink { 50% { opacity: .2; } }
+.blink { animation: ng-blink 1s steps(1) infinite; }
+@media (max-width: 900px) {
+  .fmt-cards, .ng-grid { grid-template-columns: 1fr; }
+}
