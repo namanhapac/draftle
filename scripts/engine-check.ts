@@ -1,0 +1,211 @@
+// Engine check: measures the match engine, never tunes it.
+//
+// 1. Tactic matchups: the same squad plays itself, one side changing a single
+//    setting. With identical players, no setting should win most of its games
+//    against the default; each should have a cost somewhere.
+// 2. Real-world ranges: a league of drafted-style squads with mixed tactics,
+//    compared with what top-flight football looks like. A number outside its
+//    range points at a cause in the engine to fix. Nothing here feeds back
+//    into the engine.
+//
+// Usage: node --experimental-strip-types scripts/engine-check.ts [matchesPerMatchup] [leagueRounds]
+//   e.g. node --experimental-strip-types scripts/engine-check.ts 24 2
+// Runs on all CPU cores.
+
+import { readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { simulate } from '../src/lib/engine-server/run.ts';
+import { buildSheet, type ClubRow, type FootballerRow } from '../src/lib/engine-server/sheet.ts';
+import type { TeamSheet } from '../src/lib/engine/types.ts';
+
+interface PoolRow extends FootballerRow { overall: number }
+
+function loadPool(): PoolRow[] {
+  const sql = readFileSync(new URL('../supabase/migrations/20261217100000_real_players.sql', import.meta.url), 'utf8');
+  const out: PoolRow[] = [];
+  const re = /^\('((?:[^']|'')*)', '((?:[^']|'')*)', '((?:[^']|'')*)', '((?:[^']|'')*)', [^\n]*?array\[([^\]]*)\]::text\[\], '([^']*)'::jsonb, [-\d.]+, '((?:[^']|'')*)'::jsonb, (\d+), (\d+),/gm;
+  for (const m of sql.matchAll(re)) {
+    out.push({
+      id: m[1], name: m[2].replace(/''/g, "'"), short_name: m[3].replace(/''/g, "'"), nation: m[4],
+      roles: m[5].split(',').map((s) => s.trim().replace(/'/g, '')),
+      attrs: JSON.parse(m[6]), form: 0, splits: null, spells: JSON.parse(m[7].replace(/''/g, "'")),
+      kit_number: null, overall: Number(m[9]),
+    });
+  }
+  if (out.length < 2000) throw new Error(`parsed only ${out.length} players`);
+  return out;
+}
+
+const NEED = ['GK', 'GK', 'LB', 'RB', 'CB', 'CB', 'CB', 'DM', 'CM', 'CM', 'CM', 'LW', 'RW', 'ST', 'ST', 'LB', 'RB', 'AM'];
+function squadsInBands(pool: PoolRow[], bands: [number, number][]): PoolRow[][] {
+  const used = new Set<string>();
+  return bands.map(([lo, hi], k) => {
+    const out: PoolRow[] = [];
+    for (const role of NEED) {
+      const cands = pool
+        .filter((p) => p.overall <= hi && !used.has(p.id) && (role === 'GK' ? p.roles[0] === 'GK' : p.roles.includes(role) && p.roles[0] !== 'GK'))
+        .sort((a, b) => b.overall - a.overall);
+      const inBand = cands.filter((p) => p.overall >= lo);
+      const p = inBand.length ? inBand[k % Math.min(3, inBand.length)] : cands[0];
+      if (!p) throw new Error(`no ${role} in ${lo}-${hi}`);
+      used.add(p.id);
+      out.push(p);
+    }
+    return out;
+  });
+}
+
+type Setup = { mentality?: string; tactics?: Record<string, string>; formation?: string };
+const club = (name: string, s: Setup): ClubRow => ({ id: name, name, short_code: name.slice(0, 3).toUpperCase(), formation: s.formation ?? '4-3-3', starting_xi: [], bench: [], mentality: s.mentality ?? 'balanced', tactics: s.tactics ?? {} });
+
+/** Same squad under another name, so it can play itself. */
+function twin(sheet: TeamSheet, tag: string): TeamSheet {
+  const r = (id: string) => `${id}~${tag}`;
+  return { ...sheet, name: sheet.name + tag, short: tag, players: sheet.players.map((p) => ({ ...p, id: r(p.id) })), startingXI: sheet.startingXI.map(r), bench: sheet.bench.map(r) };
+}
+
+const VARIANTS: Record<string, Setup> = {
+  'attacking': { mentality: 'attacking' },
+  'defensive': { mentality: 'defensive' },
+  'high line': { tactics: { line: 'high' } },
+  'deep line': { tactics: { line: 'deep' } },
+  'high press': { tactics: { pressing: 'high' } },
+  'low press': { tactics: { pressing: 'low' } },
+  'fast tempo': { tactics: { tempo: 'fast' } },
+  'slow tempo': { tactics: { tempo: 'slow' } },
+  'wide': { tactics: { width: 'wide' } },
+  'narrow': { tactics: { width: 'narrow' } },
+  'all-out (att+high+press+fast)': { mentality: 'attacking', tactics: { line: 'high', pressing: 'high', tempo: 'fast', width: 'wide' } },
+  'park the bus (def+deep+low)': { mentality: 'defensive', tactics: { line: 'deep', pressing: 'low' } },
+  'counter (def+deep+fast)': { mentality: 'defensive', tactics: { line: 'deep', pressing: 'mid', tempo: 'fast' } },
+};
+// League setups: what friends actually pick, from yesterday's games plus defaults.
+const LEAGUE_SETUPS: Setup[] = [
+  {},
+  { mentality: 'attacking', tactics: { tempo: 'fast', width: 'wide', pressing: 'high' } },
+  { mentality: 'attacking', tactics: { line: 'high', tempo: 'fast', width: 'wide', pressing: 'high' }, formation: '4-2-3-1' },
+  { mentality: 'balanced', tactics: { tempo: 'fast', width: 'wide', pressing: 'high' }, formation: '4-2-3-1' },
+  { mentality: 'defensive', tactics: { line: 'deep', pressing: 'low', tempo: 'fast' }, formation: '5-3-2' },
+  { mentality: 'balanced', tactics: { pressing: 'mid' }, formation: '4-4-2' },
+];
+
+// For a weaker side facing a stronger one, which approach gives the best results?
+const UNDERDOG = ['default', 'attacking', 'defensive', 'high press', 'low press', 'all-out (att+high+press+fast)', 'park the bus (def+deep+low)', 'counter (def+deep+fast)'];
+
+interface Job { kind: 'matrix' | 'league' | 'underdog'; label: string; home: TeamSheet; away: TeamSheet; seed: number; flip: boolean }
+interface Row {
+  label: string; kind: Job['kind']; flip: boolean;
+  score: [number, number]; shots: [number, number]; onT: [number, number]; xg: [number, number]; corners: [number, number];
+  offsides: [number, number]; fouls: [number, number]; yellows: [number, number]; poss: [number, number];
+  maxPlayerShots: number; tens: number; ratings: number[]; headers: number; allShots: number;
+}
+
+function runJob(j: Job): Row {
+  const r = simulate(j.home, j.away, j.seed);
+  const s = r.stats;
+  const pair = (k: keyof (typeof s)[0]) => [s[0][k] as number, s[1][k] as number] as [number, number];
+  const lines = r.playerLines.filter((p) => p.minutes > 0);
+  const shotEv = r.events.filter((e) => e.shot);
+  return {
+    label: j.label, kind: j.kind, flip: j.flip, score: r.score, shots: pair('shots'), onT: pair('onTarget'), xg: pair('xg'), corners: pair('corners'),
+    offsides: pair('offsides'), fouls: pair('fouls'), yellows: pair('yellows'), poss: pair('possession'),
+    maxPlayerShots: Math.max(...lines.map((p) => p.shots)), tens: lines.filter((p) => (p.rating ?? 0) >= 10).length, ratings: lines.map((p) => p.rating ?? 6),
+    headers: shotEv.filter((e) => e.shot!.chance === 'cross' || e.shot!.chance === 'corner').length, allShots: shotEv.length,
+  };
+}
+
+if (!isMainThread) {
+  for (const j of workerData.jobs as Job[]) parentPort!.postMessage(runJob(j));
+} else {
+  const perMatchup = Number(process.argv[2] ?? 24);
+  const rounds = Number(process.argv[3] ?? 2);
+  const pool = loadPool();
+  const [base, favourite, ...leagueSquads] = squadsInBands(pool, [[81, 84], [85, 88], [86, 99], [84, 87], [83, 86], [82, 85], [81, 84], [80, 83]]);
+  const jobs: Job[] = [];
+  let seed = 1;
+  // 1. tactic matchups
+  const plain = buildSheet(club('Base', {}), base);
+  for (const [label, setup] of Object.entries(VARIANTS)) {
+    const v = twin(buildSheet(club('Var', setup), base), 'V');
+    const b = twin(plain, 'B');
+    for (let i = 0; i < perMatchup; i++) {
+      const flip = i % 2 === 1; // variant away on odd games
+      jobs.push({ kind: 'matrix', label, home: flip ? b : v, away: flip ? v : b, seed: seed++, flip });
+    }
+  }
+  // 1b. underdog: the base squad against a stronger one that plays the default
+  const fav = twin(buildSheet(club('Fav', {}), favourite), 'F');
+  for (const label of UNDERDOG) {
+    const u = twin(buildSheet(club('Dog', label === 'default' ? {} : VARIANTS[label]), base), 'U');
+    for (let i = 0; i < perMatchup; i++) {
+      const flip = i % 2 === 1;
+      jobs.push({ kind: 'underdog', label, home: flip ? fav : u, away: flip ? u : fav, seed: seed++, flip });
+    }
+  }
+  // 2. league
+  const sheets = leagueSquads.map((sq, i) => buildSheet(club(`Club${i}`, LEAGUE_SETUPS[i % LEAGUE_SETUPS.length]), sq));
+  for (let r = 0; r < rounds; r++)
+    for (let a = 0; a < sheets.length; a++)
+      for (let b = 0; b < sheets.length; b++) if (a !== b) jobs.push({ kind: 'league', label: 'league', home: sheets[a], away: sheets[b], seed: seed++, flip: false });
+
+  const n = Math.min(availableParallelism(), jobs.length);
+  const rows: Row[] = [];
+  const t0 = Date.now();
+  await Promise.all(
+    Array.from({ length: n }, (_, k) =>
+      new Promise<void>((resolve, reject) => {
+        const w = new Worker(new URL(import.meta.url), { workerData: { jobs: jobs.filter((_, i) => i % n === k) } });
+        w.on('message', (r: Row) => rows.push(r));
+        w.on('error', reject);
+        w.on('exit', () => resolve());
+      }),
+    ),
+  );
+
+  const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / (a.length || 1);
+  console.log(`\nTACTIC MATCHUPS (identical squads, ${perMatchup} games each, variant vs default; home/away alternated)`);
+  console.log('variant'.padEnd(32), 'W%  D%  L%   goals      shots      xG          poss  corners');
+  const table = (kind: Job['kind'], labels: string[]) => { for (const label of labels) {
+    const rs = rows.filter((r) => r.kind === kind && r.label === label);
+    const me = (r: Row, k: 'score' | 'shots' | 'xg' | 'poss' | 'corners') => r[k][r.flip ? 1 : 0];
+    const op = (r: Row, k: 'score' | 'shots' | 'xg' | 'poss' | 'corners') => r[k][r.flip ? 0 : 1];
+    const w = rs.filter((r) => me(r, 'score') > op(r, 'score')).length, d = rs.filter((r) => me(r, 'score') === op(r, 'score')).length;
+    const f = (k: 'score' | 'shots' | 'xg' | 'corners', dp = 1) => `${avg(rs.map((r) => me(r, k))).toFixed(dp)}-${avg(rs.map((r) => op(r, k))).toFixed(dp)}`;
+    const pct = (x: number) => String(Math.round((100 * x) / rs.length)).padStart(3);
+    console.log(label.padEnd(32), `${pct(w)} ${pct(d)} ${pct(rs.length - w - d)}   ${f('score').padEnd(10)} ${f('shots').padEnd(10)} ${f('xg', 2).padEnd(11)} ${avg(rs.map((r) => me(r, 'poss'))).toFixed(0).padStart(3)}%  ${f('corners')}`);
+  } };
+  table('matrix', Object.keys(VARIANTS));
+  const avgOvr = (sq: PoolRow[]) => (sq.slice(0, 15).reduce((a, p) => a + p.overall, 0) / 15).toFixed(1);
+  console.log(`\nUNDERDOG (squad ${avgOvr(base)} using each approach vs a ${avgOvr(favourite)} squad on default tactics)`);
+  console.log('approach'.padEnd(32), 'W%  D%  L%   goals      shots      xG          poss  corners');
+  table('underdog', UNDERDOG);
+
+  const L = rows.filter((r) => r.kind === 'league');
+  const per = (fn: (r: Row) => number) => avg(L.map(fn));
+  const both = (k: 'shots' | 'onT' | 'corners' | 'offsides' | 'fouls' | 'yellows') => per((r) => r[k][0] + r[k][1]) / 2;
+  const share = L.map((r) => Math.max(r.shots[0], r.shots[1]) / Math.max(1, r.shots[0] + r.shots[1]));
+  const ratings = L.flatMap((r) => r.ratings);
+  const checks: [string, number, number, number, number?][] = [
+    // name, value, low, high, decimals
+    ['goals per match', per((r) => r.score[0] + r.score[1]), 2.3, 3.2, 2],
+    ['shots per team', both('shots'), 9, 17],
+    ['on target per team', both('onT'), 3, 6],
+    ['corners per team', both('corners'), 3.5, 6.5],
+    ['offsides per team', both('offsides'), 1, 3],
+    ['fouls per team', both('fouls'), 9, 14],
+    ['yellows per team', both('yellows'), 1.2, 2.5],
+    ['shots from crosses/corners %', (100 * L.reduce((s, r) => s + r.headers, 0)) / Math.max(1, L.reduce((s, r) => s + r.allShots, 0)), 12, 25, 0],
+    ['most shots by one player', per((r) => r.maxPlayerShots), 3, 7],
+    ['matches one side has 80%+ shots %', (100 * share.filter((s) => s >= 0.8).length) / L.length, 0, 10, 0],
+    ['possession gap (pts)', per((r) => Math.abs(r.poss[0] - r.poss[1])), 6, 25, 0],
+    ['avg player rating', avg(ratings), 6.6, 7.0, 2],
+    ['10.0 ratings per match', per((r) => r.tens), 0, 0.15, 2],
+  ];
+  console.log(`\nREAL-WORLD RANGES (league of ${leagueSquads.length} drafted squads, mixed tactics, ${L.length} matches)`);
+  for (const [name, v, lo, hi, dp = 1] of checks) {
+    const ok = v >= lo && v <= hi;
+    console.log(`${ok ? ' ok ' : 'OFF '} ${name.padEnd(36)} ${v.toFixed(dp).padStart(6)}   (real ${lo}-${hi})`);
+  }
+  console.log(`\n${rows.length} matches in ${((Date.now() - t0) / 1000).toFixed(0)} s on ${n} threads`);
+}

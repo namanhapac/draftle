@@ -58,7 +58,6 @@ const N = Number(process.argv[2] ?? 60);
 const only = process.argv[3]?.split(',').map(Number);
 if (process.env.SPREAD) SPATIAL.attrSpread = Number(process.env.SPREAD);
 if (process.env.DAY) SPATIAL.dayVariance = Number(process.env.DAY);
-if (process.env.XG) SPATIAL.xgScale = Number(process.env.XG);
 const tiers: [string, number, number, number][] = [
   ['Allstars', 86, 99, 0],
   ['Strong', 83, 86, 0],
