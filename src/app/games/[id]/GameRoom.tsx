@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon, Logo, type IconName } from '@/components/ui';
-import { CLUB_COLUMNS, FIXTURE_COLUMNS, LIVE_LITE, type LiveLite, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
+import { CLUB_COLUMNS, FIXTURE_COLUMNS, LIVE_LITE, isLive, type LiveLite, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
 import { asLook, shortName } from '@/lib/kit';
 import { Lobby } from './Lobby';
 import { DraftRoom, DraftBoard } from './Draft';
@@ -12,7 +12,7 @@ import { Hub, TableTab } from './Hub';
 import { ClubSwitcher, OtherSquad } from './SquadView';
 import { Lineup } from './Lineup';
 import { Squads } from './Squads';
-import { DraftRail, LobbyRail, TableRail } from './Rail';
+import { DraftRail, LobbyRail, MatchRail, TableRail } from './Rail';
 import { ClubSheet, InviteSheet } from './Sheets';
 
 // The game room: lobby, draft, season hub, squads and tables in one page.
@@ -73,6 +73,11 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
             <span className="bar-chip"><span className="lbl" style={{ color: 'var(--muted)' }}>Code</span><span className="px" style={{ fontSize: 18, letterSpacing: '.06em' }}>{game.lobby_code}</span></span>
             <button className="btn small" onClick={onInvite}><Icon name="share" size={12} /> Invite</button>
           </>
+        ) : game.mode === 'quick' ? (
+          <span className="bar-chip" style={{ background: game.status === 'finished' ? 'var(--gold)' : 'var(--pitch)', color: game.status === 'finished' ? 'var(--ink)' : 'var(--on-red)' }}>
+            <span className="lbl" style={{ color: 'inherit' }}>1v1</span>
+            <span className="px" style={{ fontSize: 15 }}>{game.status === 'finished' ? 'Full time' : 'Kick-off'}</span>
+          </span>
         ) : (
           <span className="bar-chip" style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
             <span className="row" style={{ gap: 8, height: '100%', padding: '0 12px', background: game.status === 'finished' ? 'transparent' : 'var(--pitch)', flexWrap: 'nowrap' }}>
@@ -261,9 +266,26 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
 
   const setup = game.status === 'lobby' || game.status === 'drafting';
   const current: Tab = setup ? 'draft' : tab ?? 'hub';
-  const tabs: [Tab, string, IconName][] = [['hub', 'Hub', 'home'], ['squad', 'Your squad', 'shirt'], ['table', 'Table', 'chart'], ['draft', 'Draft', 'list']];
-  const byId = new Map(pool.map((f) => [f.id, f]));
   const open = fixtures.filter((f) => f.status !== 'played');
+  const quick = game.mode === 'quick';
+  const tabs: [Tab, string, IconName][] = quick
+    ? [['hub', 'Hub', 'home'], ['squad', 'Your squad', 'shirt'], ['draft', 'Draft', 'list']]
+    : [['hub', 'Hub', 'home'], ['squad', 'Your squad', 'shirt'], ['table', 'Table', 'chart'], ['draft', 'Draft', 'list']];
+  // Ready-up for my next match, used by the lineup page (the Hub has its own kick-off card).
+  const myNext = myClub && game.status === 'in_season' ? fixtures.find((f) => f.status !== 'played' && (f.home_club_id === myClub.id || f.away_club_id === myClub.id)) : undefined;
+  const nextDay = open.length ? Math.min(...open.map((f) => f.matchday)) : undefined;
+  const readyUp = myNext && myNext.matchday === nextDay ? (() => {
+    const lv = lives.find((l) => l.fixture_id === myNext.id);
+    const home = myNext.home_club_id === myClub!.id;
+    const me = !!lv && (home ? lv.home_ready : lv.away_ready);
+    const otherLive = lives.some((l) => l.fixture_id !== myNext.id && isLive(l));
+    return {
+      state: (me || isLive(lv) ? 'waiting' : otherLive ? 'blocked' : 'can') as 'can' | 'waiting' | 'blocked',
+      go: () => kickOff(myNext.id),
+      open: () => router.push(`/games/${gameId}/match/${myNext.id}`),
+    };
+  })() : undefined;
+  const byId = new Map(pool.map((f) => [f.id, f]));
   const lastDay = fixtures.length ? Math.max(...fixtures.map((f) => f.matchday)) : 0;
   const season = game.status === 'in_season' && open.length ? `MD ${Math.min(...open.map((f) => f.matchday))}/${lastDay}` : undefined;
 
@@ -276,14 +298,16 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
       <div className="room">
         {game.status === 'lobby' && <LobbyRail game={game} clubs={clubs} managers={managers} userId={userId} call={call} onInvite={() => setSheet('invite')} />}
         {game.status === 'drafting' && <DraftRail game={game} clubs={clubs} picks={picks} byId={byId} managers={managers} userId={userId} />}
-        {!setup && <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />}
+        {!setup && (quick
+          ? <MatchRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />
+          : <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />)}
         <div className="room-main">
           {game.status === 'lobby' && <Lobby game={game} clubs={clubs} userId={userId} call={call} onEditClub={() => setSheet('club')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
           {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} />}
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
           {!setup && current === 'squad' && (
             myClub && squad.length >= 11 && (!viewClub || viewClub === myClub.id)
-              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'}
+              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'} ready={readyUp}
                   header={<ClubSwitcher clubs={clubs} current={myClub} myClubId={myClub.id} managers={managers} onPick={setViewClub} />} />
               : myClub || viewClub
                 ? (() => {
@@ -302,7 +326,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
           {!setup && current === 'hub' && (
             <Hub game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} squadSize={squad.length} onTab={setTab} onKickOff={kickOff} />
           )}
-          {!setup && current === 'table' && <TableTab clubs={clubs} fixtures={fixtures} matches={matches} myClub={myClub} />}
+          {!setup && current === 'table' && !quick && <TableTab clubs={clubs} fixtures={fixtures} matches={matches} myClub={myClub} />}
         </div>
       </div>
 
