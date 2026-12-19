@@ -1,3 +1,6 @@
+/* Pixel digits drawn for DRAFTLE: Pixelify Sans' own 0-9 are hard to read (5/S, 1/I, 7). Built by scripts/fonts/build-digits.py */
+@font-face { font-family: 'DRAFTLE Digits'; src: url('/fonts/draftle-digits.woff2') format('woff2'); font-weight: 400 700; font-display: block; unicode-range: U+0030-0039; }
+
 /* DRAFTLE "Sticker Album" design system: chalky paper, ink borders, hard
    offset shadows, pixel display type. 4 px corners, flat cards, no gradients. */
 :root {
@@ -16,7 +19,7 @@
   --pitch-2: #1f7350;
   --navy: #1d3557;
   --gold: #e9a426;
-  --px: var(--font-pixelify), monospace;
+  --px: 'DRAFTLE Digits', var(--font-pixelify), monospace;
   --ui: var(--font-instrument), system-ui, sans-serif;
   --label: var(--font-silkscreen), monospace;
   --mono: var(--font-jetbrains), ui-monospace, monospace;

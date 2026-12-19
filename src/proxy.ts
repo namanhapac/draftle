@@ -32,5 +32,5 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   // skip static files, images and webhooks/jobs (they don't use cookies)
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|api/webhooks|api/jobs|.*\\.(?:png|jpg|svg|ico)$).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|api/webhooks|api/jobs|.*\\.(?:png|jpg|svg|ico|woff2)$).*)'],
 };
