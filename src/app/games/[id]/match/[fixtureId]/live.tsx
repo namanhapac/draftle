@@ -234,7 +234,7 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy }
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {SPATIAL.maxSubs}</span>
           </div>
           {full ? (
-            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} />
+            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} familiarity={ht?.teams[team].familiarity} />
           ) : (
             <div className="seg" role="group" aria-label="Mentality">
               {MENTALITIES.map((m) => <button key={m} aria-pressed={cur.mentality === m} onClick={() => setPlan({ ...cur, mentality: m })}>{cap(m)}</button>)}

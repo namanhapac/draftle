@@ -97,6 +97,8 @@ export interface TeamSheet {
   setPieceTaker?: string; // player id
   penaltyTaker?: string; // player id
   philosophy?: Philosophy; // the manager's attitude; absent = neutral
+  /** How well the team knows each formation (see familiarity.ts); absent = fully familiar. */
+  familiarity?: { base: number; shapes: Record<string, number> };
 }
 
 /** Manager philosophy: attitude and energy, small nudges to how a team plays. */

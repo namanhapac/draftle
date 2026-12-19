@@ -1,5 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
+import { shapeFamiliarity, type ShapeFamiliarity } from '@/lib/engine/familiarity';
 import { FORMATIONS, roleFit, roleOffset, slotBaseY, slotLabel } from '@/lib/engine/formations';
 import { DUTY_BY_KEY, dutiesFor, dutySuit, validDuty } from '@/lib/engine/duties';
 import { autoXI, TACTIC_OPTIONS, toPlayer } from '@/lib/engine-server/sheet';
@@ -69,9 +70,11 @@ function MiniFormation({ formation }: { formation: string }) {
 type Drag = { id: string; from: 'pitch' | 'list' } | null;
 
 export function LineupEditor({
-  squad, value, onChange, readOnly, locked = [], maxSubs, baseXI, kitColor,
+  squad, value, onChange, readOnly, locked = [], maxSubs, baseXI, kitColor, familiarity,
 }: {
   squad: SquadPlayer[];
+  /** How well the club knows each shape; shows a bar under each formation. */
+  familiarity?: ShapeFamiliarity;
   value: LineupValue;
   onChange: (v: LineupValue) => void;
   readOnly?: boolean;
@@ -209,6 +212,14 @@ export function LineupEditor({
               <button key={f} aria-pressed={formation === f} disabled={readOnly} onClick={() => setFormation(f)}>
                 <MiniFormation formation={f} />
                 <span>{f}</span>
+                {familiarity && (() => {
+                  const pct = Math.round(100 * shapeFamiliarity(familiarity, f));
+                  return (
+                    <span className="fam-bar" role="meter" aria-label={`${f} familiarity`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} title={`Familiarity ${pct}%`}>
+                      <span style={{ width: `${pct}%` }} />
+                    </span>
+                  );
+                })()}
               </button>
             ))}
           </div>

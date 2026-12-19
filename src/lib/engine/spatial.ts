@@ -16,6 +16,7 @@
 import type { ChanceType, Competition, MatchEvent, MatchOptions, Mentality, Player, PlayerMatchState, Role, ShotOutcome, Slot, Tactics, TeamSheet } from './types.ts';
 import { Rng } from './rng.ts';
 import { FORMATIONS, roleFit, roleOffset, slotBaseY } from './formations.ts';
+import { FAMILIARITY, shapeFamiliarity } from './familiarity.ts';
 import { attrOf, FAMILIARITY_WEIGHT, groupOf, type AnyAttr } from './attributes.ts';
 import { slotScore } from './selection.ts';
 import { dutyMods, lean, validDuty, type DutyMods } from './duties.ts';
@@ -415,14 +416,17 @@ export class SpatialMatch {
     const p = o.player;
     const slot = o.slot ?? o.st.slot;
     // Out of position, reading the game suffers most; pace not at all.
-    const fit = slot ? 1 - (1 - roleFit(p.roles, slot.role)) * (FAMILIARITY_WEIGHT[attr] ?? 0.5) : 1;
+    const fw = FAMILIARITY_WEIGHT[attr] ?? 0.5;
+    const fit = slot ? 1 - (1 - roleFit(p.roles, slot.role)) * fw : 1;
+    // The team's grasp of its formation: changes of shape cost the same kind of thing.
+    const shape = 1 - FAMILIARITY.effect * (1 - shapeFamiliarity(this.teams[o.st.team].familiarity, this.formation[o.st.team])) * fw;
     const form = 1 + SPATIAL.formPerPoint * p.form;
     // Tired legs and tired minds: little effect while fresh, a real drop once
     // a player is running on empty.
     const energy = 1 - 0.4 * (1 - o.st.energy / 100) ** 1.5;
     // Confidence: calm heads (high mental) swing less either way.
     const conf = 1 + SPATIAL.momentum.effect * this.conf[o.st.team] * (1.4 - raw(p, 'composure') / 20);
-    return this.squash(raw(p, attr)) * fit * form * energy * conf * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, groupOf(attr));
+    return this.squash(raw(p, attr)) * fit * shape * form * energy * conf * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, groupOf(attr));
   }
 
   /**

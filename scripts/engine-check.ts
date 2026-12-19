@@ -175,6 +175,15 @@ if (!isMainThread) {
       jobs.push({ kind: 'personnel', label, home: flip ? b : v, away: flip ? v : b, seed: seed++, flip });
     }
   }
+  // 1a'. tactical familiarity: a brand-new shape against one the side knows fully
+  {
+    const v = twin({ ...plain, familiarity: { base: 0.4, shapes: {} } }, 'V');
+    const b = twin(plain, 'B');
+    for (let i = 0; i < perMatchup; i++) {
+      const flip = i % 2 === 1;
+      jobs.push({ kind: 'personnel', label: 'new shape vs known shape', home: flip ? b : v, away: flip ? v : b, seed: seed++, flip });
+    }
+  }
   // 1b. underdog: the base squad against a stronger one that plays the default
   const fav = twin(buildSheet(club('Fav', {}), favourite), 'F');
   for (const label of UNDERDOG) {
@@ -218,7 +227,7 @@ if (!isMainThread) {
   } };
   table('matrix', Object.keys(VARIANTS));
   console.log(`\nOUT OF POSITION (same squad, players moved, vs itself in position)`);
-  table('personnel', ['wingers <-> full backs', 'outfield reversed']);
+  table('personnel', ['wingers <-> full backs', 'outfield reversed', 'new shape vs known shape']);
   const avgOvr = (sq: PoolRow[]) => (sq.slice(0, 15).reduce((a, p) => a + p.overall, 0) / 15).toFixed(1);
   console.log(`\nUNDERDOG (squad ${avgOvr(base)} using each approach vs a ${avgOvr(favourite)} squad on default tactics)`);
   console.log('approach'.padEnd(32), 'W%  D%  L%   goals      shots      xG          poss  corners');

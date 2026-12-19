@@ -1,5 +1,7 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { clubFamiliarity } from '@/lib/engine-server/familiarity';
+import type { ShapeFamiliarity } from '@/lib/engine/familiarity';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon } from '@/components/ui';
 import { LineupEditor, normalizeLineup, type LineupValue } from './LineupEditor';
@@ -17,6 +19,12 @@ export function Lineup({ club, squad, onSaved, readOnly, header }: { club: Club;
   const [dirty, setDirty] = useState(!savedOk);
   const [msg, setMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [familiarity, setFamiliarity] = useState<ShapeFamiliarity>();
+  useEffect(() => {
+    let live = true;
+    clubFamiliarity(supabase, club.id).then((f) => live && setFamiliarity(f)).catch(() => {});
+    return () => { live = false; };
+  }, [supabase, club.id]);
 
   async function save() {
     setSaving(true);
@@ -59,6 +67,7 @@ export function Lineup({ club, squad, onSaved, readOnly, header }: { club: Club;
         onChange={(v) => { setValue(v); setDirty(true); setMsg(null); }}
         readOnly={readOnly}
         kitColor={club.primary_color}
+        familiarity={familiarity}
       />
     </div>
   );

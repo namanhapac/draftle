@@ -3,6 +3,7 @@ import type { createAdminClient } from '@/lib/supabase/admin';
 import { buildSheet, type ClubRow, type FootballerRow } from './sheet.ts';
 import { ENGINE_VERSION, newSeed, simulate } from './run.ts';
 import { shootout } from './penalties.ts';
+import { clubFamiliarity } from './familiarity.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -91,7 +92,9 @@ export async function loadSheets(admin: Admin, fixture: Pick<FixtureRef, 'home_c
         .eq('club_id', clubId);
       if (e2) throw e2;
       const squad = (picks ?? []).map((p) => p.footballers as unknown as FootballerRow);
-      return buildSheet(club as ClubRow, squad);
+      const sheet = buildSheet(club as ClubRow, squad);
+      sheet.familiarity = await clubFamiliarity(admin, clubId);
+      return sheet;
     }),
   );
   return [sheets[0], sheets[1]];
