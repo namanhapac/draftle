@@ -192,12 +192,12 @@ export function xgAt(x: number, y: number): number {
 }
 
 /** How valuable it is to have the ball at a spot (attacking frame). */
-function value(x: number, y: number, header = false): number {
+function value(x: number, y: number, header = false, open = 1): number {
   const p = x / W;
   // How dangerous having the ball here is (like an expected-threat map): moving
   // it up through midfield is worth something, not only arriving in the box.
   // A ball in the air in the box is worth a header, not a shot on the ground.
-  return 0.004 + 0.02 * p * p + 0.04 * p ** 6 + (x > 60 ? 0.7 * xgAt(x, y) * (header ? 0.4 : 1) : 0);
+  return 0.004 + 0.02 * p * p + 0.04 * p ** 6 + (x > 60 ? 0.7 * xgAt(x, y) * (header ? 0.4 : 1) * open : 0);
 }
 
 function inBox(x: number, y: number) {
@@ -1020,7 +1020,8 @@ export class SpatialMatch {
       const goalAng = Math.atan2(H / 2 - cy, W - cx);
       for (const da of [0, 0.6, -0.6, 1.2, -1.2]) {
         const a = (cx < 70 ? 0 : goalAng * 0.7) + da;
-        const len = 7;
+        // In the crowded last 20 m a dribble gains a few metres, not seven.
+        const len = cx > W - 20 ? 4 : 7;
         const px = clamp(cx + Math.cos(a) * len, 2, W - 1.5);
         const py = clamp(cy + Math.sin(a) * len, 1.5, H - 1.5);
         const ax = fx(t, px);
@@ -1042,12 +1043,12 @@ export class SpatialMatch {
         if (!blocker) {
           const space = (px > W - 32 ? 0.7 : 1) * Math.min(this.minDist(d, ax, ay), this.minDist(d, (ax + c.x) / 2, (ay + c.y) / 2) + 1);
           const pLose = clamp(0.04 + 0.35 * Math.exp(-space / 3), 0.04, 0.4);
-          const U = (1 - pLose) * value(px, py) - pLose * lossHere;
+          const U = (1 - pLose) * value(px, py, false, px > 60 ? this.openAt(t, ax, ay) : 1) - pLose * lossHere;
           opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay), k: 'carry' });
         } else {
           const o = blocker;
           const { pBeat, pFoul } = this.takeOnOdds(o, c);
-          const U = pBeat * value(px, py) + pFoul * value(cx, cy) * 1.15 - (1 - pBeat - pFoul) * lossHere * 1.2;
+          const U = pBeat * value(px, py, false, px > 60 ? this.openAt(t, ax, ay, o) : 1) + pFoul * value(cx, cy) * 1.15 - (1 - pBeat - pFoul) * lossHere * 1.2;
           opts.push({ U: lean(U, cdm.carry), go: () => this.takeOn(c, o, ax, ay), k: 'takeon:' + pBeat.toFixed(2) });
         }
       }
@@ -1355,6 +1356,27 @@ export class SpatialMatch {
     return { blocker, pBlock: 1 - keep };
   }
 
+  /**
+   * How open a spot is for a shot (0..1): defenders in the lane to goal would
+   * block it, and one close by would hurry it, as in shoot(). `ignore` is a
+   * defender the move would leave behind (the man being dribbled past).
+   */
+  private openAt(t: 0 | 1, ax: number, ay: number, ignore?: Body): number {
+    const d: 0 | 1 = t === 0 ? 1 : 0;
+    const gx = fx(t, W);
+    let keep = 1;
+    let near = Infinity;
+    for (const o of this.teamBodies(d)) {
+      if (o === ignore) continue;
+      const dd = hyp(o.x - ax, o.y - ay);
+      if (this.isGk(o)) continue;
+      if (dd < near) near = dd;
+      const sd = this.segDist(ax, ay, gx, H / 2, o);
+      if (sd < 1.8) keep *= 1 - SPATIAL.blockPer * (1.8 - sd) / 1.8;
+    }
+    return keep * (near < 2.5 ? 0.62 + 0.15 * near : 1);
+  }
+
   private segDist(x0: number, y0: number, x1: number, y1: number, o: Body) {
     const dx = x1 - x0;
     const dy = y1 - y0;
@@ -1572,7 +1594,11 @@ export class SpatialMatch {
       if (this.isGk(o) && fx(d, o.x) > 16) continue;
       if (o.cooldown > this.t || o.stumble > this.t) continue;
       if (hyp(o.x - c.x, o.y - c.y) > 1.6) continue;
-      if (!this.rng.chance(1 - Math.exp(-rate * this.dm(o).press * DT))) continue;
+      // In his own box a defender stays on his feet and blocks rather than dives
+      // in: a mistimed tackle there is a penalty. Calmer defenders hold back more.
+      const ownBox = inBox(fx(c.team, c.x), fy(c.team, c.y));
+      const restraint = ownBox ? 0.25 + 0.5 * (1 - this.e(o, 'decisions') / 20) : 1;
+      if (!this.rng.chance(1 - Math.exp(-rate * this.dm(o).press * restraint * DT))) continue;
       o.cooldown = this.t + 3;
       const { pBeat, pFoul } = this.takeOnOdds(o, c);
       const r = this.rng.next();
