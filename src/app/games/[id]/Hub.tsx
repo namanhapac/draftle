@@ -152,8 +152,33 @@ export function Hub({ game, clubs, fixtures, matches, lives, myClub, squadSize, 
       </div>
       <div className="grid-main">
         <div className="stack" style={{ gap: 24 }}>
-          {tables.map((t) => <Standings key={t.title} title={t.title} rows={t.rows} myClub={myClub} />)}
-          <FixtureList game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />
+          {game.mode === 'quick' ? (() => {
+            const f = fixtures[0];
+            if (!f) return null;
+            const h = clubById.get(f.home_club_id), a = clubById.get(f.away_club_id);
+            if (!h || !a) return null;
+            const played = f.status === 'played';
+            return (
+              <section className="panel" aria-label="The match" style={{ overflow: 'hidden' }}>
+                <div className="panel-head"><span className="lbl">The match</span><span className="lbl" style={{ color: played ? 'var(--pitch)' : 'var(--red)' }}>{played ? 'Full time' : isLive(liveBy.get(f.id)) ? 'Live' : 'Kick-off'}</span></div>
+                <div className="row" style={{ justifyContent: 'center', gap: 32, padding: '36px 18px', flexWrap: 'nowrap', background: 'repeating-linear-gradient(90deg, var(--pitch) 0 30px, #186444 30px 60px)', color: 'var(--card)' }}>
+                  {[h, a].map((c, i) => (
+                    <div key={c.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, width: 160, order: i * 2 }}>
+                      <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={72} />
+                      <span className="px" style={{ fontSize: 20, textAlign: 'center' }}>{c.name}</span>
+                    </div>
+                  ))}
+                  <span className="px" style={{ fontSize: played ? 48 : 36, color: 'var(--gold)', order: 1, whiteSpace: 'nowrap' }}>{played ? `${f.home_score}–${f.away_score}` : 'VS'}</span>
+                </div>
+                {played && <div className="row" style={{ justifyContent: 'center', padding: 14 }}><Link className="btn" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch again</Link></div>}
+              </section>
+            );
+          })() : (
+            <>
+              {tables.map((t) => <Standings key={t.title} title={t.title} rows={t.rows} myClub={myClub} />)}
+              <FixtureList game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />
+            </>
+          )}
         </div>
 
         <aside className="stack" style={{ gap: 20 }}>
@@ -203,7 +228,7 @@ export function Hub({ game, clubs, fixtures, matches, lives, myClub, squadSize, 
 
           <section className="panel" aria-label="Golden boot">
             <div className="panel-head">
-              <span className="lbl">Golden boot</span>
+              <span className="lbl">{game.mode === 'quick' ? 'Scorers' : 'Golden boot'}</span>
               <Icon name="star" />
             </div>
             {boot.length ? boot.map((s, i) => (
