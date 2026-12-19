@@ -10,7 +10,7 @@ type Mode = Game['mode'];
 const MODES: { id: Mode; line: string }[] = [
   { id: 'league', line: 'Every rival twice' },
   { id: 'tournament', line: 'Groups, then knockouts' },
-  { id: 'quick', line: 'Every rival once' },
+  { id: 'quick', line: '1v1, one match' },
 ];
 const BUDGETS = [200, 300, 400, 500];
 
@@ -71,7 +71,7 @@ export function Lobby({ game, clubs, userId, onStart, call, onEditClub }: {
           <div className="panel-head"><span className="lbl">Format</span></div>
           <div role="radiogroup" aria-label="Format" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, padding: 18 }}>
             {MODES.map((m) => (
-              <button key={m.id} type="button" role="radio" aria-checked={game.mode === m.id} className="fmt-pick" disabled={!isHost} onClick={() => game.mode !== m.id && save({ mode: m.id })}>
+              <button key={m.id} type="button" role="radio" aria-checked={game.mode === m.id} className="fmt-pick" disabled={!isHost} onClick={() => game.mode !== m.id && save(m.id === 'quick' ? { mode: m.id, squad_size: 14, pick_seconds: 30 } : { mode: m.id })}>
                 <span className="px" style={{ fontSize: 20 }}>{MODE_LABEL[m.id]}</span>
                 <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>{m.line}</span>
               </button>
