@@ -135,30 +135,31 @@ export function crestGrid(l: Pick<ClubLook, 'shape' | 'pattern' | 'emblem' | 'cc
   return g;
 }
 
-// ---------- shirt (20 x 20) ----------
-const SHIRT = [
-  '..######....######..',
-  '.########..########.',
-  '####################',
-  '####################',
-  '####################',
-  '####################',
-  '###.############.###',
-  '###.############.###',
-  ...Array(11).fill('....############....'),
+// ---------- shirt (24 x 19) ----------
+// Left half of the shirt silhouette; mirrored, then outlined.
+const SHIRT_HALF = [
+  '......####..',
+  '....#######.',
+  '..##########',
+  '.###########',
+  '############',
+  '############',
+  '############',
+  '####.#######',
+  ...Array(11).fill('.....#######'),
 ];
-const SHIRT_MASK = SHIRT.map((r) => [...r].map((c) => c === '#'));
-
+const SW = 24;
+const SHIRT_MASK = SHIRT_HALF.map((r) => { const h = [...r].map((c) => c === '#'); return [...h, ...[...h].reverse()]; });
 
 function kitPattern(style: string, x: number, y: number): 0 | 1 {
-  const tx = x - 4; // torso x 0..11
+  const tx = x - 5; // torso 0..13
   switch (style) {
-    case 'stripes': return tx >= 0 && tx <= 11 && Math.floor(tx / 2) % 2 === 1 ? 1 : 0;
-    case 'pinstripe': return tx >= 0 && tx <= 11 && tx % 3 === 1 ? 1 : 0;
+    case 'stripes': return Math.floor((tx + 1) / 2) % 2 === 1 ? 1 : 0;
+    case 'pinstripe': return ((tx % 3) + 3) % 3 === 2 ? 1 : 0;
     case 'hoops': return y >= 2 && Math.floor((y - 2) / 3) % 2 === 1 ? 1 : 0;
-    case 'halves': return x >= 10 ? 1 : 0;
-    case 'sash': return Math.abs(tx - (y - 3) * 0.75) < 1.7 && tx >= 0 && tx <= 11 ? 1 : 0;
-    case 'chevron': return Math.abs(y - 4 - Math.abs(x - 9.5) * 0.7) < 1.1 && tx >= 0 && tx <= 11 ? 1 : 0;
+    case 'halves': return x >= SW / 2 ? 1 : 0;
+    case 'sash': return Math.abs(tx - 1 - (y - 1) * 0.8) < 1.6 ? 1 : 0;
+    case 'chevron': return Math.abs(y - 4 - Math.abs(x - 11.5) * 0.55) < 1.1 ? 1 : 0;
     case 'band': return y >= 7 && y <= 9 ? 1 : 0;
     default: return 0;
   }
@@ -166,23 +167,27 @@ function kitPattern(style: string, x: number, y: number): 0 | 1 {
 
 export function shirtGrid(k: Kit): Grid {
   const g = outline(SHIRT_MASK, (x, y) => {
-    const sleeve = x < 4 || x > 15;
-    const cuff = sleeve && y >= 6;
-    if (cuff) return k.c2;
-    if (sleeve && k.style !== 'halves' && k.style !== 'hoops') return k.c1;
+    const sleeve = (x < 5 || x > 18) && y >= 2;
+    if (sleeve) {
+      if (y === 6) return k.c2; // cuff
+      if (k.style === 'halves') return x > 18 ? k.c2 : k.c1;
+      if (k.style === 'hoops' || k.style === 'band') return kitPattern(k.style, x, y) ? k.c2 : k.c1;
+      return k.c1;
+    }
     return kitPattern(k.style, x, y) ? k.c2 : k.c1;
   });
-  // collar trim
-  for (const [x, y] of [[7, 0], [12, 0], [8, 1], [11, 1], [9, 2], [10, 2]]) if (g[y]?.[x] && g[y][x] !== INK) g[y][x] = k.c2;
+  // sleeve seams up from the armpits
+  for (const y of [5, 6]) { g[y][4] = INK; g[y][19] = INK; }
+  // collar ring in trim colour around the neck
+  for (const [x, y] of [[9, 1], [10, 1], [13, 1], [14, 1], [11, 2], [12, 2], [10, 2], [13, 2]]) if (g[y][x] && g[y][x] !== INK) g[y][x] = k.c2;
   return g;
 }
 
-/** Shirt plus shorts, for the preview. 20 x 28 */
+/** Shirt plus shorts, for the preview. 24 x 25 */
 export function kitGrid(k: Kit): Grid {
-  const shirt = shirtGrid(k);
-  const shortsMask: boolean[][] = Array.from({ length: 9 }, (_, y) => Array.from({ length: 20 }, (_, x) => x >= 4 && x <= 15 && !(y >= 4 && x >= 9 && x <= 10)));
-  const shorts = outline(shortsMask, (x, y) => (y === 0 ? k.c2 : k.shorts));
-  return [...shirt, ...shorts.slice(1)];
+  const mask = Array.from({ length: 7 }, (_, y) => Array.from({ length: SW }, (_, x) => x >= 5 && x <= 18 && !(y >= 4 && x >= 11 && x <= 12)));
+  const shorts = outline(mask, () => k.shorts);
+  return [...shirtGrid(k), ...shorts.slice(1)];
 }
 
 export function pitchBg(p: string, u = 40): string {

@@ -38,6 +38,36 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   return <div className="mgr-row"><span style={{ fontWeight: 700 }}>{label}</span>{children}</div>;
 }
 
+const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
+const two = () => { const a = pick(CLUB_COLOURS); let b = pick(CLUB_COLOURS); while (b === a) b = pick(CLUB_COLOURS); return [a, b]; };
+const WORDS = ['North', 'Old', 'Royal', 'Port', 'East', 'Bridge', 'Red', 'Iron', 'West', 'Kings'];
+const NOUNS = ['Rovers', 'Athletic', 'United', 'City', 'Wanderers', 'Albion', 'Dynamo', 'Sporting', 'Town', 'Rangers'];
+const NICKS = ['The Gulls', 'The Smiths', 'The Saints', 'The Foxes', 'The Mariners', 'The Owls', 'The Hornets', 'The Lions'];
+const GROUNDS = ['The Riverside', 'Old Mill Lane', 'The Furnace', 'Harbour Park', 'The Den', 'Kingsmeadow', 'Station Road'];
+const randCrest = () => { const [cc1, cc2] = two(); return { shape: pick(CREST_SHAPES)[0], pattern: pick(CREST_PATTERNS)[0], emblem: pick(EMBLEMS)[0], cc1, cc2, cc3: pick(['#E9A426', '#F6EEDC', '#22201C', '#C42E24']) }; };
+const randKit = (): Kit => { const [c1, c2] = two(); return { style: pick(KIT_STYLES)[0], c1, c2, shorts: pick([c1, c2, '#F6EEDC', '#22201C']) }; };
+
+/** Small square shuffle button for a section. */
+function ShuffleBtn({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="btn small" aria-label={label} title={label} onClick={onClick} style={{ width: 36, minHeight: 36, padding: 0 }}>
+      <Icon name="shuffle" size={14} />
+    </button>
+  );
+}
+
+function Section({ label, onShuffle, children }: { label: string; onShuffle: () => void; children: React.ReactNode }) {
+  return (
+    <div className="field">
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <span className="lbl">{label}</span>
+        <ShuffleBtn label={`Shuffle ${label.toLowerCase()}`} onClick={onShuffle} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
 const NoneMark = () => <Icon name="x" size={20} color="var(--ground-3)" />;
 
 export function ClubEditor({ gameName }: { gameName: string }) {
@@ -51,22 +81,26 @@ export function ClubEditor({ gameName }: { gameName: string }) {
   const set = <K extends keyof ClubLook>(k: K) => (v: ClubLook[K]) => setL((s) => ({ ...s, [k]: v }));
   const kit = l[side];
   const setKit = (patch: Partial<Kit>) => setL((s) => ({ ...s, [side]: { ...s[side], ...patch } }));
+  const shuffleNames = () => { const w = pick(WORDS), n = pick(NOUNS); setName(`${w} ${n}`); setShort((w.slice(0, 2) + n[0]).toUpperCase()); setNick(pick(NICKS)); };
+  const shuffleCrest = () => setL((s) => ({ ...s, ...randCrest() }));
+  const shuffleKits = () => setL((s) => ({ ...s, home: randKit(), away: randKit() }));
+  const shuffleGround = () => { setGround(pick(GROUNDS)); setEst(String(1860 + Math.floor(Math.random() * 60))); setL((s) => ({ ...s, pitch: pick(PITCHES)[0] })); };
 
   return (
     <div className="mgr">
       <div className="mgr-side">
         <div className="panel shadow" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div style={{ background: 'var(--card)', border: '2px solid var(--ink)', boxShadow: '4px 4px 0 var(--ink)', padding: '12px 12px 10px', transform: 'rotate(-1.5deg)' }}>
-            <div style={{ position: 'relative', height: 300, border: '2px solid var(--ink)', background: pitchBg(l.pitch), display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+            <div style={{ position: 'relative', height: 340, border: '2px solid var(--ink)', background: pitchBg(l.pitch), display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
               <span className="tag" style={{ position: 'absolute', top: 8, left: 8 }}>Est. {est || '—'}</span>
-              <PixelGrid grid={crestGrid(l)} px={6} label={`${name} crest`} />
+              <PixelGrid grid={crestGrid(l)} px={5} label={`${name} crest`} />
               <div className="row" style={{ gap: 22, alignItems: 'flex-end' }}>
                 <div className="stack" style={{ alignItems: 'center', gap: 6 }}>
-                  <PixelGrid grid={kitGrid(l.home)} px={3} label="Home kit" />
+                  <PixelGrid grid={kitGrid(l.home)} px={4} label="Home kit" />
                   <span className="lbl" style={{ color: 'var(--on-red)', fontSize: 9 }}>Home</span>
                 </div>
                 <div className="stack" style={{ alignItems: 'center', gap: 6 }}>
-                  <PixelGrid grid={kitGrid(l.away)} px={3} label="Away kit" />
+                  <PixelGrid grid={kitGrid(l.away)} px={4} label="Away kit" />
                   <span className="lbl" style={{ color: 'var(--on-red)', fontSize: 9 }}>Away</span>
                 </div>
               </div>
@@ -80,7 +114,7 @@ export function ClubEditor({ gameName }: { gameName: string }) {
               <span className="lbl">{ground}</span>
             </div>
           </div>
-          <button type="button" className="btn full"><Icon name="bolt" size={14} /> Shuffle</button>
+          <button type="button" className="btn full" onClick={() => { shuffleNames(); shuffleCrest(); shuffleKits(); shuffleGround(); }}><Icon name="shuffle" size={14} /> Shuffle all</button>
         </div>
       </div>
 
@@ -98,10 +132,13 @@ export function ClubEditor({ gameName }: { gameName: string }) {
             <label htmlFor="club-nick">Nickname</label>
             <div className="input"><input id="club-nick" className="px" style={{ fontSize: 18 }} value={nick} onChange={(e) => setNick(e.target.value)} /></div>
           </div>
+          <div className="field">
+            <span className="lbl" aria-hidden>&nbsp;</span>
+            <button type="button" className="btn" aria-label="Shuffle names" title="Shuffle names" onClick={shuffleNames} style={{ width: 48, padding: 0 }}><Icon name="shuffle" size={16} /></button>
+          </div>
         </div>
 
-        <div className="field">
-          <span className="lbl">Crest</span>
+        <Section label="Crest" onShuffle={shuffleCrest}>
           <div className="panel shadow">
             <Row label="Shape"><Thumbs label="Shape" items={CREST_SHAPES} on={l.shape} set={set('shape')} draw={(v) => <PixelGrid grid={crestGrid({ ...l, shape: v, emblem: 'none' })} px={2} />} /></Row>
             <Row label="Pattern"><Thumbs label="Pattern" items={CREST_PATTERNS} on={l.pattern} set={set('pattern')} draw={(v) => <PixelGrid grid={crestGrid({ ...l, pattern: v, emblem: 'none' })} px={2} />} /></Row>
@@ -110,10 +147,9 @@ export function ClubEditor({ gameName }: { gameName: string }) {
             <Row label="Emblem"><Thumbs label="Emblem" items={EMBLEMS} on={l.emblem} set={set('emblem')} draw={(v) => (v === 'none' ? <NoneMark /> : <PixelGrid grid={crestGrid({ ...l, emblem: v })} px={2} />)} /></Row>
             <Row label="Emblem colour"><Swatches label="Emblem colour" on={l.cc3} set={set('cc3')} /></Row>
           </div>
-        </div>
+        </Section>
 
-        <div className="field">
-          <span className="lbl">Kits</span>
+        <Section label="Kits" onShuffle={shuffleKits}>
           <div className="panel shadow">
             <div style={{ padding: '14px 18px', borderBottom: '2px solid var(--ground-2)' }}>
               <div className="seg" style={{ maxWidth: 280 }}>
@@ -121,15 +157,14 @@ export function ClubEditor({ gameName }: { gameName: string }) {
                 <button type="button" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }} aria-pressed={side === 'away'} onClick={() => setSide('away')}><Icon name="arrow" size={14} /> Away</button>
               </div>
             </div>
-            <Row label="Style"><Thumbs label="Kit style" items={KIT_STYLES} on={kit.style} set={(v) => setKit({ style: v })} draw={(v) => <PixelGrid grid={shirtGrid({ ...kit, style: v })} px={2.6} />} /></Row>
+            <Row label="Style"><Thumbs label="Kit style" items={KIT_STYLES} on={kit.style} set={(v) => setKit({ style: v })} draw={(v) => <PixelGrid grid={shirtGrid({ ...kit, style: v })} px={2.2} />} /></Row>
             <Row label="Shirt"><Swatches label="Shirt colour" on={kit.c1} set={(c) => setKit({ c1: c })} /></Row>
             <Row label="Trim"><Swatches label="Trim colour" on={kit.c2} set={(c) => setKit({ c2: c })} /></Row>
             <Row label="Shorts"><Swatches label="Shorts colour" on={kit.shorts} set={(c) => setKit({ shorts: c })} /></Row>
           </div>
-        </div>
+        </Section>
 
-        <div className="field">
-          <span className="lbl">Ground</span>
+        <Section label="Ground" onShuffle={shuffleGround}>
           <div className="panel shadow">
             <Row label="Name">
               <div className="row" style={{ gap: 12, flexWrap: 'nowrap' }}>
@@ -141,7 +176,7 @@ export function ClubEditor({ gameName }: { gameName: string }) {
               <Thumbs label="Pitch" items={PITCHES} on={l.pitch} set={set('pitch')} draw={(v) => <span style={{ width: 54, height: 54, background: pitchBg(v, 9), display: 'block' }} />} />
             </Row>
           </div>
-        </div>
+        </Section>
 
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <button type="button" className="btn ghost"><Icon name="back" size={14} /> Back</button>
