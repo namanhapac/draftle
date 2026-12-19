@@ -451,7 +451,10 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 .play-tab { display: flex; align-items: center; gap: 12px; padding: 14px 26px; border: 2px solid var(--ink); border-bottom: 0; border-radius: 4px 4px 0 0; background: #DCCBA6; color: #5A5246; cursor: pointer; font: inherit; }
 .play-tab[aria-selected='true'] { background: var(--card); color: var(--ink); box-shadow: inset 0 4px 0 var(--red); }
 .play-body { background: var(--card); border: 2px solid var(--ink); border-radius: 0 4px 4px 4px; box-shadow: 4px 4px 0 var(--ink); padding: 28px; display: flex; flex-direction: column; gap: 24px; }
-.play-top { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.play-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.play-top > * { min-width: 0; }
+.dark-seg { min-width: 0; }
+.dark-seg button { padding: 8px 10px; min-width: 0; }
 .code-box { flex: 1; display: flex; align-items: stretch; border: 2px solid var(--ink); border-radius: 4px; background: var(--ground); overflow: hidden; min-height: 56px; }
 .code-pre { display: inline-flex; align-items: center; padding: 0 14px; background: var(--ink); color: var(--ground); font-size: 26px; }
 .code-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 0 14px; font-size: 30px; letter-spacing: .3em; color: var(--ink); text-transform: uppercase; }
