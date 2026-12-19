@@ -8,7 +8,7 @@ import type { Club, SquadPlayer } from './types';
 // The Set lineup page: the lineup editor plus saving to your club row. The
 // match runner reads formation, XI, roles and instructions at kickoff.
 
-export function Lineup({ club, squad, onSaved, readOnly }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean }) {
+export function Lineup({ club, squad, onSaved, readOnly, header }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode }) {
   const supabase = useMemo(() => createClient(), []);
   const [value, setValue] = useState<LineupValue>(() =>
     normalizeLineup(squad, { formation: club.formation, xi: club.starting_xi, roles: club.xi_roles ?? [], mentality: club.mentality, tactics: club.tactics ?? {} }),
@@ -38,10 +38,12 @@ export function Lineup({ club, squad, onSaved, readOnly }: { club: Club; squad: 
   return (
     <div className="page">
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 20 }}>
-        <div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
-          <Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={44} />
-          <h1 className="title" style={{ fontSize: 36 }}>{readOnly ? 'Final lineup' : 'Set lineup'}</h1>
-        </div>
+        {header ?? (
+          <div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
+            <Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={44} />
+            <h1 className="title" style={{ fontSize: 36 }}>{readOnly ? 'Final lineup' : 'Set lineup'}</h1>
+          </div>
+        )}
         {!readOnly && (
           <div className="row" style={{ gap: 12 }}>
             {msg && <span className="err">{msg}</span>}

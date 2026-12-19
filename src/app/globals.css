@@ -418,3 +418,31 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 .modal { width: 100%; max-width: var(--modal-w, 640px); max-height: calc(100vh - 48px); display: flex; flex-direction: column; overflow: hidden; background: var(--ground); border: 2px solid var(--ink); border-radius: 4px; box-shadow: 6px 6px 0 var(--ink); }
 .filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
 @media (max-width: 700px) { .filter-grid { grid-template-columns: 1fr; } }
+
+/* Pixel dual range: one charcoal track, square thumbs */
+.px-range { position: relative; height: 24px; }
+.px-range::before { content: ''; position: absolute; left: 0; right: 0; top: 8px; height: 8px; background: var(--card); border: 2px solid var(--ink); border-radius: 0; box-sizing: border-box; }
+.px-range-fill { position: absolute; top: 8px; height: 8px; left: var(--lo); width: calc(var(--hi) - var(--lo)); background: var(--ink);
+  background-image: repeating-linear-gradient(90deg, var(--ink) 0 4px, #3a3631 4px 8px); }
+.px-range input[type='range'] { position: absolute; inset: 0; width: 100%; height: 24px; margin: 0; background: none; pointer-events: none; -webkit-appearance: none; appearance: none; }
+.px-range input[type='range']::-webkit-slider-runnable-track { background: none; height: 24px; }
+.px-range input[type='range']::-moz-range-track { background: none; height: 24px; }
+.px-range input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 16px; height: 24px; background: var(--ink); border: 2px solid var(--ink); border-radius: 0; box-shadow: inset 0 0 0 2px var(--ground), 2px 2px 0 var(--ink); cursor: grab; }
+.px-range input[type='range']::-moz-range-thumb { pointer-events: auto; width: 12px; height: 20px; background: var(--ink); border: 2px solid var(--ink); border-radius: 0; box-shadow: inset 0 0 0 2px var(--ground), 2px 2px 0 var(--ink); cursor: grab; }
+.px-range input[type='range']:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--red); outline-offset: 2px; }
+
+/* Season room */
+.bar-home { display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 12px; border: 2px solid var(--ink-2); border-radius: 4px; color: var(--ground); text-decoration: none; flex-shrink: 0; }
+.bar-home:hover { border-color: var(--ground); color: var(--ground); }
+.club-switch { display: inline-flex; align-items: center; gap: 14px; padding: 6px 12px 6px 6px; background: none; border: 2px solid transparent; border-radius: 4px; cursor: pointer; color: var(--ink); }
+.club-switch:hover, .club-switch[aria-expanded='true'] { border-color: var(--ink); background: var(--card); }
+.club-switch-caret { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: var(--ink); color: var(--ground); border-radius: 4px; }
+.club-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; min-width: 320px; background: var(--card); border: 2px solid var(--ink); border-radius: 4px; box-shadow: 4px 4px 0 var(--ink); }
+.club-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; background: none; border: 0; border-bottom: 2px solid var(--ground-2); text-align: left; cursor: pointer; color: var(--ink); font: inherit; }
+.club-menu button:last-child { border-bottom: 0; }
+.club-menu button:hover, .club-menu button[aria-selected='true'] { background: var(--ground-2); }
+.squad-view { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.squad-view .lineup-pitch { max-height: 680px; }
+.stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+@media (max-width: 1100px) { .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .squad-view, .stat-grid { grid-template-columns: 1fr; } }

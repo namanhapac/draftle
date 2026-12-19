@@ -8,7 +8,8 @@ import { CLUB_COLUMNS, FIXTURE_COLUMNS, LIVE_LITE, type LiveLite, MODE_LABEL, ty
 import { asLook, shortName } from '@/lib/kit';
 import { Lobby } from './Lobby';
 import { DraftRoom, DraftBoard } from './Draft';
-import { Hub, TablesAndFixtures } from './Hub';
+import { Hub, TableTab } from './Hub';
+import { ClubSwitcher, OtherSquad } from './SquadView';
 import { Lineup } from './Lineup';
 import { Squads } from './Squads';
 import { DraftRail, LobbyRail, TableRail } from './Rail';
@@ -19,7 +20,7 @@ import { ClubSheet, InviteSheet } from './Sheets';
 
 export type Tab = 'hub' | 'draft' | 'squad' | 'table';
 
-export interface MatchLines { fixture_id: string; player_lines: { id: string; name: string; team: 0 | 1; goals: number; assists: number; rating: number | null }[] }
+export interface MatchLines { fixture_id: string; player_lines: { id: string; name: string; team: 0 | 1; minutes?: number; goals: number; assists: number; shots?: number; xg?: number; rating: number | null }[] }
 
 const STEPS = ['Lobby', 'Draft'] as const;
 
@@ -40,8 +41,9 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
   const step = game.status === 'drafting' ? 1 : 0;
   return (
     <header className="appbar" style={{ position: 'relative', gap: 14 }}>
-      <Link href="/games" className="icon-btn" aria-label="My games" style={{ width: 'auto', padding: '0 10px', gap: 8 }}>
-        <Icon name="back" size={12} /><Logo size={16} />
+      <Link href="/games" className="bar-home" aria-label="My games">
+        <Icon name="back" size={12} />
+        <span style={{ display: 'inline-flex' }}><Logo size={15} /></span>
       </Link>
       <span className="row" style={{ gap: 10, flexWrap: 'nowrap', minWidth: 0 }}>
         {myClub && <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} look={myClub.club_look} size={22} />}
@@ -114,6 +116,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
   const [sheet, setSheet] = useState<'invite' | 'club' | null>(null);
+  const [viewClub, setViewClub] = useState<string | null>(null);
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -258,7 +261,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
 
   const setup = game.status === 'lobby' || game.status === 'drafting';
   const current: Tab = setup ? 'draft' : tab ?? 'hub';
-  const tabs: [Tab, string, IconName][] = [['hub', 'Hub', 'home'], ['squad', 'Squad', 'shirt'], ['table', 'Table', 'chart'], ['draft', 'Draft', 'list']];
+  const tabs: [Tab, string, IconName][] = [['hub', 'Hub', 'home'], ['squad', 'Your squad', 'shirt'], ['table', 'Table', 'chart'], ['draft', 'Draft', 'list']];
   const byId = new Map(pool.map((f) => [f.id, f]));
   const open = fixtures.filter((f) => f.status !== 'played');
   const lastDay = fixtures.length ? Math.max(...fixtures.map((f) => f.matchday)) : 0;
@@ -279,14 +282,27 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
           {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} />}
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
           {!setup && current === 'squad' && (
-            myClub && squad.length >= 11
-              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'} />
-              : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
+            myClub && squad.length >= 11 && (!viewClub || viewClub === myClub.id)
+              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'}
+                  header={<ClubSwitcher clubs={clubs} current={myClub} myClubId={myClub.id} managers={managers} onPick={setViewClub} />} />
+              : myClub || viewClub
+                ? (() => {
+                    const c = clubs.find((x) => x.id === viewClub) ?? myClub!;
+                    return (
+                      <div className="page">
+                        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 20 }}>
+                          <ClubSwitcher clubs={clubs} current={c} myClubId={myClub?.id} managers={managers} onPick={setViewClub} />
+                        </div>
+                        <OtherSquad club={c} picks={picks} byId={byId} manager={managers.get(c.id)} />
+                      </div>
+                    );
+                  })()
+                : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
           )}
           {!setup && current === 'hub' && (
             <Hub game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} squadSize={squad.length} onTab={setTab} onKickOff={kickOff} />
           )}
-          {!setup && current === 'table' && <TablesAndFixtures game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />}
+          {!setup && current === 'table' && <TableTab clubs={clubs} fixtures={fixtures} matches={matches} myClub={myClub} />}
         </div>
       </div>
 
