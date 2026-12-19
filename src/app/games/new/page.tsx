@@ -16,7 +16,7 @@ type Mode = 'league' | 'tournament' | 'quick';
 const MODES: { id: Mode; name: string; lines: string[] }[] = [
   { id: 'league', name: 'League', lines: ['Play every rival twice', 'Most points wins'] },
   { id: 'tournament', name: 'Tournament', lines: ['Groups, then knockouts', 'Win the final'] },
-  { id: 'quick', name: 'Quick game', lines: ['Play every rival once', 'Done in one sitting'] },
+  { id: 'quick', name: 'Quick game', lines: ['1v1 with a friend or a bot', 'Draft, then one match'] },
 ];
 
 function FormatArt({ mode }: { mode: Mode }) {
@@ -36,9 +36,10 @@ function FormatArt({ mode }: { mode: Mode }) {
         </span>
       )}
       {mode === 'quick' && (
-        <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-          <Sprite src="/brand/ball.png" w={30} h={30} />
-          {[0, 1, 2].map((i) => <span key={i} style={{ width: 14, height: 10, background: 'var(--card)', border: '2px solid var(--ink)' }} />)}
+        <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+          <span style={{ width: 22, height: 26, background: 'var(--red)', border: '2px solid var(--ink)' }} />
+          <span className="px" style={{ fontSize: 22, color: 'var(--card)' }}>VS</span>
+          <span style={{ width: 22, height: 26, background: 'var(--navy)', border: '2px solid var(--ink)' }} />
           <Icon name="bolt" size={26} color="var(--gold)" />
         </span>
       )}
@@ -178,7 +179,7 @@ function Play() {
     const sb = createClient();
     const { data, error } = await sb.rpc('create_game', {
       p_name: name, p_mode: mode, ...clubArgs(club),
-      p_min_players: 4, p_budget_m: 400, p_squad_size: 18, p_pick_seconds: 45, p_bots: 0,
+      p_min_players: mode === 'quick' ? 2 : 4, p_budget_m: 400, p_squad_size: mode === 'quick' ? 14 : 18, p_pick_seconds: mode === 'quick' ? 30 : 45, p_bots: 0,
     });
     if (error) { setBusy(false); return setErr(error.message); }
     await sb.rpc('set_lobby_public', { p_game_id: data.id, p_public: isPublic, p_region: regionGuess() });
