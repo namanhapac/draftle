@@ -3,7 +3,7 @@ import { asLook, shortName, type Look } from '@/lib/kit';
 import { snake, tableFor, type Club as RoomClub, type Fixture as RoomFixture } from './[id]/types';
 
 export interface HGame { id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished'; lobby_code: string; max_players: number; squad_size: number; pick_no: number; pick_deadline: string | null; created_at: string; started_at: string | null }
-export interface HClub { id: string; game_id: string; name: string; short_code: string; owner_id: string | null; is_bot: boolean; manager_name: string | null; manager_look: unknown; draft_position: number | null; primary_color: string; secondary_color: string; formation: string; mentality: string; tactics: Record<string, string> | null; created_at: string }
+export interface HClub { id: string; game_id: string; name: string; short_code: string; owner_id: string | null; is_bot: boolean; manager_name: string | null; manager_look: unknown; draft_position: number | null; primary_color: string; secondary_color: string; club_look?: unknown; formation: string; mentality: string; tactics: Record<string, string> | null; created_at: string }
 export interface HFixture { id: string; game_id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null; stage: 'league' | 'group' | 'semi' | 'final'; group_label: string | null; home_pens: number | null; away_pens: number | null; winner_club_id: string | null; played_at: string | null }
 export interface HMatch { fixture_id: string; stats: { possession: number; xg: number }[] }
 export interface HProfile { id: string; display_name: string; manager_look: unknown }

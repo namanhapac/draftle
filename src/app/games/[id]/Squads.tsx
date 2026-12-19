@@ -27,13 +27,13 @@ export function Squads({ game, clubs, picks, pool, managers, userId }: { game: G
             key={c.id} role="tab" aria-selected={c.id === club.id} onClick={() => setClubId(c.id)} className="btn small"
             style={c.id === club.id ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}
           >
-            <Crest primary={c.primary_color} secondary={c.secondary_color} size={18} /> {c.short_code}
+            <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={18} /> {c.short_code}
           </button>
         ))}
       </div>
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
         <div className="row" style={{ flexWrap: 'nowrap', gap: 14 }}>
-          <Crest primary={club.primary_color} secondary={club.secondary_color} size={48} />
+          <Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={48} />
           <Figurine look={managers.get(club.id)?.look} size={48} label={managers.get(club.id)?.name} />
           <div>
             <h1 className="title" style={{ fontSize: 34 }}>{club.name}</h1>

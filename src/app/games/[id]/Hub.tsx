@@ -33,7 +33,7 @@ function Standings({ title, rows, myClub, compact }: { title: string; rows: Tabl
               <td className="mono">{i + 1}</td>
               <td>
                 <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
-                  <Crest primary={r.club.primary_color} secondary={r.club.secondary_color} size={22} />
+                  <Crest primary={r.club.primary_color} secondary={r.club.secondary_color} look={r.club.club_look} size={22} />
                   <span style={{ fontWeight: 700 }}>{r.club.name}</span>
                 </span>
               </td>
@@ -61,7 +61,7 @@ export function FixtureRow({ game, f, clubs, next, myClub, live }: { game: Game;
     <div className="row" style={{ padding: '10px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap', gap: 12, background: mine ? '#f3d9c4' : undefined }}>
       <span className="row" style={{ flex: 1, justifyContent: 'flex-end', gap: 8, flexWrap: 'nowrap', minWidth: 0, fontWeight: won(f.home_club_id) ? 800 : 600 }}>
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h?.name}</span>
-        {h && <Crest primary={h.primary_color} secondary={h.secondary_color} size={20} />}
+        {h && <Crest primary={h.primary_color} secondary={h.secondary_color} look={h.club_look} size={20} />}
       </span>
       <span style={{ width: 92, textAlign: 'center', flexShrink: 0 }}>
         {played ? (
@@ -72,7 +72,7 @@ export function FixtureRow({ game, f, clubs, next, myClub, live }: { game: Game;
         ) : <span className="lbl" style={isLive(live) ? { color: 'var(--red)' } : undefined}>{isLive(live) ? 'Live' : f.status === 'playing' ? 'Playing' : 'v'}</span>}
       </span>
       <span className="row" style={{ flex: 1, gap: 8, flexWrap: 'nowrap', minWidth: 0, fontWeight: won(f.away_club_id) ? 800 : 600 }}>
-        {a && <Crest primary={a.primary_color} secondary={a.secondary_color} size={20} />}
+        {a && <Crest primary={a.primary_color} secondary={a.secondary_color} look={a.club_look} size={20} />}
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a?.name}</span>
       </span>
       <span style={{ width: 96, textAlign: 'right', flexShrink: 0 }}>
@@ -130,7 +130,7 @@ export function Hub({ game, clubs, fixtures, matches, lives, myClub, squadSize, 
       {champion && (
         <section className="panel dark" style={{ display: 'flex', alignItems: 'center', gap: 24, padding: '20px 28px', marginBottom: 28, flexWrap: 'wrap' }}>
           <Sprite src="trophy.png" w={72} h={72} alt="Trophy" />
-          <Crest primary={champion.primary_color} secondary={champion.secondary_color} size={56} />
+          <Crest primary={champion.primary_color} secondary={champion.secondary_color} look={champion.club_look} size={56} />
           <div>
             <div className="lbl" style={{ color: 'var(--gold)' }}>Champions</div>
             <div className="px" style={{ fontSize: 40, lineHeight: 1 }}>{champion.name}</div>
@@ -142,9 +142,9 @@ export function Hub({ game, clubs, fixtures, matches, lives, myClub, squadSize, 
         return (
           <section className="panel dark" style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '14px 20px', marginBottom: 24, flexWrap: 'wrap' }} aria-label="Live now">
             <span className="tag" style={{ background: 'var(--red)' }}>Live now</span>
-            <Crest primary={h.primary_color} secondary={h.secondary_color} size={24} />
+            <Crest primary={h.primary_color} secondary={h.secondary_color} look={h.club_look} size={24} />
             <span className="px" style={{ fontSize: 20 }}>{h.name} v {a.name}</span>
-            <Crest primary={a.primary_color} secondary={a.secondary_color} size={24} />
+            <Crest primary={a.primary_color} secondary={a.secondary_color} look={a.club_look} size={24} />
             <Link className="btn primary small" style={{ marginLeft: 'auto' }} href={`/games/${game.id}/match/${liveNow.id}`}><Icon name="play" size={12} /> Watch live</Link>
           </section>
         );
@@ -187,7 +187,7 @@ export function Hub({ game, clubs, fixtures, matches, lives, myClub, squadSize, 
                 <div className="row" style={{ justifyContent: 'space-around', padding: '22px 12px', flexWrap: 'nowrap' }}>
                   {[h, a].map((c, i) => (
                     <div key={c.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, width: 110, order: i * 2 }}>
-                      <Crest primary={c.primary_color} secondary={c.secondary_color} size={48} />
+                      <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={48} />
                       <span style={{ fontWeight: 700, textAlign: 'center', fontSize: 13 }}>{c.name}</span>
                     </div>
                   ))}
@@ -220,7 +220,7 @@ export function Hub({ game, clubs, fixtures, matches, lives, myClub, squadSize, 
             {boot.length ? boot.map((s, i) => (
               <div key={s.name + i} className="row" style={{ padding: '10px 18px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
                 <span className="mono" style={{ width: 16 }}>{i + 1}</span>
-                {s.club && <Crest primary={s.club.primary_color} secondary={s.club.secondary_color} size={18} />}
+                {s.club && <Crest primary={s.club.primary_color} secondary={s.club.secondary_color} look={s.club.club_look} size={18} />}
                 <span style={{ flex: 1, fontWeight: 700 }}>{s.name}</span>
                 <span className="px" style={{ fontSize: 20 }}>{s.goals}</span>
               </div>

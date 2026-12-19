@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireManager, useRequireUser } from '@/lib/hooks/useUser';
-import { ClubFields, ClubPreview, emptyClub } from '@/components/ClubFields';
-import { CloseLink, PitchPanel, Split, Steps, TopBar } from '@/components/shell';
+import { ClubStep, clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/components/ClubEditor';
+import { CloseLink, Steps, TopBar } from '@/components/shell';
 import { Icon, Sprite } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { BOT_LOOKS, asLook, type Look } from '@/lib/kit';
@@ -84,7 +84,8 @@ export default function NewGame() {
   const [customBudget, setCustomBudget] = useState(false);
   const [squad, setSquad] = useState(18);
   const [timer, setTimer] = useState(45);
-  const [club, setClub] = useState(emptyClub());
+  const saved = useSavedClubs(userId);
+  const [club, setClub] = useClubDraft(saved);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [bots, setBots] = useState(0);
@@ -116,11 +117,7 @@ export default function NewGame() {
     const { data, error } = await createClient().rpc('create_game', {
       p_name: name.trim() || 'DRAF-TLE game',
       p_mode: mode,
-      p_club_name: club.name,
-      p_club_short: club.short,
-      p_primary_color: club.primary,
-      p_secondary_color: club.secondary,
-      p_home_ground: club.ground || null,
+      ...clubArgs(club!),
       p_min_players: players,
       p_budget_m: Math.min(10000, Math.max(50, budget)),
       p_squad_size: squad,
@@ -128,31 +125,17 @@ export default function NewGame() {
       p_bots: bots,
       p_lobby_code: code,
     });
-    setBusy(false);
-    if (error) setErr(error.message);
-    else router.push(`/games/${data.id}`);
+    if (error) { setBusy(false); return setErr(error.message); }
+    // the look is cosmetic: a failed save still lets you into the game
+    if (userId && club) await saveClubIdentity(data.id, userId, club);
+    router.push(`/games/${data.id}`);
   }
 
   if (!userId) return <TopBar right={<CloseLink />} />;
 
   if (step === 2) {
-    return (
-      <>
-        <TopBar right={<CloseLink />} />
-        <Split art={<PitchPanel><ClubPreview value={club} /></PitchPanel>}>
-          <form onSubmit={create} className="stack" style={{ gap: 18 }}>
-            <Steps at={2} />
-            <div className="row"><h1 className="title">Your club</h1><span className="tag">{name || 'New game'}</span></div>
-            <ClubFields value={club} onChange={setClub} />
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <button type="button" className="btn ghost" onClick={() => setStep(1)}><Icon name="back" size={14} /> Back</button>
-              <button type="submit" className="btn primary large" disabled={busy}><Icon name="check" size={16} /> Create game</button>
-            </div>
-            {err && <p className="err" role="alert">{err}</p>}
-          </form>
-        </Split>
-      </>
-    );
+    if (!club || !saved) return <TopBar right={<CloseLink />} />;
+    return <ClubStep tag={name || 'New game'} value={club} onChange={setClub} saved={saved} onBack={() => setStep(1)} onSubmit={create} busy={busy} err={err} cta="Create game" />;
   }
 
   const link = typeof window !== 'undefined' && code ? `${window.location.origin}/join?code=${code}` : '';
