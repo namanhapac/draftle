@@ -99,6 +99,7 @@ interface Row {
   score: [number, number]; shots: [number, number]; onT: [number, number]; xg: [number, number]; corners: [number, number];
   offsides: [number, number]; fouls: [number, number]; yellows: [number, number]; poss: [number, number];
   maxPlayerShots: number; tens: number; ratings: number[]; headers: number; allShots: number;
+  blockShots: [number, number][]; firstScorer: number;
 }
 
 function runJob(j: Job): Row {
@@ -112,6 +113,12 @@ function runJob(j: Job): Row {
     offsides: pair('offsides'), fouls: pair('fouls'), yellows: pair('yellows'), poss: pair('possession'),
     maxPlayerShots: Math.max(...lines.map((p) => p.shots)), tens: lines.filter((p) => (p.rating ?? 0) >= 10).length, ratings: lines.map((p) => p.rating ?? 6),
     headers: shotEv.filter((e) => e.shot!.chance === 'cross' || e.shot!.chance === 'corner').length, allShots: shotEv.length,
+    blockShots: [0, 1, 2, 3, 4, 5].map((k) => {
+      const b: [number, number] = [0, 0];
+      for (const e of shotEv) if (Math.min(5, Math.floor(e.minute / 15)) === k) b[e.team]++;
+      return b;
+    }),
+    firstScorer: r.events.find((e) => e.kind === 'goal')?.team ?? -1,
   };
 }
 
@@ -202,6 +209,15 @@ if (!isMainThread) {
     ['avg player rating', avg(ratings), 6.6, 7.0, 2],
     ['10.0 ratings per match', per((r) => r.tens), 0, 0.15, 2],
   ];
+  // Pendulum: does the side that is second-best overall ever get on top?
+  const swing = L.filter((r) => {
+    const lo = r.shots[0] <= r.shots[1] ? 0 : 1;
+    return r.blockShots.some((b) => b[lo] > b[1 - lo]);
+  }).length;
+  const scoredFirst = L.filter((r) => r.firstScorer >= 0);
+  const fsWin = scoredFirst.filter((r) => r.score[r.firstScorer] > r.score[1 - r.firstScorer]).length;
+  checks.push(['first scorer goes on to win %', (100 * fsWin) / Math.max(1, scoredFirst.length), 60, 75, 0]);
+  console.log(`\nPENDULUM: second-best side out-shoots the other in some 15-min spell in ${Math.round((100 * swing) / L.length)}% of matches`);
   console.log(`\nREAL-WORLD RANGES (league of ${leagueSquads.length} drafted squads, mixed tactics, ${L.length} matches)`);
   for (const [name, v, lo, hi, dp = 1] of checks) {
     const ok = v >= lo && v <= hi;
