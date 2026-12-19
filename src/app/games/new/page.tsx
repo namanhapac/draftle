@@ -136,6 +136,8 @@ function Play() {
   const [club] = useClubDraft(saved);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Next keeps this page alive (hidden) after you open a lobby; coming back must not find it still busy
+  useEffect(() => () => setBusy(false), []);
   const [staff, setStaff] = useState(false);
   const [online, setOnline] = useState<number | null>(null);
 
