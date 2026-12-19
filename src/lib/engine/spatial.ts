@@ -82,6 +82,17 @@ export const SPATIAL = {
     balanced: { attack: 1, defend: 1, line: 0, runs: 1, shot: 1, fatigue: 1, counter: 1, risk: 1 },
     attacking: { attack: 1.07, defend: 0.95, line: 4, runs: 1.3, shot: 1.1, fatigue: 1.08, counter: 0.85, risk: 1.3 },
   } as Record<Mentality, { attack: number; defend: number; line: number; runs: number; shot: number; fatigue: number; counter: number; risk: number }>,
+  // Confidence swings. Kicks are added on events and fade back to zero with
+  // a time constant of `fade` seconds; `effect` is the most a full swing moves
+  // a nervy player's attributes. chase/protect: how far the scoreline late on
+  // pulls a side toward attacking (behind) or defensive (ahead).
+  momentum: {
+    fade: 360,
+    effect: 0.05,
+    kick: { goal: 0.45, conceded: 0.35, onTarget: 0.06, bigChance: 0.05, save: 0.05, duel: 0.012 },
+    chase: 0.55,
+    protect: 0.35,
+  },
   pressingFatigue: { low: 0.85, mid: 1, high: 1.7 } as Record<string, number>,
   // Dead-ball time (seconds) before a restart is taken.
   restartDelay: { kickoff: 4, goal: 45, throw: [10, 20], goalkick: [18, 30], corner: [22, 34], freekick: [16, 32], penalty: [35, 50] } as Record<string, number | [number, number]>,
@@ -239,6 +250,9 @@ export class SpatialMatch {
   private breakUntil: [number, number] = [-1, -1];
   // When each team last lost the ball: players need a moment to switch to defending.
   private lostAt: [number, number] = [-99, -99];
+  // Confidence: lifted by goals, good chances and won duels, knocked by
+  // conceding. It fades back to zero over a few minutes.
+  private conf: [number, number] = [0, 0];
 
   constructor(home: TeamSheet, away: TeamSheet, opts: MatchOptions) {
     this.teams = [home, away];
@@ -400,7 +414,49 @@ export class SpatialMatch {
     // Tired legs and tired minds: little effect while fresh, a real drop once
     // a player is running on empty.
     const energy = 1 - 0.4 * (1 - o.st.energy / 100) ** 1.5;
-    return this.squash(p.attrs[attr]) * fit * form * energy * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, attr);
+    // Confidence: calm heads (high mental) swing less either way.
+    const conf = 1 + SPATIAL.momentum.effect * this.conf[o.st.team] * (1.4 - p.attrs.mental / 20);
+    return this.squash(p.attrs[attr]) * fit * form * energy * conf * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, attr);
+  }
+
+  /**
+   * The team's mentality as the players actually play it. The manager's
+   * choice is the base; the scoreline pulls on it late on: chasing a game
+   * the players push up and take more risks, protecting a lead they drop off.
+   */
+  private ment(t: 0 | 1) {
+    const M = SPATIAL.mentality;
+    const base = M[this.tactics[t].mentality];
+    const diff = this.score[t] - this.score[t === 0 ? 1 : 0];
+    if (diff === 0 || this.minute < 50) return base;
+    const late = Math.min(1, (this.minute - 50) / 35);
+    const size = Math.min(2, Math.abs(diff)) / 2;
+    const pull = (diff < 0 ? SPATIAL.momentum.chase : SPATIAL.momentum.protect) * late * (0.5 + 0.5 * size);
+    const to = diff < 0 ? M.attacking : M.defensive;
+    const out = { ...base };
+    for (const k of Object.keys(out) as (keyof typeof out)[]) out[k] = base[k] + (to[k] - base[k]) * pull;
+    return out;
+  }
+
+  /** How an event lifts or knocks each side's confidence. */
+  private feelEvent(e: MatchEvent) {
+    if (e.team === undefined) return;
+    const t = e.team as 0 | 1;
+    const o: 0 | 1 = t === 0 ? 1 : 0;
+    const k = SPATIAL.momentum.kick;
+    const bump = (side: 0 | 1, v: number) => (this.conf[side] = clamp(this.conf[side] + v, -1, 1));
+    if (e.kind === 'goal') {
+      bump(t, k.goal);
+      bump(o, -k.conceded);
+    } else if (e.kind === 'shot' && e.shot) {
+      if (e.shot.onTarget) bump(t, k.onTarget);
+      if (e.shot.xg >= 0.2) bump(o, -k.bigChance);
+      if (e.shot.outcome === 'saved') bump(o, k.save);
+    } else if (e.kind === 'tackle' || e.kind === 'interception') bump(t, k.duel);
+    else if (e.kind === 'dribble') {
+      bump(t, k.duel);
+      bump(o, -k.duel / 2);
+    }
   }
 
   private squash(v: number): number {
@@ -647,12 +703,15 @@ export class SpatialMatch {
   }
 
   private fatigueAndInjuries() {
+    const fade = Math.exp(-DT / SPATIAL.momentum.fade);
+    this.conf[0] *= fade;
+    this.conf[1] *= fade;
     for (const b of this.bodies.values()) {
       const sp = hyp(b.vx, b.vy);
       const tac = this.tactics[b.team];
       // Pressing costs most while we are out of possession, chasing the ball.
       const pressing = b.team !== this.poss ? SPATIAL.pressingFatigue[tac.pressing] : 1;
-      const rate = SPATIAL.fatigue * (0.4 + (sp / 7) ** 2) * (1.3 - b.player.attrs.physical / 20) * SPATIAL.mentality[tac.mentality].fatigue * pressing * this.dm(b).fatigue;
+      const rate = SPATIAL.fatigue * (0.4 + (sp / 7) ** 2) * (1.3 - b.player.attrs.physical / 20) * this.ment(b.team).fatigue * pressing * this.dm(b).fatigue;
       b.st.energy = Math.max(25, b.st.energy - rate * DT);
     }
     for (const t of [0, 1] as const) {
@@ -880,7 +939,7 @@ export class SpatialMatch {
     const cx = fx(t, c.x);
     const cy = fy(t, c.y);
     const tac = this.tactics[t];
-    const ment = SPATIAL.mentality[tac.mentality];
+    const ment = this.ment(t);
     const crea = this.e(c, 'creativity');
     const press = this.minDist(d, c.x, c.y);
     const opts: { U: number; go: () => void; k?: string }[] = [];
@@ -1682,7 +1741,7 @@ export class SpatialMatch {
     const t = b.team;
     const slot = b.st.slot!;
     const tac = this.tactics[t];
-    const ment = SPATIAL.mentality[tac.mentality];
+    const ment = this.ment(t);
     const bx = fx(t, ref.x);
     const by = fy(t, ref.y);
     const slots = FORMATIONS[this.formation[t]];
@@ -1796,7 +1855,7 @@ export class SpatialMatch {
 
   private attackingMovement(t: 0 | 1, c: Body | null, ref: { x: number; y: number }) {
     const tac = this.tactics[t];
-    const ment = SPATIAL.mentality[tac.mentality];
+    const ment = this.ment(t);
     const d: 0 | 1 = t === 0 ? 1 : 0;
     const off = this.offsideLine(t);
     const rx = fx(t, ref.x);
@@ -2232,5 +2291,6 @@ export class SpatialMatch {
       if (b) e.pos = this.evPos(b.x, b.y);
     }
     this.events.push(e);
+    this.feelEvent(e);
   }
 }
