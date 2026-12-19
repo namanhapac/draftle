@@ -7,15 +7,15 @@ import type { Match } from '../engine/engine.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 /** Bump when engine changes would change results for the same seed. */
-export const ENGINE_VERSION = 'spatial-0.5';
+export const ENGINE_VERSION = 'spatial-0.6';
 
 /**
- * Older versions whose stored matches still replay identically. 0.5 added
- * player roles (neutral when absent) and changed only the 4-2-3-1 shape.
+ * Older versions whose stored matches still replay identically. 0.6 reworked
+ * transitions, shooting and pressing, so earlier matches show as results only.
  */
 export function replayable(version: string, formations: string[]): boolean {
-  if (version === ENGINE_VERSION) return true;
-  return version === 'spatial-0.4' && !formations.includes('4-2-3-1');
+  void formations;
+  return version === ENGINE_VERSION;
 }
 
 export function newSeed(): number {
