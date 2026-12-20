@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireUser } from '@/lib/hooks/useUser';
 import { TopBar } from '@/components/shell';
+import { Loader } from '@/components/ui';
 import { ManagerEditor, type ManagerDraft } from '@/components/ManagerEditor';
 import { DEFAULT_PICKS, asLook, lookOf, randomPicks, type Look, type Philosophy } from '@/lib/kit';
 import { ProfileMenu } from '@/components/ProfileMenu';
@@ -61,6 +62,7 @@ function ManagerPage() {
           </ol>
         )}
         <h1 className="title" style={{ fontSize: 52, marginBottom: 24 }}>Your manager</h1>
+        {!draft && <Loader />}
         {draft && <ManagerEditor initial={draft} onSave={save} saving={saving} error={error} cta={first ? 'Save manager' : 'Save changes'} />}
       </main>
     </div>

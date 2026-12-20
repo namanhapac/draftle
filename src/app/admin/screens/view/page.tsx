@@ -14,8 +14,9 @@ import type { LiveRow } from '@/lib/engine-server/live';
 import { readOpts, type Opts } from '../screens';
 import { buildRoom, type Me } from '../sample';
 import { Result } from '../../../games/[id]/match/[fixtureId]/Result';
+import { Loader } from '@/components/ui';
 
-const Note = ({ text }: { text: string }) => <div className="page"><span className="lbl">{text}</span></div>;
+const Note = ({ text }: { text: string }) => text.startsWith('Loading') ? <Loader label={text} /> : <div className="page"><span className="lbl">{text}</span></div>;
 
 interface Sample { fixture: Fixture; clubs: [Club, Club]; row: MatchRow }
 

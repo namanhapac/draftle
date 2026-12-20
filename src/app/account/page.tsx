@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/client';
 import { useRequireUser } from '@/lib/hooks/useUser';
 import Link from 'next/link';
 import { TopBar } from '@/components/shell';
-import { Icon } from '@/components/ui';
+import { Loader, Icon } from '@/components/ui';
 
 interface Profile { display_name: string; favorite_team: string | null; plan: string; polar_customer_id: string | null }
 
@@ -24,7 +24,7 @@ export default function Account() {
   }
 
   const bar = <TopBar right={<Link className="btn small" href="/games"><Icon name="list" size={12} /> My games</Link>} />;
-  if (!profile) return <main>{bar}<div className="narrow"><span className="lbl">Loading</span></div></main>;
+  if (!profile) return <main>{bar}<Loader /></main>;
   return (
     <main>
       {bar}
