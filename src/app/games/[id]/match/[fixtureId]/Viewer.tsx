@@ -335,6 +335,20 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   const seen = (e: MatchEvent) => (e.tEnd ?? e.t ?? 0) <= vt;
   const goals = m ? events.filter((e) => e.kind === 'goal' && seen(e)) : [];
   const score = m ? [goals.filter((g) => g.team === 0).length, goals.filter((g) => g.team === 1).length] : [row.home_score, row.away_score];
+  // Flash GOAL only when a goal goes in on this screen. Goals already scored when the
+  // viewer mounts (page load, kick-off of the second half, reconnect) never replay it.
+  const goalCount = goals.length;
+  const prevGoals = useRef(goalCount);
+  const [flash, setFlash] = useState<number | null>(null);
+  useEffect(() => {
+    if (goalCount > prevGoals.current) {
+      setFlash(goalCount);
+      const t = setTimeout(() => setFlash(null), 2000);
+      prevGoals.current = goalCount;
+      return () => clearTimeout(t);
+    }
+    prevGoals.current = goalCount;
+  }, [goalCount]);
   const fi = frames.length ? frameIndex(vt) : 0;
   const stats = m
     ? ([0, 1] as const).map((t) => {
@@ -471,8 +485,8 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
                   </span>
                 </div>
               )}
-              {goals.length > 0 && !done && (
-                <div key={goals.length} className="goal-flash">
+              {flash != null && !done && (
+                <div key={flash} className="goal-flash">
                   <span className="px" style={{ fontSize: 96, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>GOAL</span>
                 </div>
               )}
