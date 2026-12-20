@@ -10,6 +10,8 @@ import { availableSubs, currentXI, HALFTIME_LIMIT, liveRatings, type HalftimeCha
 import type { MatchEvent } from '@/lib/engine/types';
 import { PHILOSOPHY_LABEL, talkOptions } from '@/lib/engine/talks';
 import { Crest, Icon } from '@/components/ui';
+import { Figurine } from '@/components/Figurine';
+import type { Look } from '@/lib/kit';
 import type { Club, SquadPlayer } from '../../types';
 import { LineupEditor, MENTALITIES, type LineupValue } from '../../LineupEditor';
 
@@ -187,54 +189,79 @@ function moodOf(v: number): [string, string] {
   return ['Rattled', 'var(--red-l)'];
 }
 
-/** The half-time team talk: five lines (two in the manager's own voice) and how the room takes the one picked. */
-function TeamTalk({ ht, team, seed, value, onChange }: { ht: SpatialMatch; team: 0 | 1; seed: number; value: string | null; onChange: (id: string | null) => void }) {
+// pixel faces: ' ' clear, 'o' ink, '.' face colour
+const FACE_TOP = ['   oooo   ', ' oo....oo ', ' o......o ', 'o..o..o..o', 'o..o..o..o', 'o........o'];
+const FACE_END = [' oo....oo ', '   oooo   '];
+const FACES = {
+  happy: [...FACE_TOP, 'o.o....o.o', ' o.oooo.o ', ...FACE_END],
+  neutral: [...FACE_TOP, 'o........o', ' o.oooo.o ', ...FACE_END],
+  sad: [...FACE_TOP, 'o..oooo..o', ' o.o..o.o ', ...FACE_END],
+};
+const FACE_COLOR = { happy: '#4fb877', neutral: '#f2c230', sad: '#e0473a' };
+const FACE_WORD = { happy: 'Happy', neutral: 'Not bothered', sad: 'Unhappy' };
+type FaceKind = keyof typeof FACES;
+const faceOf = (v: number): FaceKind => (v > 0.15 ? 'happy' : v > -0.1 ? 'neutral' : 'sad');
+
+/** A player's reaction to the talk: green smile, yellow straight face, red frown; grey before a talk. */
+function Face({ kind, size = 20 }: { kind: FaceKind | null; size?: number }) {
+  const grid = FACES[kind ?? 'neutral'];
+  const fill = kind ? FACE_COLOR[kind] : '#6b655a';
+  return (
+    <svg width={size} height={size} viewBox="0 0 10 10" shapeRendering="crispEdges" role="img" aria-label={kind ? FACE_WORD[kind] : 'Waiting'} style={{ flexShrink: 0 }}>
+      {grid.flatMap((row, y) => [...row].map((c, x) => (c === ' ' ? null : <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={c === 'o' ? '#15130f' : fill} />)))}
+    </svg>
+  );
+}
+
+/** The half-time team talk card: the manager speaks one of five lines (two in his own voice), the room reacts, then ready up. */
+function TeamTalk({ ht, team, seed, value, onChange, look, ready }: {
+  ht: SpatialMatch; team: 0 | 1; seed: number; value: string | null; onChange: (id: string | null) => void; look: Look | null; ready: React.ReactNode;
+}) {
   const ph = ht.teams[team].philosophy;
   const options = useMemo(() => talkOptions(ph, seed, team), [ph, seed, team]);
   const fx = value ? ht.talkEffect(team, value) : null;
   const xi = currentXI(ht, team);
   const [mood, moodColor] = fx ? moodOf(fx.lift) : ['', ''];
   return (
-    <div className="talk">
-      <div className="stack" style={{ gap: 8, minWidth: 0 }}>
+    <div className="panel talk">
+      <div className="talk-gaffer">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <span className="lbl" style={{ color: 'var(--ink)' }}>Team talk</span>
           {ph && <span className="lbl">{PHILOSOPHY_LABEL[ph]}</span>}
         </div>
-        {options.map((o) => (
-          <button key={o.id} type="button" className="talk-opt" aria-pressed={value === o.id} onClick={() => onChange(value === o.id ? null : o.id)}>
-            <span className="lbl talk-tone">{o.tone}</span>
-            <span className="talk-text">{o.text}</span>
-            {o.own && <Icon name="star" size={12} label="In character" />}
-          </button>
-        ))}
+        <div className="talk-speak">
+          <Figurine look={look} size={72} label="Your manager" />
+          <div className="stack" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+            {options.map((o) => (
+              <button key={o.id} type="button" className="talk-bubble" aria-pressed={value === o.id} onClick={() => onChange(value === o.id ? null : o.id)}>
+                <span className="talk-text">{o.text}</span>
+                {o.own && <Icon name="star" size={12} label="In character" />}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
       <div className="panel dark talk-room" aria-live="polite">
         <span className="lbl" style={{ color: 'var(--gold)' }}>Dressing room</span>
-        {fx ? (
-          <>
-            <span className="px" style={{ fontSize: 26, color: moodColor }}>{mood}</span>
-            <div className="talk-players">
-              {xi.map((id) => {
-                const [w, c] = moodOf(fx.players.get(id) ?? 0);
-                return (
-                  <div key={id} className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', gap: 8 }}>
-                    <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ht.byId.get(id)?.shortName}</span>
-                    <span className="lbl" style={{ color: c, flexShrink: 0 }}>{w}</span>
-                  </div>
-                );
-              })}
+        {fx ? <span className="px" style={{ fontSize: 26, color: moodColor }}>{mood}</span>
+          : <span className="px" style={{ fontSize: 20, color: 'var(--muted)' }}>Waiting for the gaffer</span>}
+        <div className="talk-players">
+          {xi.map((id) => (
+            <div key={id} className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+              <Face kind={fx ? faceOf(fx.players.get(id) ?? 0) : null} />
+              <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ht.byId.get(id)?.shortName}</span>
             </div>
-          </>
-        ) : <span className="px" style={{ fontSize: 20, color: 'var(--muted)' }}>Waiting for the gaffer</span>}
+          ))}
+        </div>
+        <div className="talk-ready">{ready}</div>
       </div>
     </div>
   );
 }
 
 /** Half-time: both managers can make subs and change shape and plan, then ready up. */
-export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, talksOn = true }: {
-  talksOn?: boolean; ht: SpatialMatch | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
+export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, talksOn = true, look = null }: {
+  talksOn?: boolean; look?: Look | null; ht: SpatialMatch | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
   onReady: (change: HalftimeChange | null) => void; err: string | null; busy: boolean;
 }) {
   const team = mySide === 'away' ? 1 : 0;
@@ -269,6 +296,10 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, 
   const subsLeft = Math.max(0, SPATIAL.maxSubs - subsUsed);
   const incoming = cur && start ? cur.xi.filter((id) => !start.xi.includes(id)).length : 0;
   const full = start?.xi.length === 11;
+  const withTalk = talksOn && !!ht;
+  const readyBtn = (
+    <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, talk } : talk ? { talk } : null)}><Icon name="check" /> Ready for the second half</button>
+  );
 
   return (
     <section className="panel" aria-label="Half-time" style={{ marginTop: 4 }}>
@@ -286,7 +317,7 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, 
       </div>
       {mySide && !meReady && cur ? (
         <div className="pad stack" style={{ gap: 16 }}>
-          {talksOn && ht && <TeamTalk ht={ht} team={team} seed={Number(live.seed)} value={talk} onChange={setTalk} />}
+          {withTalk && <TeamTalk ht={ht!} team={team} seed={Number(live.seed)} value={talk} onChange={setTalk} look={look} ready={readyBtn} />}
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="muted" style={{ fontSize: 14 }}>{full ? 'Drag a sub onto a player to bring him on. Change shape, roles and game plan for the second half.' : 'Down to ten: you can change the game plan, not the shape.'}</span>
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {SPATIAL.maxSubs}</span>
@@ -298,10 +329,12 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, 
               {MENTALITIES.map((m) => <button key={m} aria-pressed={cur.mentality === m} onClick={() => setPlan({ ...cur, mentality: m })}>{cap(m)}</button>)}
             </div>
           )}
-          <div className="row" style={{ gap: 12 }}>
-            <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, talk } : talk ? { talk } : null)}><Icon name="check" /> Ready for the second half</button>
-            {plan && <button className="btn ghost small" onClick={() => setPlan(null)}>Undo changes</button>}
-          </div>
+          {(!withTalk || plan) && (
+            <div className="row" style={{ gap: 12 }}>
+              {!withTalk && readyBtn}
+              {plan && <button className="btn ghost small" onClick={() => setPlan(null)}>Undo changes</button>}
+            </div>
+          )}
         </div>
       ) : (
         <div className="pad stack" style={{ gap: 10 }}>

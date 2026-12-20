@@ -7,7 +7,7 @@ import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, type Speed } from '@/lib/engine/pacing';
 import { LIVE_COLUMNS, runLive, type HalftimeChanges, type LiveRow } from '@/lib/engine-server/live';
-import { shortName } from '@/lib/kit';
+import { asLook, shortName, type Look } from '@/lib/kit';
 import { Halftime, Lineups, makeTimeline, Pregame, useLiveVt, useServerOffset, useWatchers, Watchers, type Watcher } from './live';
 import { ENGINE_VERSION, replayable as canReplay } from '@/lib/engine-server/run';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
@@ -50,6 +50,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [myName, setMyName] = useState<string | null>(null);
+  const [myLook, setMyLook] = useState<Look | null>(null);
   const [talksOn, setTalksOn] = useState(true);
   const offset = useServerOffset();
 
@@ -80,7 +81,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     // load() only sets state after its queries resolve
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
-    supabase.from('profiles').select('display_name').eq('id', userId).maybeSingle().then(({ data }) => setMyName(shortName(data?.display_name ?? 'Manager')));
+    supabase.from('profiles').select('display_name, manager_look').eq('id', userId).maybeSingle().then(({ data }) => { setMyName(shortName(data?.display_name ?? 'Manager')); setMyLook(asLook(data?.manager_look)); });
     const ch = supabase
       .channel(`match:${fixtureId}`)
       // re-read the row: Realtime leaves out big unchanged columns (the team sheets)
@@ -123,7 +124,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
 
   if (inPlay && live?.seed != null) {
-    return <>{appbar}<LiveMatch live={live} clubs={clubs} fixture={fixture} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} /></>;
+    return <>{appbar}<LiveMatch live={live} clubs={clubs} fixture={fixture} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} /></>;
   }
 
   if (fixture.status !== 'played') {
@@ -165,8 +166,8 @@ function Replay({ row, clubs, fixture, atEnd, watchers }: { row: MatchRow; clubs
 }
 
 /** The match as it happens: same moment on every screen. */
-function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, actionErr, talksOn }: {
-  talksOn: boolean; live: LiveRow; clubs: [Club, Club]; fixture: Fixture; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
+function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, actionErr, talksOn, look }: {
+  talksOn: boolean; look: Look | null; live: LiveRow; clubs: [Club, Club]; fixture: Fixture; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
   act: (a: string, extra?: Record<string, unknown>, quiet?: boolean) => Promise<boolean>; busy: boolean; actionErr: string | null;
 }) {
   const second = live.phase === 'second_half';
@@ -223,7 +224,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
         onPlay: mySide ? () => act('play', {}, true) : undefined,
         onPause: mySide ? () => act('pause', { vt }, true) : undefined,
         panel: live.phase === 'halftime'
-          ? <Halftime ht={sims.ht} live={live} talksOn={talksOn} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
+          ? <Halftime ht={sims.ht} live={live} talksOn={talksOn} look={look} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
           : null,
       }} />
   );
