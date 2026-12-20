@@ -8,6 +8,7 @@ import { Rng } from '@/lib/engine/rng';
 import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, type Speed } from '@/lib/engine/pacing';
 import { LIVE_COLUMNS, runLive, type HalftimeChanges, type LiveRow } from '@/lib/engine-server/live';
 import { shortName } from '@/lib/kit';
+import { Result } from './Result';
 import { Halftime, Lineups, makeTimeline, Pregame, useLiveVt, useServerOffset, useWatchers, Watchers, type Watcher } from './live';
 import { ENGINE_VERSION, replayable as canReplay } from '@/lib/engine-server/run';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
@@ -51,6 +52,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   const [busy, setBusy] = useState(false);
   const [myName, setMyName] = useState<string | null>(null);
   const [talksOn, setTalksOn] = useState(true);
+  const [showResult, setShowResult] = useState(false);
   const offset = useServerOffset();
 
   const load = useCallback(async () => {
@@ -144,11 +146,12 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   }
 
   if (!row) return <>{appbar}<div className="page"><span className="lbl">Loading match</span></div></>;
-  return <>{appbar}<Replay row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done'} watchers={watchers} /></>;
+  if (showResult) return <>{appbar}<Result gameId={gameId} fixture={fixture} pair={clubs} userId={userId} onBack={() => setShowResult(false)} /></>;
+  return <>{appbar}<Replay row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done'} watchers={watchers} onContinue={isDemo ? undefined : () => { setShowResult(true); window.scrollTo(0, 0); }} /></>;
 }
 
 /** A played match, rebuilt from its seed, sheets and half-time changes. */
-function Replay({ row, clubs, fixture, atEnd, watchers }: { row: MatchRow; clubs: [Club, Club]; fixture: Fixture; atEnd: boolean; watchers: Watcher[] }) {
+function Replay({ row, clubs, fixture, atEnd, watchers, onContinue }: { row: MatchRow; clubs: [Club, Club]; fixture: Fixture; atEnd: boolean; watchers: Watcher[]; onContinue?: () => void }) {
   const [m, setM] = useState<SpatialMatch | null>(null);
   const [replayable, setReplayable] = useState(true);
   useEffect(() => {
@@ -161,7 +164,7 @@ function Replay({ row, clubs, fixture, atEnd, watchers }: { row: MatchRow; clubs
     return () => clearTimeout(t);
   }, [row]);
   if (replayable && !m) return <div className="page"><span className="lbl">Loading match</span></div>;
-  return <Playback key={m ? 'sim' : 'none'} m={m} row={row} clubs={clubs} fixture={fixture} startAtEnd={atEnd} watchers={watchers} />;
+  return <Playback key={m ? 'sim' : 'none'} m={m} row={row} clubs={clubs} fixture={fixture} startAtEnd={atEnd} watchers={watchers} onContinue={onContinue} />;
 }
 
 /** The match as it happens: same moment on every screen. */
@@ -229,8 +232,8 @@ export interface LiveControl {
   panel: React.ReactNode;
 }
 
-export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }: {
-  m: SpatialMatch | null; row: MatchRow; clubs: [Club, Club]; fixture: Fixture; startAtEnd?: boolean; watchers: Watcher[]; live?: LiveControl;
+export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, onContinue }: {
+  m: SpatialMatch | null; row: MatchRow; clubs: [Club, Club]; fixture: Fixture; startAtEnd?: boolean; watchers: Watcher[]; live?: LiveControl; onContinue?: () => void;
 }) {
   const [home, away] = clubs;
   const awayColour = hexDist(home.primary_color, away.primary_color) < 120 ? away.secondary_color : away.primary_color;
@@ -475,7 +478,11 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
                   </div>
                 </div>
                 {!done && <button className="btn" onClick={skip}><Icon name="skip" /> Skip to result</button>}
+                {done && onContinue && <button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button>}
               </div>
+            )}
+            {!m && done && onContinue && (
+              <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button></div>
             )}
           </div>
 
