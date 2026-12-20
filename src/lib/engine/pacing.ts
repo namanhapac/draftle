@@ -24,7 +24,10 @@ const WEIGHT = { dead: 0.6, open: 1, minor: 2, shot: 4 };
 
 /** Match seconds per real second for big chances, the same at every speed:
  * only the rest of the match runs faster or slower with the speed setting. */
-export const BIG_CHANCE_RATE = { buildUp: 3.3, shot: 1.3 };
+export const BIG_CHANCE_RATE = { buildUp: 3.3, shot: 1.3, strike: 0.8 };
+
+/** Match seconds before and after a big-chance shot that play at BIG_CHANCE_RATE.strike. */
+const STRIKE = [0.25, 0.35];
 
 /** Open play never runs faster than this. On Fast a match with many big
  * chances runs a little over its length rather than blur the rest. */
@@ -121,7 +124,9 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], s
     const shotFrom = e.t - 2.5, to = (e.tEnd ?? e.t) + 2.5;
     for (let i = at(from); i < n && frames[i][0] <= to; i++) {
       const t = frames[i][0];
-      const [lvl, r] = t >= shotFrom ? [4, BIG_CHANCE_RATE.shot] : [3, BIG_CHANCE_RATE.buildUp];
+      // The strike itself plays a touch slower than real time: a beat to see it leave the boot.
+      const strike = t >= e.t - STRIKE[0] && t <= e.t + STRIKE[1];
+      const [lvl, r] = t >= shotFrom ? [4, strike ? BIG_CHANCE_RATE.strike : BIG_CHANCE_RATE.shot] : [3, BIG_CHANCE_RATE.buildUp];
       if (!fixed[i] || r < fixed[i]) { fixed[i] = r; levels[i] = Math.max(levels[i], lvl); }
     }
   }
@@ -144,7 +149,7 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], s
     for (let i = 0; i + 1 < n; i++) kk += (frames[i + 1][0] - frames[i][0]) * raw[i];
     kk /= budget(s);
     let w = raw;
-    for (let round = 0; round < 12; round++) {
+    for (let round = 0; round < 60; round++) {
       w = Float32Array.from(raw);
       for (let i = 0; i < n; i++) if (fixed[i]) w[i] = kk / fixed[i];
       // Blend weights forward and back. The blend spans a set number of real

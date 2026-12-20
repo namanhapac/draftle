@@ -271,7 +271,9 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 .sp-card i { width: 10px; height: 14px; border-radius: 2px; border: 1.5px solid var(--ground); display: inline-block; }
 .sp-card.yellow i { background: #f2c230; }
 .sp-card.red i { background: var(--red); }
-.sp-dim { animation: spfade .5s ease-out both; }
+.sp-ring { animation: spfade .5s ease-out both; }
+@keyframes ripple { 0% { opacity: 0; transform: scaleX(.2); } 20% { opacity: 1; transform: scaleX(1.1); } 100% { opacity: 0; transform: scaleX(.6); } }
+.net-ripple path { transform-box: fill-box; transform-origin: left center; animation: ripple 1.4s ease-out both; }
 @keyframes spring { to { stroke-dashoffset: -4; } }
 .sp-taker-ring { animation: spring 1s linear infinite; }
 @media (max-width: 560px) { .sp-kind .px { font-size: 14px; } .sp-banner { top: 8px; left: 8px; } }

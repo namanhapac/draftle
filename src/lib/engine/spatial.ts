@@ -143,7 +143,7 @@ interface OnPitch {
   st: PlayerMatchState;
 }
 
-type FlightKind = 'pass' | 'through' | 'long' | 'cross' | 'shot' | 'clear';
+export type FlightKind = 'pass' | 'through' | 'long' | 'cross' | 'shot' | 'clear';
 
 type FlightRes =
   | { type: 'receive'; by: Body }
@@ -192,6 +192,20 @@ export interface SetPiece {
   t0: number;
   at: number;
   taker: string | null;
+}
+
+/** A ball flight as the viewer draws it (curve, dip and speed are drawn from these). */
+export interface BallFlight {
+  kind: FlightKind;
+  t0: number;
+  dur: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  peak: number;
+  /** Shots only. */
+  outcome?: ShotOutcome;
 }
 
 /** One recorded tick for the viewer. Layout: see FRAME_HEAD. */
@@ -244,6 +258,8 @@ export class SpatialMatch {
   readonly possessionTime: [number, number] = [0, 0];
   /** Penalties, corners and free kicks, for the viewer. Never read by the engine. */
   readonly setPieces: SetPiece[] = [];
+  /** Every ball flight, for the viewer. Never read by the engine. */
+  readonly flights: BallFlight[] = [];
   links: [LinkInfo[], LinkInfo[]] = [[], []];
   /** Elapsed simulated seconds (frames use this). */
   t = 0;
@@ -1376,6 +1392,7 @@ export class SpatialMatch {
     this.owner = null;
     this.carry = null;
     this.flight = { kind, from, x0: this.ball.x, y0: this.ball.y, x1, y1, t0: this.t, dur: Math.max(0.15, dur), peak, res };
+    this.flights.push({ kind, t0: this.t, dur: this.flight.dur, x0: this.ball.x, y0: this.ball.y, x1, y1, peak, outcome: res.type === 'shot' ? res.outcome : undefined });
     // Tell the player the ball is meant for where to go.
     const by = (res as { by?: Body }).by;
     if (by && res.type !== 'shot') by.task = { x: x1, y: y1 };

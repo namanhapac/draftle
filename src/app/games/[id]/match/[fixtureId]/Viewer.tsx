@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/client';
 import { type SpatialMatch, FRAME_HEAD } from '@/lib/engine/spatial';
 import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
+import { flightAt, flightPos, hasTrail } from '@/lib/engine/flight';
 import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, setPieceMoments, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
 import { LIVE_COLUMNS, runLive, type HalftimeChanges, type LiveRow } from '@/lib/engine-server/live';
 import { asLook, shortName, type Look } from '@/lib/kit';
@@ -620,20 +621,39 @@ function SetPieceBanner({ m, sm, vt, clubs }: { m: SpatialMatch; sm: SetPieceMom
   );
 }
 
+/** The goal whose net is still rippling at vt, if any (1.6 match seconds after it goes in). */
+function lastGoalNet(m: SpatialMatch, vt: number): { t: number; side: 1 | -1; y: number } | null {
+  for (let i = m.flights.length - 1; i >= 0; i--) {
+    const f = m.flights[i];
+    if (f.t0 > vt) continue;
+    const end = f.t0 + f.dur;
+    if (vt - end > 1.6) return null;
+    if (f.kind === 'shot' && f.outcome === 'goal' && vt >= end) return { t: end, side: f.x1 > 52.5 ? 1 : -1, y: f.y1 };
+  }
+  return null;
+}
+
 function Pitch({ m, vt, fi, colours, moment }: { m: SpatialMatch; vt: number; fi: number; colours: string[]; moment?: SetPieceMoment | null }) {
   const F = m.frames;
   const a = F[fi], b = F[Math.min(F.length - 1, fi + 1)];
   const k = b[0] > a[0] ? Math.max(0, Math.min(1, (vt - a[0]) / (b[0] - a[0]))) : 0;
   const lerp = (i: number) => a[i] + (b[i] - a[i]) * k;
-  const bx = lerp(1), by = lerp(2), bz = lerp(3);
+  // In the air the ball follows its flight's own curve, dip and pace (flight.ts).
+  const fl = a[5] === 1 ? flightAt(m.flights, vt) : null;
+  const fu = fl ? (vt - fl.t0) / fl.dur : 0;
+  const fp = fl ? flightPos(fl, fu) : null;
+  const bx = fp ? fp.x : lerp(1), by = fp ? fp.y : lerp(2), bz = fp ? fp.z : lerp(3);
+  const trail = fl && hasTrail(fl) && fu > 0.05 ? [0.05, 0.1, 0.15].map((d) => flightPos(fl, fu - d)) : [];
+  // Goals ripple the net for a moment after the ball goes in.
+  const goalIn = m.flights.length ? lastGoalNet(m, vt) : null;
+  // The ball turns as it moves: a seam drawn at an angle that follows its path.
+  const spin = ((bx * 47 + by * 31) % 360 + 360) % 360;
   const owner = a[5] === 0 ? a[4] : -1;
   const sp = moment?.sp;
   const takerIdx = sp?.taker ? m.roster.indexOf(sp.taker) : -1;
   const cardIdx = moment?.card ? m.roster.indexOf(moment.card.players[0]) : -1;
   const cardRed = !!moment?.card && (moment.card.kind === 'red' || moment.card.importance >= 3);
   const settingUp = !!sp && vt < sp.at;
-  // The spotlight follows the ball; for a penalty or a corner it frames the box.
-  const spot = sp ? (sp.kind === 'freekick' ? { x: bx, y: by, r: 26 } : { x: sp.team === 0 ? 92 : 13, y: 34, r: 24 }) : null;
   const stripes = Array.from({ length: 10 }, (_, i) => <rect key={i} x={i * 10.5} y={0} width={10.5} height={68} fill={i % 2 ? '#13563B' : '#1F7350'} />);
   return (
     <svg viewBox="-3 -3 111 74" style={{ display: 'block', width: '100%', background: '#13563B' }} role="img" aria-label="Pitch">
@@ -647,22 +667,14 @@ function Pitch({ m, vt, fi, colours, moment }: { m: SpatialMatch; vt: number; fi
         <path d="M16.5 26.7a9.15 9.15 0 0 1 0 14.6M88.5 26.7a9.15 9.15 0 0 0 0 14.6" />
       </g>
       <rect x={-1.2} y={30.34} width={1.2} height={7.32} fill="#FFF7E8" /><rect x={105} y={30.34} width={1.2} height={7.32} fill="#FFF7E8" />
-      {spot && (
-        <g className="sp-dim">
-          <defs>
-            <radialGradient id="sp-hole">
-              <stop offset="60%" stopColor="#000" />
-              <stop offset="100%" stopColor="#fff" />
-            </radialGradient>
-            <mask id="sp-mask" maskUnits="userSpaceOnUse" x={-3} y={-3} width={111} height={74}>
-              <rect x={-3} y={-3} width={111} height={74} fill="#fff" />
-              <circle cx={spot.x} cy={spot.y} r={spot.r} fill="url(#sp-hole)" />
-            </mask>
-          </defs>
-          <rect x={-3} y={-3} width={111} height={74} fill="#22201C" fillOpacity={0.42} mask="url(#sp-mask)" />
-          {settingUp && sp!.kind !== 'corner' && (
-            <circle cx={bx} cy={by} r={9.15} fill="none" stroke="#E9A426" strokeWidth={0.35} strokeDasharray="1 1" strokeOpacity={0.9} />
-          )}
+      {settingUp && sp!.kind !== 'corner' && (
+        <circle cx={bx} cy={by} r={9.15} fill="none" stroke="#E9A426" strokeWidth={0.35} strokeDasharray="1 1" strokeOpacity={0.9} className="sp-ring" />
+      )}
+      {goalIn && (
+        <g transform={`translate(${goalIn.side === 1 ? 105 : 0} 34)`} className="net-ripple" key={goalIn.t}>
+          {[-3, -1.5, 0, 1.5, 3].map((y) => (
+            <path key={y} d={`M0 ${y} Q ${goalIn.side * (2.2 - Math.abs(y) * 0.35)} ${y + (goalIn.y - 34) * 0.3} 0 ${y}`} stroke="#FFF7E8" strokeWidth={0.18} fill="none" opacity={0.85} />
+          ))}
         </g>
       )}
       {m.roster.map((id, i) => {
@@ -686,9 +698,15 @@ function Pitch({ m, vt, fi, colours, moment }: { m: SpatialMatch; vt: number; fi
           </g>
         );
       })}
+      {trail.map((p, i) => (
+        <circle key={i} cx={p.x} cy={p.y - p.z * 0.45} r={0.75 - i * 0.15} fill="#FFF7E8" opacity={0.45 - i * 0.13} />
+      ))}
       <g transform={`translate(${bx.toFixed(2)} ${by.toFixed(2)})`}>
-        <ellipse rx={1.1} ry={0.5} cy={1} fill="#0005" opacity={Math.max(0.25, 1 - bz * 0.08)} />
-        <circle cy={-bz * 0.45} r={0.95 + bz * 0.04} fill="#FFF7E8" stroke="#22201C" strokeWidth={0.25} />
+        <ellipse rx={1.1 - Math.min(0.5, bz * 0.05)} ry={0.5 - Math.min(0.2, bz * 0.02)} cy={1} fill="#0005" opacity={Math.max(0.2, 1 - bz * 0.08)} />
+        <g transform={`translate(0 ${(-bz * 0.45).toFixed(2)}) rotate(${spin.toFixed(0)})`}>
+          <circle r={0.95 + bz * 0.04} fill="#FFF7E8" stroke="#22201C" strokeWidth={0.25} />
+          <path d={`M${-0.55 - bz * 0.02} 0 Q 0 0.45 ${0.55 + bz * 0.02} 0`} stroke="#22201C" strokeWidth={0.16} fill="none" opacity={0.7} />
+        </g>
       </g>
     </svg>
   );
