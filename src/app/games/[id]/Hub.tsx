@@ -1,8 +1,10 @@
 'use client';
+import { useState } from 'react';
 import Link from 'next/link';
 import { Crest, Icon } from '@/components/ui';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Game, type LiveLite, type TableRow } from './types';
 import type { MatchLines } from './GameRoom';
+import { LiveNowModal } from './LiveNow';
 
 const FORM_BG = { W: 'var(--pitch)', D: 'var(--ink-2)', L: 'var(--red)' } as const;
 
@@ -50,44 +52,57 @@ function Standings({ title, rows, myClub, compact }: { title: string; rows: Tabl
   );
 }
 
-export function FixtureRow({ game, f, clubs, next, myClub, live }: { game: Game; f: Fixture; clubs: Map<string, Club>; next?: number; myClub?: Club; live?: LiveLite }) {
+export function FixtureRow({ game, f, clubs, next, myClub, live, blockedBy, onBlocked }: {
+  game: Game; f: Fixture; clubs: Map<string, Club>; next?: number; myClub?: Club; live?: LiveLite;
+  blockedBy?: Fixture; onBlocked?: (f: Fixture) => void;
+}) {
   const h = clubs.get(f.home_club_id);
   const a = clubs.get(f.away_club_id);
   const played = f.status === 'played';
   const playable = f.status === 'scheduled' && f.matchday === next;
-  const mine = myClub && (f.home_club_id === myClub.id || f.away_club_id === myClub.id);
+  const mine = !!myClub && (f.home_club_id === myClub.id || f.away_club_id === myClub.id);
+  const onAir = isLive(live);
   const won = (id: string) => played && f.winner_club_id === id;
+  const href = `/games/${game.id}/match/${f.id}`;
+  const cls = ['fx-row', mine && 'mine', onAir && 'live'].filter(Boolean).join(' ');
+  const side = (c: Club | undefined, id: string, home: boolean) => (
+    <span className={`fx-side${home ? ' home' : ''}`} style={{ fontWeight: won(id) ? 800 : 600 }}>
+      {home && <span className="fx-name">{c?.name}</span>}
+      {c && <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={20} />}
+      {!home && <span className="fx-name">{c?.name}</span>}
+      {c && c.id === myClub?.id && <span className="tag fx-you">You</span>}
+    </span>
+  );
   return (
-    <div className="row" style={{ padding: '10px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap', gap: 12, background: mine ? '#f3d9c4' : undefined }}>
-      <span className="row" style={{ flex: 1, justifyContent: 'flex-end', gap: 8, flexWrap: 'nowrap', minWidth: 0, fontWeight: won(f.home_club_id) ? 800 : 600 }}>
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h?.name}</span>
-        {h && <Crest primary={h.primary_color} secondary={h.secondary_color} look={h.club_look} size={20} />}
-      </span>
-      <span style={{ width: 92, textAlign: 'center', flexShrink: 0 }}>
+    <div className={cls}>
+      {side(h, f.home_club_id, true)}
+      <span className="fx-mid">
         {played ? (
           <>
             <span className="px" style={{ fontSize: 20 }}>{f.home_score} – {f.away_score}</span>
             {f.home_pens != null && <span className="mono muted" style={{ display: 'block', fontSize: 10 }}>{f.home_pens}–{f.away_pens} pens</span>}
           </>
-        ) : <span className="lbl" style={isLive(live) ? { color: 'var(--red)' } : undefined}>{isLive(live) ? 'Live' : f.status === 'playing' ? 'Playing' : 'v'}</span>}
+        ) : onAir ? <span className="live-dot lbl">Live</span>
+          : <span className="lbl">{f.status === 'playing' ? 'Playing' : 'v'}</span>}
       </span>
-      <span className="row" style={{ flex: 1, gap: 8, flexWrap: 'nowrap', minWidth: 0, fontWeight: won(f.away_club_id) ? 800 : 600 }}>
-        {a && <Crest primary={a.primary_color} secondary={a.secondary_color} look={a.club_look} size={20} />}
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a?.name}</span>
-      </span>
-      <span style={{ width: 96, textAlign: 'right', flexShrink: 0 }}>
-        {played && <Link className="btn small" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch</Link>}
-        {isLive(live) && <Link className="btn primary small" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch live</Link>}
-        {playable && !isLive(live) && <Link className="btn small" href={`/games/${game.id}/match/${f.id}`}><Icon name="ball" size={12} /> {mine ? 'Match' : 'Watch'}</Link>}
+      {side(a, f.away_club_id, false)}
+      <span className="fx-act">
+        {played && <Link className="btn small" href={href}><Icon name="play" size={12} /> Watch</Link>}
+        {onAir && <Link className="btn primary small" href={href}><Icon name="play" size={12} /> Watch live</Link>}
+        {playable && !onAir && (mine && blockedBy && onBlocked
+          ? <button className="btn small" aria-disabled="true" onClick={() => onBlocked(blockedBy)}><Icon name="ball" size={12} /> Match</button>
+          : <Link className={mine ? 'btn dark small' : 'btn small'} href={href}><Icon name="ball" size={12} /> {mine ? 'Match' : 'Watch'}</Link>)}
       </span>
     </div>
   );
 }
 
 export function FixtureList({ game, clubs, fixtures, myClub, lives }: { game: Game; clubs: Club[]; fixtures: Fixture[]; myClub?: Club; lives: LiveLite[] }) {
+  const [blocked, setBlocked] = useState<Fixture | null>(null);
   const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const next = fixtures.find((f) => f.status !== 'played')?.matchday;
+  const liveNow = fixtures.find((f) => isLive(liveBy.get(f.id)));
   const days = [...new Set(fixtures.map((f) => `${f.stage}:${f.group_label}:${f.matchday}`))];
   return (
     <section className="panel" aria-label="Fixtures">
@@ -101,10 +116,14 @@ export function FixtureList({ game, clubs, fixtures, myClub, lives }: { game: Ga
               <span className="lbl" style={{ color: 'inherit' }}>{stageLabel(list[0])}</span>
               {current && <span className="lbl" style={{ color: 'var(--gold)' }}>Next</span>}
             </div>
-            {list.map((f) => <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={next} myClub={myClub} live={liveBy.get(f.id)} />)}
+            {list.map((f) => (
+              <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={next} myClub={myClub} live={liveBy.get(f.id)}
+                blockedBy={liveNow && liveNow.id !== f.id ? liveNow : undefined} onBlocked={setBlocked} />
+            ))}
           </div>
         );
       })}
+      {blocked && <LiveNowModal game={game} fixture={blocked} clubs={clubById} onClose={() => setBlocked(null)} />}
     </section>
   );
 }

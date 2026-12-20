@@ -643,3 +643,33 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
   .res-stage { gap: 14px; } .res-tr { grid-template-columns: 28px minmax(0, 1fr) 32px 44px 44px 36px; padding: 0 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .res-tr { transition: none; } .res-confetti { display: none; } }
+
+/* Fixture rows (Hub, Table) */
+.fx-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1fr) 132px; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 2px solid var(--ground-2); }
+.fx-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fx-side.home { justify-content: flex-end; }
+.fx-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-mid { text-align: center; }
+.fx-act { display: flex; justify-content: flex-end; }
+.fx-act .btn { width: 120px; }
+.fx-you { background: var(--red); color: var(--on-red); flex-shrink: 0; }
+.fx-row.live { background: #f6e0d6; }
+.fx-row.mine { background: #f3d9c4; box-shadow: inset 6px 0 0 var(--red); padding-top: 14px; padding-bottom: 14px; }
+.fx-row.mine .fx-name { font-weight: 800; }
+.fx-row.mine.live { background: var(--ink); color: var(--ground); box-shadow: inset 6px 0 0 var(--red); }
+.fx-row.mine.live .live-dot { color: var(--red-l); }
+.fx-row.mine.live .btn.primary { box-shadow: 3px 3px 0 var(--gold); }
+.live-dot { display: inline-flex; align-items: center; gap: 6px; color: var(--red); }
+.live-dot::before { content: ''; width: 8px; height: 8px; background: currentColor; animation: ko-flick 1s steps(2) infinite; }
+@media (max-width: 640px) {
+  .fx-row { grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr); row-gap: 8px; }
+  .fx-act { grid-column: 1 / -1; justify-content: center; }
+  .fx-act:empty { display: none; }
+  .fx-you { display: none; }
+}
+
+/* Another match is live */
+.live-now { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 26px 22px; }
+.live-now-teams { display: flex; align-items: flex-start; justify-content: center; gap: 12px; }
+.live-now-team { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 160px; text-align: center; }
+.live-now-v { position: absolute; right: -14px; top: 16px; font-size: 22px; color: var(--ink-2); }
