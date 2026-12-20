@@ -449,10 +449,10 @@ function Play() {
                   <span className="row" style={{ justifyContent: 'space-between' }}><span className="px" style={{ fontSize: 22 }}>Have a code?</span><Icon name="hash" size={16} /></span>
                   <div className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
                     <label className="code-box">
-                      <span className="code-pre px">DRFT-</span>
+                      <span className="code-pre code">DRFT-</span>
                       <span className="sr-only">Lobby code</span>
-                      <input className="px" value={code} autoComplete="off" spellCheck={false} maxLength={4} placeholder="····"
-                        onChange={(e) => setCode(e.target.value.toUpperCase().replace(/^DRFT-?/, '').replace(ALPHA, '').slice(0, 4))}
+                      <input className="code" value={code} autoComplete="off" spellCheck={false} maxLength={4} placeholder="····"
+                        onChange={(e) => setCode(e.target.value.toUpperCase().replace(/^\s*DRFT[\s-]*/, '').replace(ALPHA, '').slice(0, 4))}
                         onPaste={(e) => { const m = e.clipboardData.getData('text').toUpperCase().match(/DRFT-([A-Z0-9]{3,4})/); if (m) { e.preventDefault(); setCode(m[1]); } }} />
                     </label>
                     <button type="submit" className="btn primary" disabled={code.length < 3} style={{ minHeight: 56 }}><Icon name="arrow" size={14} /> Join</button>

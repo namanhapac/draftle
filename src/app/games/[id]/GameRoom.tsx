@@ -72,7 +72,7 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
       <span className="row" style={{ gap: 8, padding: '10px 0', flexWrap: 'nowrap' }}>
         {setup ? (
           <>
-            <span className="bar-chip"><span className="lbl" style={{ color: 'var(--muted)' }}>Code</span><span className="px" style={{ fontSize: 18, letterSpacing: '.06em' }}>{game.lobby_code}</span></span>
+            <span className="bar-chip"><span className="lbl" style={{ color: 'var(--muted)' }}>Code</span><span className="code" style={{ fontSize: 17 }}>{game.lobby_code}</span></span>
             <button className="btn small" onClick={onInvite}><Icon name="share" size={12} /> Invite</button>
           </>
         ) : game.mode === 'quick' ? null : (
