@@ -187,3 +187,15 @@ export function PlayerFace({ id, name, role, size = 32, portrait }: { id: string
   }
   return <Shirt primary={LINE_COLOUR[lineOf(role)]} text={initials(name)} size={size} />;
 }
+
+// Full-screen loading state: the screen greys out and a ring spins in the
+// middle, so a load never shows as a blank page. Fades in after a beat so a
+// quick load doesn't flash.
+export function Loader({ label = 'Loading' }: { label?: string }) {
+  return (
+    <div className="loader" role="status" aria-live="polite">
+      <span className="loader-ring" aria-hidden="true" />
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}

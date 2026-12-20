@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/client';
 import { useRequireUser } from '@/lib/hooks/useUser';
 import { asLook, type Look } from '@/lib/kit';
 import { HomeView } from './HomeView';
+import { Loader } from '@/components/ui';
 import { buildHome, type HClub, type HFixture, type HGame, type HMatch, type HomeModel, type HProfile } from './home-model';
 
 const CLUB = 'id, game_id, name, short_code, owner_id, is_bot, manager_name, manager_look, draft_position, primary_color, secondary_color, club_look, formation, mentality, tactics, created_at';
@@ -43,6 +44,6 @@ export default function Home() {
     })();
   }, [userId, router]);
 
-  if (!me) return <div className="home-wrap" />;
+  if (!me) return <><div className="home-wrap" /><Loader /></>;
   return <HomeView name={me.name} look={me.look} philosophy={me.philosophy} model={model} staff={me.staff} />;
 }

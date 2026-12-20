@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { Crest, Icon, Logo, type IconName } from '@/components/ui';
+import { Loader, Crest, Icon, Logo, type IconName } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, LIVE_LITE, isLive, type LiveLite, MODE_LABEL, type Club, type Fixture, type Footballer, type Game, type Manager, type Pick, type SquadPlayer } from './types';
 import { asLook, shortName } from '@/lib/kit';
 import { Lobby } from './Lobby';
@@ -273,7 +273,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
       </div>
     );
   }
-  if (!game) return <div className="page"><span className="lbl">Loading</span></div>;
+  if (!game) return <Loader />;
 
   const setup = game.status === 'lobby' || game.status === 'drafting';
   const current: Tab = setup ? 'draft' : tab ?? 'hub';

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { Crest, Icon, Sprite } from '@/components/ui';
+import { Loader, Crest, Icon, Sprite } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook, type Look } from '@/lib/kit';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, tablesFor, type Club, type Fixture, type Game, type TableRow } from '../../types';
@@ -42,7 +42,7 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
   const winnerId = fixture.winner_club_id ?? (hs > as ? home.id : as > hs ? away.id : null);
   const winner = winnerId === home.id ? home : winnerId === away.id ? away : null;
 
-  if (!d) return <div className="page"><span className="lbl">Loading</span></div>;
+  if (!d) return <Loader />;
 
   const { game, clubs, fixtures } = d;
   const table = fixture.stage === 'league' || fixture.stage === 'group';

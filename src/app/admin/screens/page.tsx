@@ -8,7 +8,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireUser } from '@/lib/hooks/useUser';
 import { TopBar } from '@/components/shell';
-import { Icon } from '@/components/ui';
+import { Loader, Icon } from '@/components/ui';
 import { SCREENS, optsQuery, readOpts, screenOf, type Mode, type Opts, type You } from './screens';
 
 const WIDTHS: [string, string, number | null][] = [['desktop', 'Desktop', null], ['tablet', 'Tablet', 820], ['phone', 'Phone', 390]];
@@ -50,7 +50,7 @@ function Viewer() {
     router.replace(`${path}?${optsQuery(next)}&w=${w}`, { scroll: false });
   };
 
-  if (staff === null) return <div className="page"><span className="lbl">Loading</span></div>;
+  if (staff === null) return <Loader />;
   if (!staff) return <div className="narrow"><div className="empty">Staff only</div></div>;
 
   const src = def.real ? def.real(o.state) : `/admin/screens/view?${optsQuery(o)}`;
@@ -101,7 +101,7 @@ export default function ScreenViewer() {
   return (
     <main>
       <TopBar right={<Link className="btn small" href="/games"><Icon name="back" size={12} /> Home</Link>} />
-      <Suspense fallback={<div className="page"><span className="lbl">Loading</span></div>}>
+      <Suspense fallback={<Loader />}>
         <Viewer />
       </Suspense>
     </main>

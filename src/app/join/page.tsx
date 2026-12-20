@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/client';
 import { useRequireManager, useRequireUser } from '@/lib/hooks/useUser';
 import { clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/components/ClubEditor';
 import { CloseLink, TopBar } from '@/components/shell';
-import { Crest, Icon } from '@/components/ui';
+import { Loader, Crest, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook } from '@/lib/kit';
 
@@ -74,7 +74,7 @@ function JoinForm() {
   }
 
 
-  if (!userId) return <TopBar right={<CloseLink />} />;
+  if (!userId) return <><TopBar right={<CloseLink />} /><Loader /></>;
 
   const shown = looking ? null : preview;
   const ready = shown && !shown.pending ? shown : null;

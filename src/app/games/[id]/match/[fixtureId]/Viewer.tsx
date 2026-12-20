@@ -12,7 +12,7 @@ import { Result } from './Result';
 import { Halftime, Lineups, makeTimeline, Pregame, useLiveVt, useServerOffset, useWatchers, Watchers, type Watcher } from './live';
 import { ENGINE_VERSION, replayable as canReplay } from '@/lib/engine-server/run';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
-import { Crest, Icon, Wordmark } from '@/components/ui';
+import { Loader, Crest, Icon, Wordmark } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, type Club, type Fixture } from '../../types';
 
 // Match viewer. Matches are simulated on the server and stored as seed +
@@ -120,7 +120,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   );
 
   if (err && !fixture) return <>{appbar}<div className="narrow"><div className="empty">{err}</div></div></>;
-  if (!loaded || !fixture || !clubs) return <>{appbar}<div className="page"><span className="lbl">Loading</span></div></>;
+  if (!loaded || !fixture || !clubs) return <>{appbar}<Loader /></>;
 
   const phase = live?.phase;
   const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
@@ -146,7 +146,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     );
   }
 
-  if (!row) return <>{appbar}<div className="page"><span className="lbl">Loading match</span></div></>;
+  if (!row) return <>{appbar}<Loader label="Loading match" /></>;
   if (showResult) return <>{appbar}<Result gameId={gameId} fixture={fixture} pair={clubs} userId={userId} onBack={() => setShowResult(false)} /></>;
   return <>{appbar}<Replay row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done'} watchers={watchers} onContinue={isDemo ? undefined : () => { setShowResult(true); window.scrollTo(0, 0); }} /></>;
 }
@@ -164,7 +164,7 @@ function Replay({ row, clubs, fixture, atEnd, watchers, onContinue }: { row: Mat
     }, 30);
     return () => clearTimeout(t);
   }, [row]);
-  if (replayable && !m) return <div className="page"><span className="lbl">Loading match</span></div>;
+  if (replayable && !m) return <Loader label="Loading match" />;
   return <Playback key={m ? 'sim' : 'none'} m={m} row={row} clubs={clubs} fixture={fixture} startAtEnd={atEnd} watchers={watchers} onContinue={onContinue} />;
 }
 
@@ -212,7 +212,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
     }
   }, [m, vt, htT, lastT, live.phase, live.fixture_id, act]);
 
-  if (!m || !sims || sims.key !== key) return <div className="page"><span className="lbl">Loading match</span></div>;
+  if (!m || !sims || sims.key !== key) return <Loader label="Loading match" />;
   const row: MatchRow = {
     seed: Number(live.seed), engine_version: ENGINE_VERSION, home_sheet: live.home_sheet!, away_sheet: live.away_sheet!,
     home_score: 0, away_score: 0, home_pens: null, away_pens: null, stats: [{}, {}] as unknown as MatchRow['stats'], player_lines: [],

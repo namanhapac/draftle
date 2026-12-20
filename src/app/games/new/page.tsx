@@ -7,7 +7,7 @@ import { clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/compo
 import { PixelGrid } from '@/components/PixelGrid';
 import { crestGrid } from '@/lib/club-look';
 import { CloseLink, TopBar } from '@/components/shell';
-import { Icon } from '@/components/ui';
+import { Loader, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook } from '@/lib/kit';
 import { REGION_LABEL, regionGuess } from '@/lib/region';
@@ -277,7 +277,7 @@ function Play() {
     filters.budget !== 'all' && `£${filters.budget}M`, filters.timer !== 'all' && `${filters.timer}s`, filters.seats && 'Seats free', !filters.drafting && 'No drafts',
   ].filter(Boolean) as string[];
 
-  if (!userId) return <TopBar right={<CloseLink href="/games" />} />;
+  if (!userId) return <><TopBar right={<CloseLink href="/games" />} /><Loader /></>;
   const look = club?.look;
   const fullCode = `DRFT-${code}`;
 

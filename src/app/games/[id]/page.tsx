@@ -3,8 +3,9 @@ import { Suspense } from 'react';
 import { useParams } from 'next/navigation';
 import { useRequireUser } from '@/lib/hooks/useUser';
 import { GameRoom } from './GameRoom';
+import { Loader } from '@/components/ui';
 
-const Loading = () => <div className="page"><span className="lbl">Loading</span></div>;
+const Loading = () => <Loader />;
 
 function Room() {
   const { id } = useParams<{ id: string }>();
