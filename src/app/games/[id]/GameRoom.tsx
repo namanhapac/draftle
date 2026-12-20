@@ -8,7 +8,8 @@ import { CLUB_COLUMNS, FIXTURE_COLUMNS, LIVE_LITE, isLive, type LiveLite, MODE_L
 import { asLook, shortName } from '@/lib/kit';
 import { Lobby } from './Lobby';
 import { DraftRoom, DraftBoard } from './Draft';
-import { Hub, TableTab } from './Hub';
+import { TableTab } from './Hub';
+import { KickOff } from './KickOff';
 import { ClubSwitcher, OtherSquad } from './SquadView';
 import { Lineup } from './Lineup';
 import { Squads } from './Squads';
@@ -73,12 +74,7 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
             <span className="bar-chip"><span className="lbl" style={{ color: 'var(--muted)' }}>Code</span><span className="px" style={{ fontSize: 18, letterSpacing: '.06em' }}>{game.lobby_code}</span></span>
             <button className="btn small" onClick={onInvite}><Icon name="share" size={12} /> Invite</button>
           </>
-        ) : game.mode === 'quick' ? (
-          <span className="bar-chip" style={{ background: game.status === 'finished' ? 'var(--gold)' : 'var(--pitch)', color: game.status === 'finished' ? 'var(--ink)' : 'var(--on-red)' }}>
-            <span className="lbl" style={{ color: 'inherit' }}>1v1</span>
-            <span className="px" style={{ fontSize: 15 }}>{game.status === 'finished' ? 'Full time' : 'Kick-off'}</span>
-          </span>
-        ) : (
+        ) : game.mode === 'quick' ? null : (
           <span className="bar-chip" style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
             <span className="row" style={{ gap: 8, height: '100%', padding: '0 12px', background: game.status === 'finished' ? 'transparent' : 'var(--pitch)', flexWrap: 'nowrap' }}>
               <span className="lbl" style={{ color: 'var(--on-red)' }}>Season</span>
@@ -223,15 +219,18 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     if (!myClubId) return;
     const kick = lives.find((l) => l.phase === 'first_half' && Date.now() - Date.parse(l.phase_at) < 30_000
       && fixtures.some((f) => f.id === l.fixture_id && (f.home_club_id === myClubId || f.away_club_id === myClubId)));
-    if (kick) router.push(`/games/${gameId}/match/${kick.fixture_id}`);
+    if (!kick) return;
+    // The Kick-off tab shows the 3-2-1 first; the match page picks up from there.
+    const t = setTimeout(() => router.push(`/games/${gameId}/match/${kick.fixture_id}`), Math.max(0, Date.parse(kick.phase_at) + 4000 - Date.now()));
+    return () => clearTimeout(t);
   }, [lives, fixtures, myClubId, gameId, router]);
 
-  async function kickOff(fixtureId: string) {
+  async function kickOff(fixtureId: string, stay = false) {
     setErr(null);
     const res = await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ready' }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) return setErr(body.error ?? 'Could not kick off');
-    router.push(`/games/${gameId}/match/${fixtureId}`);
+    if (!stay) router.push(`/games/${gameId}/match/${fixtureId}`);
   }
 
   useEffect(() => {
@@ -269,9 +268,9 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const open = fixtures.filter((f) => f.status !== 'played');
   const quick = game.mode === 'quick';
   const tabs: [Tab, string, IconName][] = quick
-    ? [['hub', 'Hub', 'home'], ['squad', 'Your squad', 'shirt'], ['draft', 'Draft', 'list']]
-    : [['hub', 'Hub', 'home'], ['squad', 'Your squad', 'shirt'], ['table', 'Table', 'chart'], ['draft', 'Draft', 'list']];
-  // Ready-up for my next match, used by the lineup page (the Hub has its own kick-off card).
+    ? [['hub', 'Kick-off', 'ball'], ['squad', 'Your squad', 'shirt'], ['draft', 'Draft', 'list']]
+    : [['hub', 'Kick-off', 'ball'], ['table', game.mode === 'tournament' ? 'Tournament' : 'Table', 'chart'], ['squad', 'Your squad', 'shirt'], ['draft', 'Draft', 'list']];
+  // Ready-up for my next match, used by the lineup page (the Kick-off tab has its own).
   const myNext = myClub && game.status === 'in_season' ? fixtures.find((f) => f.status !== 'played' && (f.home_club_id === myClub.id || f.away_club_id === myClub.id)) : undefined;
   const nextDay = open.length ? Math.min(...open.map((f) => f.matchday)) : undefined;
   const readyUp = myNext && myNext.matchday === nextDay ? (() => {
@@ -281,7 +280,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     const otherLive = lives.some((l) => l.fixture_id !== myNext.id && isLive(l));
     return {
       state: (me || isLive(lv) ? 'waiting' : otherLive ? 'blocked' : 'can') as 'can' | 'waiting' | 'blocked',
-      go: () => kickOff(myNext.id),
+      go: async () => { await kickOff(myNext.id, true); setTab('hub'); },
       open: () => router.push(`/games/${gameId}/match/${myNext.id}`),
     };
   })() : undefined;
@@ -324,9 +323,9 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
                 : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
           )}
           {!setup && current === 'hub' && (
-            <Hub game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} squadSize={squad.length} onTab={setTab} onKickOff={kickOff} />
+            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} squadSize={squad.length} onTab={setTab} onKickOff={(id) => kickOff(id, true)} />
           )}
-          {!setup && current === 'table' && !quick && <TableTab clubs={clubs} fixtures={fixtures} matches={matches} myClub={myClub} />}
+          {!setup && current === 'table' && !quick && <TableTab game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} />}
         </div>
       </div>
 
