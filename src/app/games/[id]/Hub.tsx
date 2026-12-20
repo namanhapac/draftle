@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { Crest, Icon, Sprite } from '@/components/ui';
+import { Crest, Icon } from '@/components/ui';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Game, type LiveLite, type TableRow } from './types';
 import type { MatchLines } from './GameRoom';
 
@@ -84,168 +84,6 @@ export function FixtureRow({ game, f, clubs, next, myClub, live }: { game: Game;
   );
 }
 
-function progressLabel(game: Game, fixtures: Fixture[]) {
-  if (game.status === 'finished') return 'Finished';
-  const nextF = fixtures.find((f) => f.status !== 'played');
-  if (!nextF) return '';
-  if (nextF.stage === 'semi' || nextF.stage === 'final') return stageLabel(nextF);
-  const days = Math.max(...fixtures.filter((f) => f.stage === nextF.stage).map((f) => f.matchday));
-  return `Matchday ${nextF.matchday} of ${days}`;
-}
-
-export function Hub({ game, clubs, fixtures, matches, lives, myClub, squadSize, onTab, onKickOff }: {
-  game: Game; clubs: Club[]; fixtures: Fixture[]; matches: MatchLines[]; lives: LiveLite[]; myClub?: Club; squadSize: number;
-  onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>;
-}) {
-  const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
-  const liveNow = fixtures.find((f) => isLive(liveBy.get(f.id)));
-  const clubById = new Map(clubs.map((c) => [c.id, c]));
-  const tables = tablesFor(clubs, fixtures);
-  const next = fixtures.find((f) => f.status !== 'played')?.matchday;
-  const myNext = myClub && fixtures.find((f) => f.status !== 'played' && (f.home_club_id === myClub.id || f.away_club_id === myClub.id));
-  const final = fixtures.find((f) => f.stage === 'final' && f.status === 'played');
-  const champion = game.status === 'finished' ? (final ? clubById.get(final.winner_club_id ?? '') : tables[0].rows[0]?.club) : undefined;
-
-  // Golden boot: goals from every stored match ledger.
-  const fixtureById = new Map(fixtures.map((f) => [f.id, f]));
-  const scorers = new Map<string, { name: string; club?: Club; goals: number; assists: number }>();
-  for (const m of matches) {
-    const f = fixtureById.get(m.fixture_id);
-    if (f?.status !== 'played') continue; // a live match's goals count once it ends
-    for (const l of m.player_lines ?? []) {
-      if (!l.goals && !l.assists) continue;
-      const club = f ? clubById.get(l.team === 0 ? f.home_club_id : f.away_club_id) : undefined;
-      const s = scorers.get(l.id) ?? { name: l.name, club, goals: 0, assists: 0 };
-      s.goals += l.goals; s.assists += l.assists;
-      scorers.set(l.id, s);
-    }
-  }
-  const boot = [...scorers.values()].filter((s) => s.goals > 0).sort((a, b) => b.goals - a.goals || b.assists - a.assists).slice(0, 5);
-
-  return (
-    <div className="page">
-      {champion && (
-        <section className="panel dark" style={{ display: 'flex', alignItems: 'center', gap: 24, padding: '20px 28px', marginBottom: 28, flexWrap: 'wrap' }}>
-          <Sprite src="trophy.png" w={72} h={72} alt="Trophy" />
-          <Crest primary={champion.primary_color} secondary={champion.secondary_color} look={champion.club_look} size={56} />
-          <div>
-            <div className="lbl" style={{ color: 'var(--gold)' }}>Champions</div>
-            <div className="px" style={{ fontSize: 40, lineHeight: 1 }}>{champion.name}</div>
-          </div>
-        </section>
-      )}
-      {liveNow && (() => {
-        const h = clubById.get(liveNow.home_club_id)!, a = clubById.get(liveNow.away_club_id)!;
-        return (
-          <section className="panel dark" style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '14px 20px', marginBottom: 24, flexWrap: 'wrap' }} aria-label="Live now">
-            <span className="tag" style={{ background: 'var(--red)' }}>Live now</span>
-            <Crest primary={h.primary_color} secondary={h.secondary_color} look={h.club_look} size={24} />
-            <span className="px" style={{ fontSize: 20 }}>{h.name} v {a.name}</span>
-            <Crest primary={a.primary_color} secondary={a.secondary_color} look={a.club_look} size={24} />
-            <Link className="btn primary small" style={{ marginLeft: 'auto' }} href={`/games/${game.id}/match/${liveNow.id}`}><Icon name="play" size={12} /> Watch live</Link>
-          </section>
-        );
-      })()}
-      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 20 }}>
-        <h1 className="title">{game.name}</h1>
-        <span className="tag" style={{ fontSize: 12, padding: '6px 10px' }}>{progressLabel(game, fixtures)}</span>
-      </div>
-      <div className="grid-main">
-        <div className="stack" style={{ gap: 24 }}>
-          {game.mode === 'quick' ? (() => {
-            const f = fixtures[0];
-            if (!f) return null;
-            const h = clubById.get(f.home_club_id), a = clubById.get(f.away_club_id);
-            if (!h || !a) return null;
-            const played = f.status === 'played';
-            return (
-              <section className="panel" aria-label="The match" style={{ overflow: 'hidden' }}>
-                <div className="panel-head"><span className="lbl">The match</span><span className="lbl" style={{ color: played ? 'var(--pitch)' : 'var(--red)' }}>{played ? 'Full time' : isLive(liveBy.get(f.id)) ? 'Live' : 'Kick-off'}</span></div>
-                <div className="row" style={{ justifyContent: 'center', gap: 32, padding: '36px 18px', flexWrap: 'nowrap', background: 'repeating-linear-gradient(90deg, var(--pitch) 0 30px, #186444 30px 60px)', color: 'var(--card)' }}>
-                  {[h, a].map((c, i) => (
-                    <div key={c.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, width: 160, order: i * 2 }}>
-                      <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={72} />
-                      <span className="px" style={{ fontSize: 20, textAlign: 'center' }}>{c.name}</span>
-                    </div>
-                  ))}
-                  <span className="px" style={{ fontSize: played ? 48 : 36, color: 'var(--gold)', order: 1, whiteSpace: 'nowrap' }}>{played ? `${f.home_score}–${f.away_score}` : 'VS'}</span>
-                </div>
-                {played && <div className="row" style={{ justifyContent: 'center', padding: 14 }}><Link className="btn" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch again</Link></div>}
-              </section>
-            );
-          })() : (
-            <>
-              {tables.map((t) => <Standings key={t.title} title={t.title} rows={t.rows} myClub={myClub} />)}
-              <FixtureList game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />
-            </>
-          )}
-        </div>
-
-        <aside className="stack" style={{ gap: 20 }}>
-          {myNext && (() => {
-            const h = clubById.get(myNext.home_club_id)!;
-            const a = clubById.get(myNext.away_club_id)!;
-            const ready = myNext.matchday === next;
-            const lv = liveBy.get(myNext.id);
-            const home = myNext.home_club_id === myClub?.id;
-            const meReady = !!lv && (home ? lv.home_ready : lv.away_ready);
-            const themReady = !!lv && (home ? lv.away_ready : lv.home_ready);
-            const lineupSet = (myClub?.starting_xi?.length ?? 0) === 11;
-            const blocked = !!liveNow && liveNow.id !== myNext.id;
-            return (
-              <section className="panel dark" aria-label="Next match">
-                <div className="panel-head" style={{ borderColor: '#3a3e40' }}>
-                  <span className="lbl" style={{ color: 'var(--muted)' }}>Next match</span>
-                  <span className="lbl" style={{ color: 'var(--gold)' }}>{stageLabel(myNext)}</span>
-                </div>
-                <div className="row" style={{ justifyContent: 'space-around', padding: '22px 12px', flexWrap: 'nowrap' }}>
-                  {[h, a].map((c, i) => (
-                    <div key={c.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, width: 110, order: i * 2 }}>
-                      <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={48} />
-                      <span style={{ fontWeight: 700, textAlign: 'center', fontSize: 13 }}>{c.name}</span>
-                    </div>
-                  ))}
-                  <span className="px" style={{ fontSize: 26, color: 'var(--red-l)', order: 1 }}>VS</span>
-                </div>
-                <div className="stack" style={{ gap: 10, padding: '0 16px 16px' }}>
-                  <button className="btn full" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" /> Set lineup</button>
-                  {ready && (isLive(lv) ? (
-                    <Link className="btn primary full" href={`/games/${game.id}/match/${myNext.id}`}><Icon name="play" /> Back to the match</Link>
-                  ) : meReady ? (
-                    <Link className="btn full" href={`/games/${game.id}/match/${myNext.id}`}><Icon name="clock" /> Waiting for the other manager</Link>
-                  ) : (
-                    <button className="btn primary full" disabled={!lineupSet || blocked} onClick={() => onKickOff(myNext.id)}>
-                      <Icon name="ball" /> {themReady ? 'Confirm kick-off' : 'Kick off'}
-                    </button>
-                  ))}
-                  {ready && themReady && !meReady && !isLive(lv) && <span style={{ fontSize: 13, color: 'var(--gold)', textAlign: 'center' }}>{clubById.get(home ? myNext.away_club_id : myNext.home_club_id)?.name} is ready to kick off</span>}
-                  {ready && !lineupSet && <span className="muted" style={{ fontSize: 13, textAlign: 'center' }}>Set your lineup to kick off</span>}
-                  {ready && blocked && <span className="muted" style={{ fontSize: 13, textAlign: 'center' }}>Another match is live. Kick off when it ends.</span>}
-                </div>
-              </section>
-            );
-          })()}
-
-          <section className="panel" aria-label="Golden boot">
-            <div className="panel-head">
-              <span className="lbl">{game.mode === 'quick' ? 'Scorers' : 'Golden boot'}</span>
-              <Icon name="star" />
-            </div>
-            {boot.length ? boot.map((s, i) => (
-              <div key={s.name + i} className="row" style={{ padding: '10px 18px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
-                <span className="mono" style={{ width: 16 }}>{i + 1}</span>
-                {s.club && <Crest primary={s.club.primary_color} secondary={s.club.secondary_color} look={s.club.club_look} size={18} />}
-                <span style={{ flex: 1, fontWeight: 700 }}>{s.name}</span>
-                <span className="px" style={{ fontSize: 20 }}>{s.goals}</span>
-              </div>
-            )) : <div className="pad"><div className="empty">No goals yet</div></div>}
-          </section>
-        </aside>
-      </div>
-    </div>
-  );
-}
-
 export function FixtureList({ game, clubs, fixtures, myClub, lives }: { game: Game; clubs: Club[]; fixtures: Fixture[]; myClub?: Club; lives: LiveLite[] }) {
   const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
   const clubById = new Map(clubs.map((c) => [c.id, c]));
@@ -291,7 +129,7 @@ function StatCard({ title, rows, value, fmt = (v) => String(v) }: { title: strin
   );
 }
 
-export function TableTab({ clubs, fixtures, matches, myClub }: { clubs: Club[]; fixtures: Fixture[]; matches: MatchLines[]; myClub?: Club }) {
+export function TableTab({ game, clubs, fixtures, matches, lives, myClub }: { game: Game; clubs: Club[]; fixtures: Fixture[]; matches: MatchLines[]; lives: LiveLite[]; myClub?: Club }) {
   const tables = tablesFor(clubs, fixtures);
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const fixtureById = new Map(fixtures.map((f) => [f.id, f]));
@@ -327,6 +165,7 @@ export function TableTab({ clubs, fixtures, matches, myClub }: { clubs: Club[]; 
     <div className="page">
       <div className="stack" style={{ gap: 24 }}>
         {tables.map((t) => <Standings key={t.title} title={t.title} rows={t.rows} myClub={myClub} />)}
+        <FixtureList game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />
         <div className="stat-grid">
           <StatCard title="Top scorers" rows={rows} value={(s) => s.goals} />
           <StatCard title="Assists" rows={rows} value={(s) => s.assists} />
