@@ -30,6 +30,8 @@ export const SCREENS: ScreenDef[] = [
 
   { key: 'match', group: 'Match', label: 'Match', states: [['pregame', 'Pre-game'], ['kickoff', 'Press play'], ['countdown', 'Countdown'], ['first', 'First half'], ['paused', 'Paused'], ['halftime', 'Half-time'], ['second', 'Second half'], ['fulltime', 'Full time'], ['replay', 'Replay']], you: true },
 
+  { key: 'result', group: 'Match', label: 'Full-time result', states: [['matchday', 'After a matchday'], ['end', 'Last match']], formats: true, you: true, managers: true },
+
   { key: 'champions', group: 'Finished', label: 'Champions', states: [['won', 'Season over']], formats: true, you: true, managers: true },
 ];
 

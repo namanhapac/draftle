@@ -13,6 +13,7 @@ import { replayable } from '@/lib/engine-server/run';
 import type { LiveRow } from '@/lib/engine-server/live';
 import { readOpts, type Opts } from '../screens';
 import { buildRoom, type Me } from '../sample';
+import { Result } from '../../../games/[id]/match/[fixtureId]/Result';
 
 const Note = ({ text }: { text: string }) => <div className="page"><span className="lbl">{text}</span></div>;
 
@@ -94,7 +95,8 @@ function Screen() {
     })();
   }, [wantMatch, staff, sample]);
 
-  const room = useMemo(() => (me && pool && !wantMatch ? buildRoom(o, pool, me) : null), [o, pool, me, wantMatch]);
+  const wantResult = o.screen === 'result';
+  const room = useMemo(() => (me && pool && !wantMatch ? buildRoom(wantResult ? { ...o, screen: 'table', state: o.state === 'end' ? 'end' : 'mid' } : o, pool, me) : null), [o, pool, me, wantMatch, wantResult]);
 
   if (staff === false) return <Note text="Staff only" />;
   if (!me || !pool) return <Note text="Loading" />;
@@ -103,6 +105,14 @@ function Screen() {
     if (!sample) return <Note text="No played match to sample yet" />;
     const demo = matchDemo(o, sample, me);
     return <Viewer key={q.toString()} gameId="demo-game" fixtureId={sample.fixture.id} userId={me.id} demo={demo} />;
+  }
+  if (wantResult && room) {
+    const mine = (f: Fixture) => room.clubs.some((c) => c.owner_id === me.id && (c.id === f.home_club_id || c.id === f.away_club_id));
+    const played = room.fixtures.filter((f) => f.status === 'played');
+    const f = o.state === 'end' ? played.find((x) => x.stage === 'final') ?? played[played.length - 1] : [...played].reverse().find(mine) ?? played[played.length - 1];
+    const pair = [room.clubs.find((c) => c.id === f.home_club_id)!, room.clubs.find((c) => c.id === f.away_club_id)!] as [Club, Club];
+    const looks = new Map([...room.managers].map(([id, m]) => [id, m.look]));
+    return <Result key={q.toString()} gameId="demo-game" fixture={f} pair={pair} userId={me.id} onBack={() => {}} demo={{ game: room.game, clubs: room.clubs, fixtures: room.fixtures, looks }} />;
   }
   return room ? <GameRoom key={q.toString()} gameId="demo-game" userId={me.id} demo={room} /> : <Note text="Loading" />;
 }
