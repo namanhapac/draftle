@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "bench": "node --experimental-strip-types --no-warnings scripts/engine-check.ts"
   },
   "dependencies": {
     "@polar-sh/nextjs": "^1.0.0",

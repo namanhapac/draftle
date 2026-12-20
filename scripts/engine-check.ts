@@ -8,14 +8,20 @@
 //    range points at a cause in the engine to fix. Nothing here feeds back
 //    into the engine.
 //
-// Usage: node --experimental-strip-types scripts/engine-check.ts [matchesPerMatchup] [leagueRounds]
-//   e.g. node --experimental-strip-types scripts/engine-check.ts 24 2
+// 3. Formation balance: each formation against 4-3-3 with identical squads.
+// 4. Cost: CPU time and frame memory per match.
+// Ends with a PASS/FAIL scorecard against the engine rework plan's pass marks.
+//
+// Usage: npm run bench -- [matchesPerMatchup] [leagueRounds] [--out results.json]
+//   e.g. npm run bench -- 24 2 --out /tmp/bench-0.12.json
 // Runs on all CPU cores.
 
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { simulate } from '../src/lib/engine-server/run.ts';
+import { simulateWithMatch, ENGINE_VERSION } from '../src/lib/engine-server/run.ts';
+import { FORMATIONS } from '../src/lib/engine/formations.ts';
+import { writeFileSync } from 'node:fs';
 import { buildSheet, type ClubRow, type FootballerRow } from '../src/lib/engine-server/sheet.ts';
 import type { TeamSheet } from '../src/lib/engine/types.ts';
 
@@ -100,23 +106,31 @@ const LEAGUE_SETUPS: Setup[] = [
 // For a weaker side facing a stronger one, which approach gives the best results?
 const UNDERDOG = ['default', 'attacking', 'defensive', 'high press', 'low press', 'all-out (att+high+press+fast)', 'park the bus (def+deep+low)', 'counter (def+deep+fast)'];
 
-interface Job { kind: 'matrix' | 'league' | 'underdog' | 'personnel'; label: string; home: TeamSheet; away: TeamSheet; seed: number; flip: boolean }
+interface Job { kind: 'matrix' | 'league' | 'underdog' | 'personnel' | 'formation'; label: string; home: TeamSheet; away: TeamSheet; seed: number; flip: boolean }
 interface Row {
   label: string; kind: Job['kind']; flip: boolean;
   score: [number, number]; shots: [number, number]; onT: [number, number]; xg: [number, number]; corners: [number, number];
   offsides: [number, number]; fouls: [number, number]; yellows: [number, number]; poss: [number, number];
   maxPlayerShots: number; tens: number; ratings: number[]; headers: number; allShots: number;
+  passes: number; longPasses: number; pens: number; cpuMs: number; frameMB: number;
   blockShots: [number, number][]; firstScorer: number; shotDists: number[]; chances: Record<string, [number, number]>; boxEv: Record<string, number>;
 }
 
 function runJob(j: Job): Row {
-  const r = simulate(j.home, j.away, j.seed);
+  const t0 = performance.now();
+  const { match: m, result: r } = simulateWithMatch(j.home, j.away, j.seed);
+  const cpuMs = performance.now() - t0;
+  // Passes = every ball played to a team-mate (ground, through, lofted and crosses); long = lofted 30 m or more.
+  const played = m.flights.filter((f) => f.kind === 'pass' || f.kind === 'through' || f.kind === 'long' || f.kind === 'cross');
+  const longPasses = played.filter((f) => f.kind === 'long' || (f.peak >= 1.5 && Math.hypot(f.x1 - f.x0, f.y1 - f.y0) >= 30)).length;
   const s = r.stats;
   const pair = (k: keyof (typeof s)[0]) => [s[0][k] as number, s[1][k] as number] as [number, number];
   const lines = r.playerLines.filter((p) => p.minutes > 0);
   const shotEv = r.events.filter((e) => e.shot);
   return {
-    label: j.label, kind: j.kind, flip: j.flip, score: r.score, shots: pair('shots'), onT: pair('onTarget'), xg: pair('xg'), corners: pair('corners'),
+    label: j.label, kind: j.kind, flip: j.flip, score: r.score,
+    passes: played.length, longPasses, pens: r.events.filter((e) => e.kind === 'penalty').length, cpuMs,
+    frameMB: m.frames.reduce((t, f) => t + f.byteLength, 0) / 1e6, shots: pair('shots'), onT: pair('onTarget'), xg: pair('xg'), corners: pair('corners'),
     offsides: pair('offsides'), fouls: pair('fouls'), yellows: pair('yellows'), poss: pair('possession'),
     maxPlayerShots: Math.max(...lines.map((p) => p.shots)), tens: lines.filter((p) => (p.rating ?? 0) >= 10).length, ratings: lines.map((p) => p.rating ?? 6),
     headers: shotEv.filter((e) => e.shot!.chance === 'cross' || e.shot!.chance === 'corner').length, allShots: shotEv.length,
@@ -146,8 +160,12 @@ function runJob(j: Job): Row {
 if (!isMainThread) {
   for (const j of workerData.jobs as Job[]) parentPort!.postMessage(runJob(j));
 } else {
-  const perMatchup = Number(process.argv[2] ?? 24);
-  const rounds = Number(process.argv[3] ?? 2);
+  const args = process.argv.slice(2);
+  const outAt = args.indexOf('--out');
+  const outFile = outAt >= 0 ? args[outAt + 1] : null;
+  const nums = args.filter((a, i) => !a.startsWith('--') && (outAt < 0 || i !== outAt + 1));
+  const perMatchup = Number(nums[0] ?? 24);
+  const rounds = Number(nums[1] ?? 2);
   const pool = loadPool();
   const [base, favourite, ...leagueSquads] = squadsInBands(pool, [[81, 84], [85, 88], [86, 99], [84, 87], [83, 86], [82, 85], [81, 84], [80, 83]]);
   const jobs: Job[] = [];
@@ -173,6 +191,16 @@ if (!isMainThread) {
     for (let i = 0; i < perMatchup; i++) {
       const flip = i % 2 === 1;
       jobs.push({ kind: 'personnel', label, home: flip ? b : v, away: flip ? v : b, seed: seed++, flip });
+    }
+  }
+  // 1c. formations: each shape against 4-3-3, identical squads, auto XI
+  for (const f of Object.keys(FORMATIONS)) {
+    if (f === '4-3-3') continue;
+    const v = twin(buildSheet(club('Var', { formation: f }), base), 'V');
+    const b = twin(plain, 'B');
+    for (let i = 0; i < perMatchup; i++) {
+      const flip = i % 2 === 1;
+      jobs.push({ kind: 'formation', label: f, home: flip ? b : v, away: flip ? v : b, seed: seed++, flip });
     }
   }
   // 1b. underdog: the base squad against a stronger one that plays the default
@@ -207,6 +235,7 @@ if (!isMainThread) {
   const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / (a.length || 1);
   console.log(`\nTACTIC MATCHUPS (identical squads, ${perMatchup} games each, variant vs default; home/away alternated)`);
   console.log('variant'.padEnd(32), 'W%  D%  L%   goals      shots      xG          poss  corners');
+  const winPct: Record<string, number> = {};
   const table = (kind: Job['kind'], labels: string[]) => { for (const label of labels) {
     const rs = rows.filter((r) => r.kind === kind && r.label === label);
     const me = (r: Row, k: 'score' | 'shots' | 'xg' | 'poss' | 'corners') => r[k][r.flip ? 1 : 0];
@@ -214,9 +243,13 @@ if (!isMainThread) {
     const w = rs.filter((r) => me(r, 'score') > op(r, 'score')).length, d = rs.filter((r) => me(r, 'score') === op(r, 'score')).length;
     const f = (k: 'score' | 'shots' | 'xg' | 'corners', dp = 1) => `${avg(rs.map((r) => me(r, k))).toFixed(dp)}-${avg(rs.map((r) => op(r, k))).toFixed(dp)}`;
     const pct = (x: number) => String(Math.round((100 * x) / rs.length)).padStart(3);
+    winPct[`${kind}:${label}`] = (100 * w) / rs.length;
     console.log(label.padEnd(32), `${pct(w)} ${pct(d)} ${pct(rs.length - w - d)}   ${f('score').padEnd(10)} ${f('shots').padEnd(10)} ${f('xg', 2).padEnd(11)} ${avg(rs.map((r) => me(r, 'poss'))).toFixed(0).padStart(3)}%  ${f('corners')}`);
   } };
   table('matrix', Object.keys(VARIANTS));
+  const formations = Object.keys(FORMATIONS).filter((f) => f !== '4-3-3');
+  console.log(`\nFORMATIONS (identical squads, auto XI, each shape vs 4-3-3)`);
+  table('formation', formations);
   console.log(`\nOUT OF POSITION (same squad, players moved, vs itself in position)`);
   table('personnel', ['wingers <-> full backs', 'outfield reversed']);
   const avgOvr = (sq: PoolRow[]) => (sq.slice(0, 15).reduce((a, p) => a + p.overall, 0) / 15).toFixed(1);
@@ -270,5 +303,35 @@ if (!isMainThread) {
     const ok = v >= lo && v <= hi;
     console.log(`${ok ? ' ok ' : 'OFF '} ${name.padEnd(36)} ${v.toFixed(dp).padStart(6)}   (real ${lo}-${hi})`);
   }
+  // Scorecard: the pass marks from the engine rework plan.
+  const passes = per((r) => r.passes);
+  const longShare = (100 * L.reduce((t, r) => t + r.longPasses, 0)) / Math.max(1, L.reduce((t, r) => t + r.passes, 0));
+  const cpu = avg(rows.map((r) => r.cpuMs));
+  const tactic = Object.keys(VARIANTS).map((k) => [k, winPct[`matrix:${k}`]] as const);
+  const worstTactic = tactic.reduce((a, b) => (b[1] > a[1] ? b : a));
+  const forms = formations.map((f) => [f, winPct[`formation:${f}`]] as const);
+  const formsOut = forms.filter(([, w]) => w < 35 || w > 55);
+  const dog = winPct['underdog:default'];
+  const card: [string, boolean, string][] = [
+    ['Goals per match 2.4-3.0', inR(per((r) => r.score[0] + r.score[1]), 2.4, 3.0), per((r) => r.score[0] + r.score[1]).toFixed(2)],
+    ['Shots per team 10-16', inR(both('shots'), 10, 16), both('shots').toFixed(1)],
+    ['Passes per match 800-1,100', inR(passes, 800, 1100), passes.toFixed(0)],
+    ['Long-ball share under 15%', longShare < 15, `${longShare.toFixed(0)}%`],
+    ['Penalties per match 0.2-0.4', inR(per((r) => r.pens), 0.2, 0.4), per((r) => r.pens).toFixed(2)],
+    ['One player over 7 shots in under 10% of matches', (100 * L.filter((r) => r.maxPlayerShots > 7).length) / L.length < 10, `${Math.round((100 * L.filter((r) => r.maxPlayerShots > 7).length) / L.length)}%`],
+    ['No tactic wins over 60% vs default', worstTactic[1] <= 60, `${worstTactic[0]} ${worstTactic[1].toFixed(0)}%`],
+    ['Every formation wins 35-55% vs 4-3-3', formsOut.length === 0, formsOut.length ? formsOut.map(([f, w]) => `${f} ${w.toFixed(0)}%`).join(', ') : 'all in range'],
+    ['Underdog on default wins sometimes, under 35%', dog > 0 && dog < 35, `${dog.toFixed(0)}%`],
+    ['CPU per match under 6 s', cpu < 6000, `${(cpu / 1000).toFixed(2)} s`],
+  ];
+  console.log(`\nSCORECARD (${ENGINE_VERSION}; plan pass marks; ${perMatchup} per matchup, small samples are noisy)`);
+  for (const [name, ok, v] of card) console.log(`${ok ? 'PASS' : 'FAIL'}  ${name.padEnd(50)} ${v}`);
+  console.log(`      frames per match ${avg(rows.map((r) => r.frameMB)).toFixed(1)} MB in memory (the browser builds these today)`);
   console.log(`\n${rows.length} matches in ${((Date.now() - t0) / 1000).toFixed(0)} s on ${n} threads`);
+  if (outFile) {
+    writeFileSync(outFile, JSON.stringify({ version: ENGINE_VERSION, perMatchup, rounds, when: new Date().toISOString(), scorecard: card, checks: checks.map(([k, v]) => [k, v]), winPct, passes, longShare, cpuMs: cpu }, null, 1));
+    console.log(`saved ${outFile}`);
+  }
 }
+
+function inR(v: number, lo: number, hi: number) { return v >= lo && v <= hi; }

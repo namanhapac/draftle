@@ -29,7 +29,16 @@ export function newSeed(): number {
 }
 
 export function simulate(home: TeamSheet, away: TeamSheet, seed: number) {
+  return simulateWithMatch(home, away, seed).result;
+}
+
+/** simulate(), plus the engine's match object (frames, ball flights) for measuring. */
+export function simulateWithMatch(home: TeamSheet, away: TeamSheet, seed: number) {
   const m = new SpatialMatch(structuredClone(home), structuredClone(away), { seed, homeAdvantage: true, autoSubs: true }).run();
+  return { match: m, result: resultOfRun(m) };
+}
+
+function resultOfRun(m: SpatialMatch) {
   // stats.ts is typed against the old engine's Match but only reads the
   // shared ledger API, which SpatialMatch implements too
   const asLedger = m as unknown as Match;
