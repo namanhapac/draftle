@@ -57,10 +57,10 @@ export function normalizeLineup(squad: SquadPlayer[], v: Partial<LineupValue> & 
   };
 }
 
-function MiniFormation({ formation }: { formation: string }) {
+function MiniFormation({ formation, size = 44 }: { formation: string; size?: number }) {
   const spots = pitchSpots(formation);
   return (
-    <svg viewBox="0 0 100 100" width="44" height="44" aria-hidden="true">
+    <svg viewBox="0 0 100 100" width={size} height={size} aria-hidden="true">
       {spots.map((p, i) => <rect key={i} x={p.x - 5} y={p.y - 5} width="10" height="10" fill="currentColor" />)}
     </svg>
   );
@@ -89,6 +89,7 @@ export function LineupEditor({
   const [drag, setDrag] = useState<Drag>(null);
   const [over, setOver] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
 
   const { formation, xi, roles } = value;
   const slots = FORMATIONS[formation];
@@ -194,32 +195,67 @@ export function LineupEditor({
   const fitFor = (p: SquadPlayer) => (target >= 0 ? roleFit(p.roles, slots[target].role) : 1);
 
   return (
-    <div className="grid-main lineup-grid">
-      <div className="stack" style={{ gap: 16 }}>
-        <section className="panel" aria-label="Formation">
-          <div className="panel-head" style={{ padding: '10px 16px' }}>
+    <div className="stack" style={{ gap: 20 }}>
+      <section className="panel game-plan" aria-label="Game plan">
+        <button className="plan-shape" onClick={() => setPicking(true)} disabled={readOnly} aria-haspopup="dialog">
+          <span className="plan-mini"><MiniFormation formation={formation} size={52} /></span>
+          <span className="stack" style={{ gap: 4, alignItems: 'flex-start' }}>
             <span className="lbl">Formation</span>
-            <span className="row" style={{ gap: 8 }}>
-              <span className="lbl">XI rating</span>
-              <span className="px" style={{ fontSize: 22 }}>{avg}</span>
-            </span>
-          </div>
-          <div className="formation-grid">
-            {Object.keys(FORMATIONS).map((f) => (
-              <button key={f} aria-pressed={formation === f} disabled={readOnly} onClick={() => setFormation(f)}>
-                <MiniFormation formation={f} />
-                <span>{f}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <div className="seg" role="group" aria-label="Mentality">
-          {MENTALITIES.map((m) => (
-            <button key={m} aria-pressed={value.mentality === m} disabled={readOnly} onClick={() => commit({ mentality: m })}>{cap(m)}</button>
+            <span className="px" style={{ fontSize: 26, lineHeight: 1 }}>{formation}</span>
+            <span className="lbl" style={{ color: 'var(--ink)' }}>{cap(value.mentality)}</span>
+          </span>
+          {!readOnly && <span className="plan-caret"><Icon name="gear" size={14} /></span>}
+        </button>
+        <div className="plan-tactics">
+          {Object.entries(TACTIC_OPTIONS).map(([k, opts]) => (
+            <div key={k} className="stack" style={{ gap: 6 }}>
+              <span className="lbl">{TACTIC_LABEL[k] ?? k}</span>
+              <div className="seg" role="group" aria-label={TACTIC_LABEL[k] ?? k}>
+                {opts.map((o) => (
+                  <button key={o} aria-pressed={value.tactics[k] === o} disabled={readOnly} style={{ minHeight: 36, padding: '6px 8px', fontSize: 13 }} onClick={() => commit({ tactics: { ...value.tactics, [k]: o } })}>{cap(o)}</button>
+                ))}
+              </div>
+            </div>
           ))}
         </div>
+        <div className="plan-rating">
+          <span className="lbl">XI rating</span>
+          <span className="px" style={{ fontSize: 34, lineHeight: 1 }}>{avg}</span>
+        </div>
+      </section>
 
+      {picking && (
+        <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) setPicking(false); }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Formation and mentality" style={{ ['--modal-w' as string]: '820px' }}>
+            <div className="sheet-head">
+              <span className="px" style={{ fontSize: 24 }}>Formation and mentality</span>
+              <button className="icon-btn" onClick={() => setPicking(false)} aria-label="Close"><Icon name="x" size={12} /></button>
+            </div>
+            <div className="stack" style={{ gap: 20, padding: 24, overflowY: 'auto' }}>
+              <div className="formation-grid">
+                {Object.keys(FORMATIONS).map((f) => (
+                  <button key={f} aria-pressed={formation === f} onClick={() => setFormation(f)}>
+                    <MiniFormation formation={f} size={56} />
+                    <span>{f}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="stack" style={{ gap: 8 }}>
+                <span className="lbl">Mentality</span>
+                <div className="seg" role="group" aria-label="Mentality">
+                  {MENTALITIES.map((m) => (
+                    <button key={m} aria-pressed={value.mentality === m} onClick={() => commit({ mentality: m })}>{cap(m)}</button>
+                  ))}
+                </div>
+              </div>
+              <button className="btn primary large full" onClick={() => setPicking(false)}><Icon name="check" /> Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+    <div className="lineup-grid">
+      <div className="lineup-left">
         <div role="group" aria-label="Pitch" className="lineup-pitch">
           <svg viewBox="0 0 68 80" preserveAspectRatio="none" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} aria-hidden="true">
             <g fill="none" stroke="#FFF7E8" strokeOpacity=".55" strokeWidth=".35">
@@ -268,22 +304,10 @@ export function LineupEditor({
           })}
         </div>
 
-        <section className="panel" aria-label="Team instructions">
-          {Object.entries(TACTIC_OPTIONS).map(([k, opts]) => (
-            <div key={k} className="row" style={{ justifyContent: 'space-between', padding: '10px 16px', borderBottom: '2px solid var(--ground-2)' }}>
-              <span className="lbl">{TACTIC_LABEL[k] ?? k}</span>
-              <div className="seg" role="group" aria-label={TACTIC_LABEL[k] ?? k} style={{ minWidth: 'min(300px, 100%)' }}>
-                {opts.map((o) => (
-                  <button key={o} aria-pressed={value.tactics[k] === o} disabled={readOnly} style={{ minHeight: 36 }} onClick={() => commit({ tactics: { ...value.tactics, [k]: o } })}>{cap(o)}</button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </section>
       </div>
 
-      <aside className="stack lineup-aside" style={{ gap: 12 }}>
-        <section className="panel shadow" aria-label="Squad">
+      <aside className="lineup-aside">
+        <section className="panel shadow lineup-squad" aria-label="Squad">
           <div className="panel-head" style={{ padding: '10px 16px' }}>
             <span className="lbl">{sel ? `Swap ${byId.get(sel)?.short_name ?? ''}` : 'Starting XI'}</span>
             {sel ? (
@@ -366,9 +390,10 @@ export function LineupEditor({
               </div>
             ))}
           </div>
+          {note && <p className="err" style={{ padding: '8px 16px', borderTop: '2px solid var(--ink)', margin: 0 }}>{note}</p>}
         </section>
-        {note && <p className="err">{note}</p>}
       </aside>
+    </div>
     </div>
   );
 }
