@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/client';
 import { type SpatialMatch, FRAME_HEAD } from '@/lib/engine/spatial';
 import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
-import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, type Speed } from '@/lib/engine/pacing';
+import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, setPieceMoments, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
 import { LIVE_COLUMNS, runLive, type HalftimeChanges, type LiveRow } from '@/lib/engine-server/live';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { Result } from './Result';
@@ -26,7 +26,23 @@ export interface MatchRow {
   stats: [Stat, Stat] & { shootout?: unknown }; player_lines: { id: string; name: string; team: 0 | 1; goals: number; assists: number; rating: number | null; minutes: number }[];
 }
 interface Stat { shots: number; onTarget: number; xg: number; corners: number; fouls: number; possession: number; yellows: number }
-interface Line { at: number; end: number; lead: string; tail?: string; e: MatchEvent }
+interface Line { at: number; end: number; lead: string; tail?: string; e: MatchEvent; tag?: RowTag; label?: string }
+type RowTag = 'card-y' | 'card-r' | 'setpiece';
+const TAG_LABEL: Record<RowTag, string> = { 'card-y': 'Yellow card', 'card-r': 'Red card', setpiece: 'Set piece' };
+
+/** Highlight style for a commentary row: cards and set pieces stand out from open play. */
+function rowLabel(e: MatchEvent, tag: RowTag | undefined): string | undefined {
+  if (!tag) return undefined;
+  if (tag !== 'setpiece') return e.kind === 'red' || e.importance >= 3 ? (e.kind === 'yellow' ? 'Second yellow' : 'Red card') : TAG_LABEL[tag];
+  return e.kind === 'penalty' ? 'Penalty' : e.kind === 'corner' ? 'Corner' : 'Free kick';
+}
+function rowTag(e: MatchEvent): RowTag | undefined {
+  if (e.kind === 'yellow') return e.importance >= 3 ? 'card-r' : 'card-y';
+  if (e.kind === 'red') return 'card-r';
+  if (e.kind === 'foul' || e.kind === 'corner' || e.kind === 'penalty') return 'setpiece';
+  return undefined;
+}
+const SP_LABEL = { freekick: 'Free kick', penalty: 'Penalty', corner: 'Corner' } as const;
 
 const KEY = ['kickoff', 'halftime', 'fulltime'];
 const noEmoji = (s: string) => s.replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/\s{2,}/g, ' ').trim();
@@ -158,7 +174,7 @@ function Replay({ row, clubs, fixture, atEnd, watchers, onContinue }: { row: Mat
   useEffect(() => {
     const t = setTimeout(() => {
       if (!canReplay(row.engine_version, [row.home_sheet.formation, row.away_sheet.formation])) return setReplayable(false);
-      const sim = runLive(row.home_sheet, row.away_sheet, Number(row.seed), row.ht_changes);
+      const sim = runLive(row.home_sheet, row.away_sheet, Number(row.seed), row.ht_changes, false, row.engine_version);
       if (sim.score[0] !== row.home_score || sim.score[1] !== row.away_score) return setReplayable(false);
       setM(sim);
     }, 30);
@@ -190,7 +206,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
   }, [key]);
   const m = sims?.m ?? null;
   const frames = useMemo(() => m?.frames ?? [], [m]);
-  const pacing = useMemo(() => (m ? buildPacing(m.events, frames) : null), [m, frames]);
+  const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces) : null), [m, frames]);
   const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing) : null), [frames, pacing]);
   const htT = m?.events.find((e) => e.kind === 'halftime')?.t ?? 0;
   const lastT = frames.length ? frames[frames.length - 1][0] : 0;
@@ -265,16 +281,35 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     if (!m) return [];
     const rng = new Rng(Number(row.seed) + 7);
     const out: Line[] = [];
+    // Fouls that lead to a set piece worth showing get a line even in midfield.
+    const shownFouls = new Set(setPieceMoments(m.events, m.setPieces).map((sm) => sm.foul).filter(Boolean));
     for (const e of m.events) {
-      if (e.importance < 1 && !KEY.includes(e.kind)) continue;
+      if (e.importance < 1 && !KEY.includes(e.kind) && !shownFouls.has(e)) continue;
       const raw = describe(m, e, rng);
       if (!raw) continue;
       const [lead, tail] = raw.split('|||');
       const t = e.t ?? 0;
-      out.push({ at: e.shot ? t - 1.2 : t, end: e.tEnd ?? t, lead: noEmoji(lead), tail: tail && noEmoji(tail), e });
+      out.push({ at: e.shot ? t - 1.2 : t, end: e.tEnd ?? t, lead: noEmoji(lead), tail: tail && noEmoji(tail), e, tag: rowTag(e), label: rowLabel(e, rowTag(e)) });
     }
-    return out;
+    // The set-up of a penalty or a free kick near goal gets its own line, just before the kick.
+    for (const sm of setPieceMoments(m.events, m.setPieces)) {
+      const { sp } = sm;
+      if (sp.kind === 'corner' || !sm.foul) continue;
+      const crossing = sp.kind === 'freekick' && !sp.direct && sp.ax > 66;
+      if (sp.kind === 'freekick' && !sp.direct && !crossing) continue;
+      const tk = sp.taker ? m.byId.get(sp.taker)?.shortName ?? 'The taker' : 'The taker';
+      const yards = Math.round(sp.dist * 1.094);
+      const lead = sp.kind === 'penalty'
+        ? rng.pick([`${tk} places the ball on the spot. Everyone else waits on the edge of the box.`, `${tk} steps up. Just the keeper to beat from twelve yards.`])
+        : sp.direct
+          ? rng.pick([`${tk} stands over it, ${yards} yards out. The wall is set.`, `${tk} lines up the free kick from ${yards} yards. The keeper organises his wall.`])
+          : rng.pick([`${tk} gets ready to swing it in. Bodies lined up on the edge of the box.`, `${tk} to deliver. The defence holds a line, the runners wait for the cue.`]);
+      const at = Math.max(sp.t0 + 0.5, sp.at - 2.5);
+      out.push({ at, end: at, lead, e: { ...sm.foul, t: at, kind: 'foul' }, tag: 'setpiece', label: SP_LABEL[sp.kind] });
+    }
+    return out.sort((a, b) => a.at - b.at);
   }, [m, row.seed]);
+  const moments = useMemo(() => (m ? setPieceMoments(m.events, m.setPieces) : []), [m]);
 
   // Cumulative open-play possession per frame.
   const poss = useMemo(() => {
@@ -298,7 +333,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   }, [frames]);
 
   // Fixed real length per speed (see pacing.ts); levels mark highlights.
-  const pacing = useMemo(() => (m ? buildPacing(m.events, frames) : null), [m, frames]);
+  const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces) : null), [m, frames]);
   const htT = useMemo(() => m?.events.find((e) => e.kind === 'halftime')?.t ?? null, [m]);
   const holdRef = useRef(0);
 
@@ -374,6 +409,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
   const big = (playing || (!!live && !live.halftime && !live.paused && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 4;
   const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
+  const moment = started && !done ? moments.find((sm) => vt >= sm.from && vt <= sm.to) ?? null : null;
   const shown = done && row.home_pens != null;
 
   return (
@@ -458,9 +494,10 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
 
           <div className="stack" style={{ gap: 14 }}>
             <div style={{ position: 'relative', border: '2px solid var(--ink)', borderRadius: 4, overflow: 'hidden', boxShadow: '4px 4px 0 var(--ink)' }}>
-              {m ? <Pitch m={m} vt={vt} fi={fi} colours={colours} /> : (
+              {m ? <Pitch m={m} vt={vt} fi={fi} colours={colours} moment={moment} /> : (
                 <div className="empty" style={{ margin: 16 }}>{home.name} {row.home_score} – {row.away_score} {away.name}</div>
               )}
+              {moment && <SetPieceBanner m={m!} sm={moment} vt={vt} clubs={clubs} />}
               {big && (
                 <div style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', background: 'var(--red)', color: 'var(--on-red)', border: '2px solid var(--ink)', borderRadius: 4, padding: '6px 14px', boxShadow: '3px 3px 0 var(--ink)' }}>
                   <span className="px" style={{ fontSize: 18 }}>Big chance</span>
@@ -543,9 +580,12 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
                   const ended = l.end <= vt;
                   const goal = l.e.kind === 'goal' && ended;
                   return (
-                    <li key={feed.length - i} className={goal ? 'goal' : KEY.includes(l.e.kind) ? 'key' : l.e.importance >= 2 ? 'big' : undefined}>
+                    <li key={feed.length - i} className={goal ? 'goal' : KEY.includes(l.e.kind) ? 'key' : l.tag ?? (l.e.importance >= 2 ? 'big' : undefined)}>
                       <span className="m">{clock(l.e)}</span>
-                      <span>{l.lead}{l.tail && ended ? ` ${l.tail}` : ''}</span>
+                      <span>
+                        {l.label && !goal && <span className="feed-tag">{l.label}</span>}
+                        {l.lead}{l.tail && ended ? ` ${l.tail}` : ''}
+                      </span>
                     </li>
                   );
                 })}
@@ -560,13 +600,40 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   );
 }
 
-function Pitch({ m, vt, fi, colours }: { m: SpatialMatch; vt: number; fi: number; colours: string[] }) {
+/** Shown over the pitch while a set piece is on: what it is, for whom, and any card that came with it. */
+function SetPieceBanner({ m, sm, vt, clubs }: { m: SpatialMatch; sm: SetPieceMoment; vt: number; clubs: [Club, Club] }) {
+  const club = clubs[sm.sp.team];
+  const booked = sm.card ? m.byId.get(sm.card.players[0])?.shortName : null;
+  const red = sm.card && (sm.card.kind === 'red' || sm.card.importance >= 3);
+  const taker = sm.sp.taker ? m.byId.get(sm.sp.taker)?.shortName : null;
+  const kicked = vt >= sm.sp.at;
+  return (
+    <div className="sp-banner" key={sm.sp.t0}>
+      <div className="sp-kind">
+        <Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={18} />
+        <span className="px">{SP_LABEL[sm.sp.kind]}</span>
+        {sm.sp.kind === 'freekick' && sm.sp.direct && <span className="sp-dist">{Math.round(sm.sp.dist * 1.094)} yds</span>}
+      </div>
+      {booked && <div className={`sp-card ${red ? 'red' : 'yellow'}`}><i />{booked}{red ? ' sent off' : ' booked'}</div>}
+      {taker && !kicked && <div className="sp-taker">{taker} to take</div>}
+    </div>
+  );
+}
+
+function Pitch({ m, vt, fi, colours, moment }: { m: SpatialMatch; vt: number; fi: number; colours: string[]; moment?: SetPieceMoment | null }) {
   const F = m.frames;
   const a = F[fi], b = F[Math.min(F.length - 1, fi + 1)];
   const k = b[0] > a[0] ? Math.max(0, Math.min(1, (vt - a[0]) / (b[0] - a[0]))) : 0;
   const lerp = (i: number) => a[i] + (b[i] - a[i]) * k;
   const bx = lerp(1), by = lerp(2), bz = lerp(3);
   const owner = a[5] === 0 ? a[4] : -1;
+  const sp = moment?.sp;
+  const takerIdx = sp?.taker ? m.roster.indexOf(sp.taker) : -1;
+  const cardIdx = moment?.card ? m.roster.indexOf(moment.card.players[0]) : -1;
+  const cardRed = !!moment?.card && (moment.card.kind === 'red' || moment.card.importance >= 3);
+  const settingUp = !!sp && vt < sp.at;
+  // The spotlight follows the ball; for a penalty or a corner it frames the box.
+  const spot = sp ? (sp.kind === 'freekick' ? { x: bx, y: by, r: 26 } : { x: sp.team === 0 ? 92 : 13, y: 34, r: 24 }) : null;
   const stripes = Array.from({ length: 10 }, (_, i) => <rect key={i} x={i * 10.5} y={0} width={10.5} height={68} fill={i % 2 ? '#13563B' : '#1F7350'} />);
   return (
     <svg viewBox="-3 -3 111 74" style={{ display: 'block', width: '100%', background: '#13563B' }} role="img" aria-label="Pitch">
@@ -580,6 +647,24 @@ function Pitch({ m, vt, fi, colours }: { m: SpatialMatch; vt: number; fi: number
         <path d="M16.5 26.7a9.15 9.15 0 0 1 0 14.6M88.5 26.7a9.15 9.15 0 0 0 0 14.6" />
       </g>
       <rect x={-1.2} y={30.34} width={1.2} height={7.32} fill="#FFF7E8" /><rect x={105} y={30.34} width={1.2} height={7.32} fill="#FFF7E8" />
+      {spot && (
+        <g className="sp-dim">
+          <defs>
+            <radialGradient id="sp-hole">
+              <stop offset="60%" stopColor="#000" />
+              <stop offset="100%" stopColor="#fff" />
+            </radialGradient>
+            <mask id="sp-mask" maskUnits="userSpaceOnUse" x={-3} y={-3} width={111} height={74}>
+              <rect x={-3} y={-3} width={111} height={74} fill="#fff" />
+              <circle cx={spot.x} cy={spot.y} r={spot.r} fill="url(#sp-hole)" />
+            </mask>
+          </defs>
+          <rect x={-3} y={-3} width={111} height={74} fill="#22201C" fillOpacity={0.42} mask="url(#sp-mask)" />
+          {settingUp && sp!.kind !== 'corner' && (
+            <circle cx={bx} cy={by} r={9.15} fill="none" stroke="#E9A426" strokeWidth={0.35} strokeDasharray="1 1" strokeOpacity={0.9} />
+          )}
+        </g>
+      )}
       {m.roster.map((id, i) => {
         const x0 = a[FRAME_HEAD + 2 * i];
         if (Number.isNaN(x0)) return null;
@@ -593,6 +678,8 @@ function Pitch({ m, vt, fi, colours }: { m: SpatialMatch; vt: number; fi: number
         return (
           <g key={id} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
             {owner === i && <circle r={2.6} fill="none" stroke="#E9A426" strokeWidth={0.5} />}
+            {takerIdx === i && settingUp && <circle r={2.9} fill="none" stroke="#E9A426" strokeWidth={0.6} strokeDasharray="1.2 0.8" className="sp-taker-ring" />}
+            {cardIdx === i && <rect x={-0.9} y={-5.6} width={1.8} height={2.5} rx={0.2} fill={cardRed ? '#C42E24' : '#F2C230'} stroke="#22201C" strokeWidth={0.25} />}
             <circle r={1.8} fill={gk ? (team === 0 ? '#E9A426' : '#22201C') : colours[team]} stroke="#22201C" strokeWidth={0.35} />
             <text y={0.62} textAnchor="middle" fontSize={1.7} fontWeight={700} fill={gk && team === 0 ? '#22201C' : '#FFF7E8'} style={{ fontFamily: 'var(--px)' }}>{p.number ?? ''}</text>
             <text y={3.9} textAnchor="middle" fontSize={1.4} fill="#FFF7E8" opacity={0.9} style={{ fontFamily: 'var(--ui)' }}>{p.shortName}</text>

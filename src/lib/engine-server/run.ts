@@ -7,15 +7,21 @@ import type { Match } from '../engine/engine.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 /** Bump when engine changes would change results for the same seed. */
-export const ENGINE_VERSION = 'spatial-0.11';
+export const ENGINE_VERSION = 'spatial-0.12';
+
+/** Engine options that recreate a stored match: 0.11 lined up set pieces the old way. */
+export function versionOpts(version: string | undefined): { setPieces: 1 | 2 } {
+  return { setPieces: version === 'spatial-0.11' ? 1 : 2 };
+}
 
 /**
  * Older versions whose stored matches still replay identically. 0.6 reworked
  * transitions, shooting and pressing, so earlier matches show as results only.
+ * 0.11 replays with the old set-piece layout (versionOpts).
  */
 export function replayable(version: string, formations: string[]): boolean {
   void formations;
-  return version === ENGINE_VERSION;
+  return version === ENGINE_VERSION || version === 'spatial-0.11';
 }
 
 export function newSeed(): number {

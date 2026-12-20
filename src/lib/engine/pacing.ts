@@ -6,6 +6,7 @@
 // so the match always lasts the chosen time however many chances it has.
 
 import type { MatchEvent } from './types.ts';
+import type { SetPiece } from './spatial.ts';
 
 export type Speed = 'slow' | 'normal' | 'fast';
 
@@ -39,6 +40,37 @@ const EASE_OUT = 1.2;
 const BUILD_MIN = 10;
 const BUILD_MAX = 22;
 
+/** Set pieces as a segment of their own: real time per match second relative to
+ * open play (like WEIGHT), while players walk into position and for the kick.
+ * They follow the speed setting, so a match full of corners still fits Fast:
+ * on Normal the set-up plays at about 7x and the kick at about 3x. */
+export const SET_PIECE_WEIGHT = { setup: 5, cornerSetup: 3.5, kick: 10 };
+
+/** Match seconds of the set-up shown slowed before the kick (the rest of the wait runs at dead-ball pace). */
+const SETUP_SHOWN = 9;
+
+/** A set piece the viewer treats as its own segment, with the card that came with its foul. */
+export interface SetPieceMoment {
+  sp: SetPiece;
+  /** The foul or penalty award that caused it (none for corners). */
+  foul?: MatchEvent;
+  card?: MatchEvent;
+  /** Match seconds: banner from `from`, slowed from `slowFrom`, kick at `sp.at`, segment ends at `to`. */
+  from: number; slowFrom: number; to: number;
+}
+
+/** Penalties, corners, free kicks in the attacking third or within shooting range, and any free kick that came with a card. */
+export function setPieceMoments(events: MatchEvent[], setPieces: SetPiece[] | undefined): SetPieceMoment[] {
+  const out: SetPieceMoment[] = [];
+  for (const sp of setPieces ?? []) {
+    const foul = sp.kind === 'corner' ? undefined : events.find((e) => (e.kind === 'foul' || e.kind === 'penalty') && e.t === sp.t0);
+    const card = foul ? events.find((e) => (e.kind === 'yellow' || e.kind === 'red') && e.t === sp.t0) : undefined;
+    if (sp.kind === 'freekick' && !sp.direct && sp.ax <= 66 && !card) continue;
+    out.push({ sp, foul, card, from: sp.t0, slowFrom: Math.max(sp.t0, sp.at - SETUP_SHOWN), to: sp.at + 3 });
+  }
+  return out;
+}
+
 export const isBigChance = (e: MatchEvent) =>
   !!e.shot && (e.shot.outcome === 'goal' || e.shot.chance === 'penalty' || e.shot.xg >= 0.15);
 
@@ -64,7 +96,7 @@ export interface Pacing {
 }
 
 /** frames: the engine's recorded frames ([0] = match seconds, [5] = ball state, 3 = dead). */
-export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[]): Pacing {
+export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], setPieces?: SetPiece[]): Pacing {
   const n = frames.length;
   const levels = new Uint8Array(n);
   const raw = new Float32Array(n);
@@ -91,6 +123,13 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[]): 
       const t = frames[i][0];
       const [lvl, r] = t >= shotFrom ? [4, BIG_CHANCE_RATE.shot] : [3, BIG_CHANCE_RATE.buildUp];
       if (!fixed[i] || r < fixed[i]) { fixed[i] = r; levels[i] = Math.max(levels[i], lvl); }
+    }
+  }
+  // Set pieces: the walk into position, then the kick (a big chance, if it is one, stays slower).
+  for (const sm of setPieceMoments(events, setPieces)) {
+    const setup = sm.sp.kind === 'corner' ? SET_PIECE_WEIGHT.cornerSetup : SET_PIECE_WEIGHT.setup;
+    for (let i = at(sm.slowFrom); i < n && frames[i][0] <= sm.to; i++) {
+      raw[i] = Math.max(raw[i], frames[i][0] < sm.sp.at - 1 ? setup : SET_PIECE_WEIGHT.kick);
     }
   }
   const speeds = Object.keys(MATCH_MINUTES) as Speed[];

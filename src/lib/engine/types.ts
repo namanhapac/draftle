@@ -109,6 +109,8 @@ export interface MatchOptions {
   homeAdvantage?: boolean; // home team = first team
   autoSubs?: boolean; // Quick mode
   pauseAt?: number[]; // minutes where the engine stops (e.g. [45])
+  /** How players line up for penalties and free kicks: 1 = before spatial-0.12 (old replays), 2 = real setups (default). */
+  setPieces?: 1 | 2;
 }
 
 export type EventKind =

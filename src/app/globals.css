@@ -252,6 +252,29 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 .feed li.goal { background: var(--ink); color: var(--ground); font-weight: 700; }
 .feed li.goal .m { color: var(--gold); }
 .feed li.key { background: var(--ground-2); }
+/* Set pieces and cards stand out from open play in the commentary. */
+.feed li.setpiece { background: #dfe8d8; box-shadow: inset 4px 0 0 var(--pitch-2); }
+.feed li.card-y { background: #f7e7a6; box-shadow: inset 4px 0 0 #e2b21c; font-weight: 600; }
+.feed li.card-r { background: #f3cbc3; box-shadow: inset 4px 0 0 var(--red); font-weight: 600; }
+.feed-tag { display: inline-block; font-family: var(--label); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; margin-right: 8px; border: 2px solid var(--ink); border-radius: 2px; background: var(--card); vertical-align: 1px; }
+.feed li.card-y .feed-tag { background: #f2c230; }
+.feed li.card-r .feed-tag { background: var(--red); color: var(--on-red); }
+.feed li.setpiece .feed-tag { background: var(--pitch-2); color: var(--on-red); }
+/* The set-piece segment on the pitch. */
+@keyframes spin { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+@keyframes spfade { from { opacity: 0; } to { opacity: 1; } }
+.sp-banner { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; animation: spin .35s ease-out both; }
+.sp-kind { display: flex; align-items: center; gap: 8px; background: var(--gold); color: var(--ink); border: 2px solid var(--ink); border-radius: 4px; padding: 5px 12px 5px 8px; box-shadow: 3px 3px 0 var(--ink); }
+.sp-kind .px { font-size: 18px; text-transform: uppercase; }
+.sp-dist { font-family: var(--mono); font-size: 12px; font-weight: 700; }
+.sp-card, .sp-taker { display: flex; align-items: center; gap: 6px; background: var(--ink); color: var(--ground); border-radius: 3px; padding: 3px 9px; font-size: 13px; font-weight: 700; }
+.sp-card i { width: 10px; height: 14px; border-radius: 2px; border: 1.5px solid var(--ground); display: inline-block; }
+.sp-card.yellow i { background: #f2c230; }
+.sp-card.red i { background: var(--red); }
+.sp-dim { animation: spfade .5s ease-out both; }
+@keyframes spring { to { stroke-dashoffset: -4; } }
+.sp-taker-ring { animation: spring 1s linear infinite; }
+@media (max-width: 560px) { .sp-kind .px { font-size: 14px; } .sp-banner { top: 8px; left: 8px; } }
 @keyframes goalflash { 0% { opacity: 0; transform: scale(.6); } 15% { opacity: 1; transform: scale(1.08); } 80% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
 .goal-flash { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; animation: goalflash 2s forwards; }
 table.t.sticky thead th { position: sticky; top: 0; z-index: 1; }

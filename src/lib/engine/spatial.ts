@@ -107,6 +107,8 @@ export const SPATIAL = {
   },
   pressingFatigue: { low: 0.85, mid: 1, high: 1.7 } as Record<string, number>,
   // Dead-ball time (seconds) before a restart is taken.
+  /** Most a wall blocks of direct free kicks (spatial-0.12 set pieces). */
+  wallBlock: 0.26,
   restartDelay: { kickoff: 4, goal: 45, throw: [10, 20], goalkick: [18, 30], corner: [22, 34], freekick: [16, 32], penalty: [35, 50] } as Record<string, number | [number, number]>,
 };
 
@@ -177,6 +179,21 @@ interface Restart {
   direct?: boolean;
 }
 
+/** A set piece as the viewer shows it: from the whistle (t0) to the kick (at). */
+export interface SetPiece {
+  kind: 'freekick' | 'penalty' | 'corner';
+  team: 0 | 1;
+  /** Free kick close enough to shoot at goal. */
+  direct: boolean;
+  /** Distance to the goal centre in metres, where the ball was placed. */
+  dist: number;
+  /** Attacking-frame x (0..105, towards the goal being attacked). */
+  ax: number;
+  t0: number;
+  at: number;
+  taker: string | null;
+}
+
 /** One recorded tick for the viewer. Layout: see FRAME_HEAD. */
 export const FRAME_HEAD = 8; // t, ballX, ballY, ballZ, ownerIdx, state(0 owned 1 flight 2 pending 3 dead), poss, minute
 
@@ -225,6 +242,8 @@ export class SpatialMatch {
   readonly roster: string[] = [];
   readonly frames: Float32Array[] = [];
   readonly possessionTime: [number, number] = [0, 0];
+  /** Penalties, corners and free kicks, for the viewer. Never read by the engine. */
+  readonly setPieces: SetPiece[] = [];
   links: [LinkInfo[], LinkInfo[]] = [[], []];
   /** Elapsed simulated seconds (frames use this). */
   t = 0;
@@ -1463,7 +1482,8 @@ export class SpatialMatch {
     const t = s.team;
     const d: 0 | 1 = t === 0 ? 1 : 0;
     const chance = this.chanceType(s, opts);
-    let xg = opts.penalty ? 0.78 : this.shotXg(s, !!opts.header) * (opts.freekick ? 0.6 : 1);
+    // A direct free kick: harder than an open shot from there before 0.12, now about as likely (the wall is the obstacle).
+    let xg = opts.penalty ? 0.78 : this.shotXg(s, !!opts.header) * (opts.freekick ? (this.opts.setPieces === 1 ? 0.6 : 0.95) : 1);
     xg = Math.round(clamp(xg, 0.01, 0.85) * 100) / 100;
     const gk = this.gkOf(d);
     const far = hyp(fx(t, s.x) - W, fy(t, s.y) - H / 2) > 18;
@@ -1474,7 +1494,11 @@ export class SpatialMatch {
     const pGoal = clamp(xg * (1 + SPATIAL.finishSlope * slope * (finish - 12)) * (1 - SPATIAL.keeperSlope * slope * (keeper - 12)), 0.005, 0.95);
     // Blockers in the lane get there first: a shot into a crowd is often blocked.
     const gx = fx(t, W);
-    const { blocker, pBlock } = opts.penalty ? { blocker: undefined, pBlock: 0 } : this.blockOdds(s, !!opts.freekick);
+    const lane = opts.penalty ? { blocker: undefined, pBlock: 0 } : this.blockOdds(s, !!opts.freekick);
+    const { blocker } = lane;
+    // A direct free kick is struck up and over the wall: it hits it about a quarter
+    // of the time (before 0.12 nearly every one was blocked and none went in).
+    const pBlock = opts.freekick && this.opts.setPieces !== 1 ? Math.min(lane.pBlock, SPATIAL.wallBlock) : lane.pBlock;
     let outcome: ShotOutcome;
     if (blocker && this.rng.chance(pBlock)) outcome = 'blocked';
     else if (this.rng.chance(pGoal)) outcome = 'goal';
@@ -1737,6 +1761,9 @@ export class SpatialMatch {
     this.ball.y = y;
     this.poss = team;
     if (kind === 'corner') this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team, kind: 'corner', players: this.restart.taker ? [this.restart.taker.id] : [], importance: 1, pos: this.evPos(x, y), t: this.t });
+    if (kind === 'corner' || kind === 'penalty' || kind === 'freekick') {
+      this.setPieces.push({ kind, team, direct: !!direct || kind === 'penalty', dist: hyp(W - fx(team, x), H / 2 - fy(team, y)), ax: fx(team, x), t0: this.t, at: this.restart.at, taker: this.restart.taker?.id ?? null });
+    }
     for (const b of this.bodies.values()) {
       b.run = null;
       b.task = null;
@@ -1768,6 +1795,8 @@ export class SpatialMatch {
 
   private executeRestart(r: Restart, tk: Body) {
     const t = r.team;
+    const sp = this.setPieces[this.setPieces.length - 1];
+    if (sp && sp.kind === r.kind && sp.at === r.at) { sp.at = this.t; sp.taker = tk.id; }
     this.restart = null;
     this.flight = null;
     this.bs = 'owned';
@@ -2161,7 +2190,8 @@ export class SpatialMatch {
       b.tx = p.x;
       b.ty = p.y;
     }
-    if (r.kind === 'corner' || (r.kind === 'freekick' && fx(t, r.x) > 72 && !r.direct)) {
+    const v2 = this.opts.setPieces === 1 ? false : this.layoutSetPiece(r);
+    if (!v2 && (r.kind === 'corner' || (r.kind === 'freekick' && fx(t, r.x) > 72 && !r.direct))) {
       const att = this.teamBodies(t).filter((b) => b !== r.taker && !this.isGk(b));
       const headers = [...att].sort((a, b) => raw(b.player, 'heading') + raw(b.player, 'strength') - raw(a.player, 'heading') - raw(a.player, 'strength'));
       const spots = [
@@ -2201,7 +2231,7 @@ export class SpatialMatch {
         gk.ty = H / 2;
       }
     }
-    if (r.kind === 'freekick' && r.direct) {
+    if (!v2 && r.kind === 'freekick' && r.direct) {
       const defs = this.teamBodies(d).filter((b) => !this.isGk(b));
       const gx = fx(t, W);
       const dx = gx - r.x;
@@ -2215,7 +2245,7 @@ export class SpatialMatch {
         b.ty = wy + (dx / L) * (i - 1.5) * 0.7;
       });
     }
-    if (r.kind === 'penalty') {
+    if (!v2 && r.kind === 'penalty') {
       let i = 0;
       for (const b of this.bodies.values()) {
         if (b === r.taker || this.isGk(b)) continue;
@@ -2231,12 +2261,120 @@ export class SpatialMatch {
         gk.ty = H / 2;
       }
     }
-    if (r.taker) {
+    if (r.taker && !(v2 && this.t < r.at - 1.2)) {
       const k = r.kind === 'corner' || r.kind === 'throw' ? 0 : 0.8;
       r.taker.tx = r.x - (t === 0 ? k : -k);
       r.taker.ty = r.y;
       r.taker.urgent = this.t > r.at - 3;
     }
+  }
+
+  /**
+   * Real set-piece shapes (spatial-0.12): penalties with everyone outside the box
+   * and the D, free kicks with a wall, a defensive line and runners, and the taker
+   * standing off the ball for his run-up. Corners keep the older layout plus the
+   * run-up. Returns false when the kind has no layout here.
+   */
+  private layoutSetPiece(r: Restart): boolean {
+    const t = r.team;
+    const d: 0 | 1 = t === 0 ? 1 : 0;
+    const bx = fx(t, r.x);
+    const by = fy(t, r.y);
+    // Positions below are in the attacking frame of team t (goal at x = W, y = H / 2).
+    const put = (b: Body, x: number, y: number) => {
+      b.tx = fx(t, clamp(x, 0.5, W - 0.3));
+      b.ty = fy(t, clamp(y, 0.8, H - 0.8));
+    };
+    const lineRank = (b: Body) => ({ GK: 0, DEF: 1, MID: 2, ATT: 3 } as Record<string, number>)[b.st.slot?.line ?? 'MID'] ?? 2;
+    const aerial = (b: Body) => raw(b.player, 'heading') + raw(b.player, 'strength');
+    const att = this.teamBodies(t).filter((b) => b !== r.taker && !this.isGk(b));
+    const def = this.teamBodies(d).filter((b) => !this.isGk(b));
+    const gk = this.gkOf(d);
+    // Run-up: the taker waits a few steps back on the line from the goal until just before the kick.
+    const runUp = (back: number, side: number) => {
+      if (!r.taker) return;
+      const dx = W - bx, dy = H / 2 - by, L = hyp(dx, dy) || 1;
+      put(r.taker, bx - (dx / L) * back - (dy / L) * side, by - (dy / L) * back + (dx / L) * side);
+    };
+
+    if (r.kind === 'penalty') {
+      // Two defenders stay back for the attackers, the deepest striker stays up for the defenders.
+      const keepBack = [...att].sort((a, b) => lineRank(a) - lineRank(b)).slice(0, Math.min(2, Math.max(0, att.length - 5)));
+      const keepUp = [...def].sort((a, b) => lineRank(b) - lineRank(a)).slice(0, def.length > 7 ? 1 : 0);
+      keepBack.forEach((b, i) => put(b, W / 2 + 4, H / 2 + (i ? 7 : -7)));
+      keepUp.forEach((b) => put(b, W / 2 + 1.5, H / 2 + 2));
+      const a = att.filter((b) => !keepBack.includes(b)).sort((p, q) => aerial(q) - aerial(p));
+      const df = def.filter((b) => !keepUp.includes(b)).sort((p, q) => raw(q.player, 'marking') - raw(p.player, 'marking'));
+      // Slots along the edge of the box, nearest the D first, then two at the arc.
+      // Pairs side by side (defender nearer the D), alternating left and right of the D.
+      const slots: { x: number; y: number }[] = [{ x: W - 20.6, y: H / 2 - 1.2 }, { x: W - 20.6, y: H / 2 + 1.2 }];
+      for (let k = 0; k < 8; k++) {
+        const sgn = k % 2 ? 1 : -1, off = 7.6 + Math.floor(k / 2) * 4.2;
+        slots.push({ x: W - 17.3, y: H / 2 + sgn * off }, { x: W - 17.6, y: H / 2 + sgn * (off + 1.9) });
+      }
+      const order: Body[] = [];
+      for (let i = 0; i < Math.max(a.length, df.length); i++) {
+        if (df[i]) order.push(df[i]);
+        if (a[i]) order.push(a[i]);
+      }
+      order.forEach((b, i) => {
+        const s = slots[i] ?? { x: W - 22, y: H / 2 + (i % 2 ? 1 : -1) * (4 + i) };
+        put(b, s.x, s.y);
+      });
+      if (gk) put(gk, W - 0.3, H / 2);
+      runUp(2.6, 0.9);
+      return true;
+    }
+
+    if (r.kind === 'freekick' && r.direct) {
+      const dist = hyp(W - bx, H / 2 - by);
+      const side = by < H / 2 ? -1 : 1; // the near-post side
+      // The wall covers the near post: it stands 9.15 m out on the line to a point inside that post.
+      const aimY = H / 2 + side * GOAL_HALF * 0.55;
+      const dx = W - bx, dy = aimY - by, L = hyp(dx, dy) || 1;
+      const wx = bx + (dx / L) * 9.15, wy = by + (dy / L) * 9.15;
+      const n = dist < 21 ? 5 : dist < 26 ? 4 : 3;
+      const wall = this.nearestN(def, fx(t, wx), fy(t, wy), Math.min(n, Math.max(0, def.length - 4)));
+      wall.forEach((b, i) => put(b, wx + (-dy / L) * (i - (wall.length - 1) / 2) * 0.62, wy + (dx / L) * (i - (wall.length - 1) / 2) * 0.62));
+      // Runners on the edge of the six-yard box area, picked up goal side.
+      const runners = att.filter((b) => lineRank(b) >= 2).sort((p, q) => aerial(q) - aerial(p)).slice(0, 4);
+      const spots = [-6, -2, 2, 6];
+      const lineX = clamp(bx + 11, W - 14, W - 11);
+      runners.forEach((b, i) => put(b, lineX - 0.6, H / 2 + spots[i]));
+      const markers = def.filter((b) => !wall.includes(b)).sort((p, q) => raw(q.player, 'marking') - raw(p.player, 'marking'));
+      runners.forEach((b, i) => { if (markers[i]) put(markers[i], lineX + 0.7, H / 2 + spots[i] + 0.4); });
+      // A second taker stands over the ball as a dummy.
+      const dummy = att.filter((b) => !runners.includes(b) && lineRank(b) >= 2).sort((p, q) => raw(q.player, 'longShots') - raw(p.player, 'longShots'))[0];
+      if (dummy) put(dummy, bx - (dx / L) * 0.8 + (dy / L) * 1.3 * side, by - (dy / L) * 0.8 - (dx / L) * 1.3 * side);
+      // The keeper stands off-centre, towards the side the wall leaves open.
+      if (gk) put(gk, W - 0.7, H / 2 - side * 1.1);
+      runUp(2.8, 1.2);
+      return true;
+    }
+
+    if (r.kind === 'freekick' && bx > 66) {
+      // A crossing free kick: the defence holds a line, attackers stand level with it ready to run.
+      const lineX = clamp(bx + 7, W - 18, W - 10);
+      const wide = by < H / 2 ? -1 : 1;
+      const runners = att.filter((b) => lineRank(b) >= 1).sort((p, q) => aerial(q) - aerial(p)).slice(0, 5);
+      const spread = [-9, -4.5, 0, 4.5, 9].map((o) => H / 2 + o - wide * 2);
+      runners.forEach((b, i) => put(b, lineX - 0.5, spread[i]));
+      const markers = [...def].sort((p, q) => raw(q.player, 'marking') - raw(p.player, 'marking'));
+      const lineD = markers.slice(0, runners.length);
+      lineD.forEach((b, i) => put(b, lineX + 0.5, spread[i] + wide * 0.6));
+      // Two more defenders: one guarding the six-yard box, one for the short ball near the kick.
+      const rest = markers.slice(runners.length);
+      if (rest[0]) put(rest[0], W - 6, H / 2 + wide * 2);
+      if (hyp(W - bx, H / 2 - by) < 40 && rest[1]) {
+        const dx = W - bx, dy = H / 2 - by, L = hyp(dx, dy) || 1;
+        put(rest[1], bx + (dx / L) * 9.15, by + (dy / L) * 9.15);
+      }
+      if (gk) put(gk, W - 2.5, H / 2 + wide * 0.8);
+      runUp(2.4, 0.8 * wide);
+      return true;
+    }
+
+    return false;
   }
 
   private nearestN(list: Body[], x: number, y: number, n: number) {

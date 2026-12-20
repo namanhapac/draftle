@@ -9,6 +9,7 @@ import { playerLines, teamStats } from '../engine/stats.ts';
 import type { Match } from '../engine/engine.ts';
 import type { Mentality, TeamSheet } from '../engine/types.ts';
 import { TACTIC_OPTIONS } from './sheet.ts';
+import { versionOpts } from './run.ts';
 
 export type Phase = 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done';
 export type LiveSpeed = 'slow' | 'normal' | 'fast';
@@ -103,8 +104,8 @@ export function applyChange(m: SpatialMatch, team: 0 | 1, ch: HalftimeChange): s
  * Runs a live match from its seed. stopAtHalftime leaves it at the whistle; otherwise
  * the half-time changes go in and it runs to the end.
  */
-export function runLive(home: TeamSheet, away: TeamSheet, seed: number, changes: HalftimeChanges | null | undefined, stopAtHalftime = false) {
-  const m = new SpatialMatch(structuredClone(home), structuredClone(away), { seed, homeAdvantage: true, autoSubs: true }).runToHalftime();
+export function runLive(home: TeamSheet, away: TeamSheet, seed: number, changes: HalftimeChanges | null | undefined, stopAtHalftime = false, version?: string) {
+  const m = new SpatialMatch(structuredClone(home), structuredClone(away), { seed, homeAdvantage: true, autoSubs: true, ...versionOpts(version) }).runToHalftime();
   if (stopAtHalftime || m.isFinished) return m;
   if (changes?.home) applyChange(m, 0, changes.home);
   if (changes?.away) applyChange(m, 1, changes.away);

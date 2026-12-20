@@ -39,7 +39,9 @@ export function describe(m: Match, e: MatchEvent, rng: Rng): string | null {
       if (b) return pick([`${n(b)} tries to thread one through, but ${n(a)} gets across to cut it out.`, `${n(b)} looks up for a runner. ${n(a)} anticipates and intercepts.`, `A promising move breaks down as ${n(a)} steps in front of ${n(b)}'s pass.`]);
       return pick([`${n(a)} steps in to cut out the pass.`, `Good anticipation from ${n(a)}, who intercepts.`]);
     case 'foul':
-      return pick([`${n(a)} catches ${n(b)} late. Free kick in a promising area.`, `${n(b)} is brought down by ${n(a)} on the edge of the final third.`]);
+      // importance 1 = a foul in the attacking third; otherwise it is a midfield foul shown for its card.
+      if (e.importance >= 1) return pick([`${n(a)} catches ${n(b)} late. Free kick in a promising area.`, `${n(b)} is brought down by ${n(a)} on the edge of the final third.`]);
+      return pick([`${n(a)} clatters into ${n(b)}. Free kick to ${team(e.team === 0 ? 1 : 0)}.`, `${n(b)} is hauled down by ${n(a)}. The referee blows for a free kick.`]);
     case 'yellow':
     case 'red': {
       // Cards always say what they were for: find the foul that caused them.
