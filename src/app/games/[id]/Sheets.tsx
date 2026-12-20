@@ -1,10 +1,11 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Icon } from '@/components/ui';
 import { ClubEditor, useSavedClubs } from '@/components/ClubEditor';
 import { asClubLook, kitColours, legacyLook, type ClubDraft } from '@/lib/club-look';
 import type { Club, Game } from './types';
+import { DemoMode } from './demo';
 
 /** A panel that slides over the right of the game room. Esc or the scrim closes it. */
 export function Sheet({ title, onClose, width = 520, children }: { title: string; onClose: () => void; width?: number; children: React.ReactNode }) {
@@ -68,7 +69,9 @@ export function ClubSheet({ club, onClose, onSaved }: { club: Club; onClose: () 
   const [err, setErr] = useState<string | null>(null);
   const ok = !!d.name.trim() && /^[A-Za-z]{3}$/.test(d.short);
 
+  const demo = useContext(DemoMode);
   async function save() {
+    if (demo) return onClose();
     setBusy(true);
     setErr(null);
     const k = kitColours(d.look);

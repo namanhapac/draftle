@@ -15,6 +15,7 @@ import { Lineup } from './Lineup';
 import { Squads } from './Squads';
 import { DraftRail, LobbyRail, MatchRail, TableRail } from './Rail';
 import { ClubSheet, InviteSheet } from './Sheets';
+import { DemoMode } from './demo';
 
 // The game room: lobby, draft, season hub, squads and tables in one page.
 // Realtime pushes every pick and status change to everyone in the game.
@@ -103,21 +104,27 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
   );
 }
 
-export function GameRoom({ gameId, userId }: { gameId: string; userId: string }) {
+/** A whole game handed in up front (the staff screen viewer): nothing loads or writes. */
+export interface DemoRoom {
+  game: Game; clubs: Club[]; picks: Pick[]; fixtures: Fixture[]; pool: Footballer[]; managers: Map<string, Manager>;
+  matches: MatchLines[]; lives: LiveLite[]; squad: SquadPlayer[]; tab?: Tab; viewClub?: string; draftView?: 'board' | 'players'; sheet?: 'invite' | 'club';
+}
+
+export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: string; demo?: DemoRoom }) {
   const supabase = useMemo(() => createClient(), []);
-  const [game, setGame] = useState<Game | null>(null);
-  const [clubs, setClubs] = useState<Club[]>([]);
-  const [picks, setPicks] = useState<Pick[]>([]);
-  const [fixtures, setFixtures] = useState<Fixture[]>([]);
-  const [pool, setPool] = useState<Footballer[]>([]);
-  const [managers, setManagers] = useState<Map<string, Manager>>(new Map());
-  const [matches, setMatches] = useState<MatchLines[]>([]);
-  const [lives, setLives] = useState<LiveLite[]>([]);
-  const [squad, setSquad] = useState<SquadPlayer[]>([]);
+  const [game, setGame] = useState<Game | null>(demo?.game ?? null);
+  const [clubs, setClubs] = useState<Club[]>(demo?.clubs ?? []);
+  const [picks, setPicks] = useState<Pick[]>(demo?.picks ?? []);
+  const [fixtures, setFixtures] = useState<Fixture[]>(demo?.fixtures ?? []);
+  const [pool, setPool] = useState<Footballer[]>(demo?.pool ?? []);
+  const [managers, setManagers] = useState<Map<string, Manager>>(demo?.managers ?? new Map());
+  const [matches, setMatches] = useState<MatchLines[]>(demo?.matches ?? []);
+  const [lives, setLives] = useState<LiveLite[]>(demo?.lives ?? []);
+  const [squad, setSquad] = useState<SquadPlayer[]>(demo?.squad ?? []);
   const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab | null>(null);
-  const [sheet, setSheet] = useState<'invite' | 'club' | null>(null);
-  const [viewClub, setViewClub] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab | null>(demo?.tab ?? null);
+  const [sheet, setSheet] = useState<'invite' | 'club' | null>(demo?.sheet ?? null);
+  const [viewClub, setViewClub] = useState<string | null>(demo?.viewClub ?? null);
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -151,7 +158,9 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     }
   }, [supabase, gameId]);
 
+  const isDemo = !!demo;
   useEffect(() => {
+    if (isDemo) return;
     // load() only sets state after its queries resolve
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
@@ -181,7 +190,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     return () => {
       supabase.removeChannel(ch);
     };
-  }, [supabase, gameId, load]);
+  }, [supabase, gameId, load, isDemo]);
 
   const myClub = clubs.find((c) => c.owner_id === userId);
   const myPickIds = useMemo(
@@ -189,13 +198,13 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     [picks, myClub?.id],
   );
   useEffect(() => {
-    if (!myPickIds || game?.status === 'lobby') return;
+    if (isDemo || !myPickIds || game?.status === 'lobby') return;
     supabase
       .from('footballers')
       .select('id, name, short_name, nation, roles, attrs, overall, kit_number')
       .in('id', myPickIds.split(','))
       .then(({ data }) => setSquad((data ?? []) as SquadPlayer[]));
-  }, [supabase, game?.status, myPickIds]);
+  }, [supabase, game?.status, myPickIds, isDemo]);
 
   // Bot vs bot fixtures play themselves: when one is up next, ask the server to
   // play it (it plays every bot-only fixture up to the next human match).
@@ -209,24 +218,25 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
     return due ? `${next}:${open.length}` : null;
   }, [game?.status, clubs, fixtures]);
   useEffect(() => {
-    if (!botsDue) return;
+    if (!botsDue || isDemo) return;
     fetch(`/api/games/${gameId}/play-bots`, { method: 'POST' }).then(() => load(), () => {});
-  }, [botsDue, gameId, load]);
+  }, [botsDue, gameId, load, isDemo]);
 
   // When my match kicks off (both managers confirmed), take me to it.
   const myClubId = myClub?.id;
   useEffect(() => {
-    if (!myClubId) return;
+    if (!myClubId || isDemo) return;
     const kick = lives.find((l) => l.phase === 'first_half' && Date.now() - Date.parse(l.phase_at) < 30_000
       && fixtures.some((f) => f.id === l.fixture_id && (f.home_club_id === myClubId || f.away_club_id === myClubId)));
     if (!kick) return;
     // The Kick-off tab shows the 3-2-1 first; the match page picks up from there.
     const t = setTimeout(() => router.push(`/games/${gameId}/match/${kick.fixture_id}`), Math.max(0, Date.parse(kick.phase_at) + 4000 - Date.now()));
     return () => clearTimeout(t);
-  }, [lives, fixtures, myClubId, gameId, router]);
+  }, [lives, fixtures, myClubId, gameId, router, isDemo]);
 
   async function kickOff(fixtureId: string, stay = false) {
     setErr(null);
+    if (demo) return;
     const res = await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ready' }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) return setErr(body.error ?? 'Could not kick off');
@@ -241,12 +251,14 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
 
   async function call(fn: string, args: Record<string, unknown>, quiet = false) {
     if (!quiet) setErr(null);
+    if (demo) return;
     const { error } = await supabase.rpc(fn, args);
     if (error && !quiet) setErr(error.message);
   }
 
   async function leave() {
     setErr(null);
+    if (demo) return;
     const { error } = await supabase.rpc('leave_game', { p_game_id: gameId });
     if (error) return setErr(error.message);
     router.push('/games');
@@ -289,7 +301,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
   const season = game.status === 'in_season' && open.length ? `MD ${Math.min(...open.map((f) => f.matchday))}/${lastDay}` : undefined;
 
   return (
-    <>
+    <DemoMode.Provider value={!!demo}>
       <RoomBar game={game} myClub={myClub} tabs={tabs} current={current} onTab={setTab} season={season}
         onLeave={myClub ? leave : undefined} onInvite={() => setSheet('invite')} onClub={game.status === 'lobby' && myClub ? () => setSheet('club') : undefined} />
       {err && <div className="toast" role="alert" onClick={() => setErr(null)}>{err}</div>}
@@ -302,7 +314,7 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
           : <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />)}
         <div className="room-main">
           {game.status === 'lobby' && <Lobby game={game} clubs={clubs} userId={userId} call={call} onEditClub={() => setSheet('club')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
-          {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} />}
+          {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} startView={demo?.draftView} />}
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
           {!setup && current === 'squad' && (
             myClub && squad.length >= 11 && (!viewClub || viewClub === myClub.id)
@@ -331,6 +343,6 @@ export function GameRoom({ gameId, userId }: { gameId: string; userId: string })
 
       {sheet === 'invite' && <InviteSheet game={game} onClose={() => setSheet(null)} />}
       {sheet === 'club' && myClub && <ClubSheet club={myClub} onClose={() => setSheet(null)} onSaved={load} />}
-    </>
+    </DemoMode.Provider>
   );
 }

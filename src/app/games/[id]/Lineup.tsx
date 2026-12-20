@@ -1,9 +1,10 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon } from '@/components/ui';
 import { LineupEditor, normalizeLineup, type LineupValue } from './LineupEditor';
 import type { Club, SquadPlayer } from './types';
+import { DemoMode } from './demo';
 
 // The Set lineup page: the lineup editor plus saving to your club row. The
 // match runner reads formation, XI, roles and instructions at kickoff.
@@ -13,6 +14,7 @@ export interface ReadyUp { state: 'can' | 'waiting' | 'blocked'; go: () => Promi
 
 export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode; ready?: ReadyUp }) {
   const supabase = useMemo(() => createClient(), []);
+  const demo = useContext(DemoMode);
   const [value, setValue] = useState<LineupValue>(() =>
     normalizeLineup(squad, { formation: club.formation, xi: club.starting_xi, roles: club.xi_roles ?? [], mentality: club.mentality, tactics: club.tactics ?? {} }),
   );
@@ -22,6 +24,7 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club
   const [saving, setSaving] = useState(false);
 
   async function save(): Promise<boolean> {
+    if (demo) { setDirty(false); return true; }
     setSaving(true);
     const onPitch = new Set(value.xi);
     const bench = [...squad]
