@@ -44,7 +44,7 @@ export function InviteSheet({ game, onClose }: { game: Game; onClose: () => void
       <div className="stack" style={{ gap: 16 }}>
         <div className="panel dark" style={{ padding: 24, textAlign: 'center' }}>
           <span className="lbl" style={{ color: 'var(--muted)' }}>Code</span>
-          <div className="px" style={{ fontSize: 48, letterSpacing: '.08em' }}>{game.lobby_code}</div>
+          <div className="code" style={{ fontSize: 44 }}>{game.lobby_code}</div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <button className="btn" onClick={() => copy(game.lobby_code, 'Code copied')}><Icon name="copy" size={14} /> Copy code</button>

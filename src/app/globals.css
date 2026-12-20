@@ -448,6 +448,9 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 .code-box { flex: 1; display: flex; align-items: stretch; border: 2px solid var(--ink); border-radius: 4px; background: var(--ground); overflow: hidden; min-height: 56px; }
 .code-pre { display: inline-flex; align-items: center; padding: 0 14px; background: var(--ink); color: var(--ground); font-size: 26px; }
 .code-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 0 14px; font-size: 30px; letter-spacing: .3em; color: var(--ink); text-transform: uppercase; }
+/* lobby codes: plain mono, so 5/S, 2/Z and 8/B can't be mixed up */
+.code { font-family: var(--mono); font-weight: 800; letter-spacing: .08em; }
+.code-box input.code { letter-spacing: .25em; font-size: 28px; }
 .code-box:focus-within { box-shadow: inset 0 -4px 0 var(--red); }
 .lob { display: grid; grid-template-columns: minmax(0, 2fr) 104px 240px 80px 130px 100px 96px; align-items: center; gap: 14px; padding: 12px 18px; border-bottom: 2px solid #DCCBA6; }
 .lob:hover { background: #FFF7E8; }
@@ -464,18 +467,26 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
   .lob.head { display: none; }
 }
 
-/* Half-time team talk */
-.talk { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
-@media (max-width: 760px) { .talk { grid-template-columns: minmax(0, 1fr); } }
-.talk-opt { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 10px 14px; background: var(--card); color: var(--ink); border: 2px solid var(--ink); border-radius: 4px; }
-.talk-opt:hover { transform: translate(-1px, -1px); }
-.talk-opt:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
-.talk-opt[aria-pressed='true'] { background: var(--ink); color: var(--ground); box-shadow: 3px 3px 0 var(--red); }
-.talk-opt[aria-pressed='true'] .talk-tone { color: var(--gold); }
-.talk-tone { width: 84px; flex-shrink: 0; color: var(--red); }
+/* Half-time team talk: the manager speaks in bubbles, the room reacts with faces */
+.talk { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: stretch; padding: 16px 20px 20px 16px; }
+@media (max-width: 760px) { .talk { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 16px 12px; } .talk-speak { gap: 14px; } .talk-speak > [role='img'] { zoom: 0.667; } }
+.talk-gaffer { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.talk-speak { display: flex; gap: 18px; align-items: flex-start; }
+.talk-speak > [role='img'] { position: sticky; top: 12px; }
+.talk-bubble { all: unset; box-sizing: border-box; cursor: pointer; position: relative; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 14px; background: #fffaf0; color: var(--ink); border: 2px solid var(--ink); border-radius: 4px; }
+/* pixel tail pointing back at the manager */
+.talk-bubble::before, .talk-bubble::after { content: ''; position: absolute; top: 14px; width: 0; height: 0; border-style: solid; }
+.talk-bubble::before { left: -10px; border-width: 6px 10px 6px 0; border-color: transparent var(--ink) transparent transparent; }
+.talk-bubble::after { left: -6px; top: 17px; border-width: 3px 6px 3px 0; border-color: transparent #fffaf0 transparent transparent; }
+.talk-bubble:hover { transform: translate(-1px, -1px); }
+.talk-bubble:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.talk-bubble[aria-pressed='true'] { background: var(--ink); color: var(--ground); box-shadow: 3px 3px 0 var(--red); }
+.talk-bubble[aria-pressed='true']::after { border-right-color: var(--ink); }
 .talk-text { flex: 1; min-width: 0; font-weight: 600; line-height: 1.3; }
 .talk-room { display: flex; flex-direction: column; gap: 10px; padding: 16px; min-height: 160px; }
-.talk-players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; border-top: 1px solid var(--ink-2); padding-top: 10px; }
+.talk-players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; border-top: 1px solid var(--ink-2); padding-top: 10px; }
+.talk-ready { margin-top: auto; padding-top: 6px; }
+.talk-ready .btn { width: 100%; justify-content: center; }
 /* New game: format cards, settings, seats */
 .fmt-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .fmt-card { display: flex; flex-direction: column; gap: 12px; padding: 14px; text-align: left; background: #FFF7E8; border: 2px solid var(--ink); border-radius: 4px; cursor: pointer; font: inherit; color: var(--ink); min-width: 0; }
