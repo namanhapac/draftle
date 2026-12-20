@@ -18,6 +18,7 @@ export const PORTRAITS = new Set<string>([
   'pedri-2002',
   'ousmane-dembele-1997',
   'bukayo-saka-2001',
+  'rodri-1996',
 ]);
 
 export const portraitUrl = (id: string) => (PORTRAITS.has(id) ? `/portraits/${id}.png` : null);
