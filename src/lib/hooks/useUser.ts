@@ -11,7 +11,7 @@ export function useRequireUser() {
   useEffect(() => {
     const supabase = createClient();
     supabase.auth.getUser().then(({ data }) => {
-      if (!data.user) router.replace(`/login?next=${encodeURIComponent(path)}`);
+      if (!data.user) router.replace(`/login?next=${encodeURIComponent(path + window.location.search)}`);
       else setUserId(data.user.id);
     });
   }, [router, path]);

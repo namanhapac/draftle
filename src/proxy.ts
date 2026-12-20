@@ -5,9 +5,12 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase/env';
 // Refreshes the Supabase session cookie once per navigation.
 export async function proxy(request: NextRequest) {
   // Auth links that fall back to the site root (redirect URL not allow-listed in
-  // Supabase) still carry ?code=: finish them in the callback.
+  // Supabase) still carry ?code=: finish them in the callback. Lobby codes use
+  // ?code= too (/join?code=DRFT-7K2Q invite links): leave those alone.
   const code = request.nextUrl.searchParams.get('code');
-  if (code && request.nextUrl.pathname !== '/auth/callback') {
+  const path = request.nextUrl.pathname;
+  const lobbyCode = /^DRFT-/i.test(code ?? '') || path === '/join';
+  if (code && !lobbyCode && path !== '/auth/callback') {
     const to = new URL('/auth/callback', request.url);
     to.searchParams.set('code', code);
     return NextResponse.redirect(to);
