@@ -9,8 +9,8 @@ import type { MatchEvent } from './types.ts';
 
 export type Speed = 'slow' | 'normal' | 'fast';
 
-/** Real minutes a whole match takes at each speed. */
-export const MATCH_MINUTES: Record<Speed, number> = { slow: 10, normal: 5, fast: 2 };
+/** Real minutes a whole match takes at each speed (Fast can run a little over: see MAX_OPEN_RATE). */
+export const MATCH_MINUTES: Record<Speed, number> = { slow: 10, normal: 5, fast: 3 };
 
 /** Real seconds the viewer holds on half-time. */
 export const HALFTIME_HOLD = 3;
@@ -18,8 +18,16 @@ export const HALFTIME_HOLD = 3;
 /** Real time spent per match second, relative to open play. Higher is slower.
  * A big chance (a goal, a penalty or a shot worth 0.15 xG or more) slows right
  * down from the start of the move that makes it, so the build-up can be
- * followed, and plays the shot itself close to real time. */
-const WEIGHT = { dead: 0.6, open: 1, minor: 2, shot: 4, buildUp: 12, bigChance: 32 };
+ * followed, and plays the shot itself close to real time (BIG_CHANCE_RATE). */
+const WEIGHT = { dead: 0.6, open: 1, minor: 2, shot: 4 };
+
+/** Match seconds per real second for big chances, the same at every speed:
+ * only the rest of the match runs faster or slower with the speed setting. */
+export const BIG_CHANCE_RATE = { buildUp: 3.3, shot: 1.3 };
+
+/** Open play never runs faster than this. On Fast a match with many big
+ * chances runs a little over its length rather than blur the rest. */
+const MAX_OPEN_RATE = 150;
 
 /** Real seconds over which speed changes are blended, so playback never lurches:
  * a longer run-in that eases down before a chance, a shorter one back up after. */
@@ -60,7 +68,7 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[]): 
   const n = frames.length;
   const levels = new Uint8Array(n);
   const raw = new Float32Array(n);
-  let rawUnits = 0;
+  const fixed = new Float32Array(n); // fixed rate of big-chance frames, 0 elsewhere
   for (let i = 0; i < n; i++) {
     const lvl = momentLevel(events, frames[i][0]);
     levels[i] = lvl;
@@ -81,33 +89,44 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[]): 
     const shotFrom = e.t - 2.5, to = (e.tEnd ?? e.t) + 2.5;
     for (let i = at(from); i < n && frames[i][0] <= to; i++) {
       const t = frames[i][0];
-      const [lvl, w] = t >= shotFrom ? [4, WEIGHT.bigChance] : [3, WEIGHT.buildUp];
-      if (w > raw[i]) { raw[i] = w; levels[i] = Math.max(levels[i], lvl); }
+      const [lvl, r] = t >= shotFrom ? [4, BIG_CHANCE_RATE.shot] : [3, BIG_CHANCE_RATE.buildUp];
+      if (!fixed[i] || r < fixed[i]) { fixed[i] = r; levels[i] = Math.max(levels[i], lvl); }
     }
   }
-  for (let i = 1; i < n; i++) rawUnits += (frames[i][0] - frames[i - 1][0]) * raw[i - 1];
   const speeds = Object.keys(MATCH_MINUTES) as Speed[];
   const budget = (s: Speed) => Math.max(10, MATCH_MINUTES[s] * 60 - HALFTIME_HOLD);
   const k = {} as Record<Speed, number>;
   const weights = {} as Record<Speed, Float32Array>;
   for (const s of speeds) {
-    // Blend weights forward and back. The blend spans a set number of real
-    // seconds (so more match time at higher speeds), and it blends the weight
-    // (real seconds per match second), which keeps the total length exact.
-    const k0 = rawUnits / budget(s);
-    const w = Float32Array.from(raw);
-    for (const dir of [1, -1]) {
-      const ease = dir === 1 ? EASE_OUT : EASE_IN;
-      for (let j = 1; j < n; j++) {
-        const i = dir === 1 ? j : n - 1 - j, prev = i - dir;
-        const span = ease * k0 / w[prev]; // match seconds covered by `ease` real seconds here
-        const a = 1 - Math.exp(-Math.abs(frames[i][0] - frames[prev][0]) / span);
-        w[i] = Math.max(w[i], w[prev] + (w[i] - w[prev]) * a);
+    // Weights are real seconds per match second, in units of 1/k: rate = k / w.
+    // Big-chance frames need w = k / their fixed rate, and k depends on every
+    // weight, so settle k by repeating (each round shrinks the error a lot).
+    let kk = 0;
+    for (let i = 0; i + 1 < n; i++) kk += (frames[i + 1][0] - frames[i][0]) * raw[i];
+    kk /= budget(s);
+    let w = raw;
+    for (let round = 0; round < 12; round++) {
+      w = Float32Array.from(raw);
+      for (let i = 0; i < n; i++) if (fixed[i]) w[i] = kk / fixed[i];
+      // Blend weights forward and back. The blend spans a set number of real
+      // seconds (so more match time at higher speeds) and only ever slows down.
+      for (const dir of [1, -1]) {
+        const ease = dir === 1 ? EASE_OUT : EASE_IN;
+        for (let j = 1; j < n; j++) {
+          const i = dir === 1 ? j : n - 1 - j, prev = i - dir;
+          const span = ease * kk / w[prev]; // match seconds covered by `ease` real seconds here
+          const a = 1 - Math.exp(-Math.abs(frames[i][0] - frames[prev][0]) / span);
+          w[i] = Math.max(w[i], w[prev] + (w[i] - w[prev]) * a);
+        }
       }
+      let units = 0;
+      for (let i = 0; i + 1 < n; i++) units += (frames[i + 1][0] - frames[i][0]) * w[i];
+      const next = Math.min(MAX_OPEN_RATE, units / budget(s));
+      const settled = Math.abs(next - kk) < 1e-4 * kk;
+      kk = next;
+      if (settled) break;
     }
-    let units = 0;
-    for (let i = 0; i + 1 < n; i++) units += (frames[i + 1][0] - frames[i][0]) * w[i];
-    k[s] = units / budget(s);
+    k[s] = kk;
     weights[s] = w;
   }
   return { levels, rate: (i, speed) => k[speed] / (weights[speed][i] || WEIGHT.open) };
