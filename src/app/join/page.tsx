@@ -16,30 +16,42 @@ interface Preview {
 }
 const MODE_NAME: Record<string, string> = { league: 'League', tournament: 'Tournament', quick: 'Quick game' };
 
+// Accepts "drft-7k2q", "DRFT 7K2Q", "7k2q" or a pasted invite link; keeps the 3-4 code characters.
+function tidy(text: string) {
+  const up = text.toUpperCase();
+  const m = up.match(/DRFT[\s-]*([A-Z0-9]{3,4})/);
+  return (m ? m[1] : up.replace(/^\s*DRFT[\s-]*/, '')).replace(/[^A-HJ-NP-Z2-9]/g, '').slice(0, 4);
+}
+
 // Join game: type or paste the code, see the game, then make your club.
 function JoinForm() {
   const params = useSearchParams();
   const userId = useRequireUser();
   useRequireManager(userId);
   const router = useRouter();
-  const [code, setCode] = useState(params.get('code') ?? '');
+  const [code, setCode] = useState(() => tidy(params.get('code') ?? ''));
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [checked, setChecked] = useState<string | null>(null); // the code the preview belongs to
   const saved = useSavedClubs(userId);
   const [club] = useClubDraft(saved);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const clean = code.trim().toUpperCase();
-  const valid = /^DRFT-[A-Z0-9]{3,4}$/.test(clean);
+  const clean = `DRFT-${code}`;
+  const valid = code.length >= 3;
+  const looking = valid && checked !== clean;
 
   useEffect(() => {
     if (!userId || !valid) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const check = () => createClient().rpc('game_preview', { p_lobby_code: clean }).then(({ data }) => {
+    const check = () => createClient().rpc('game_preview', { p_lobby_code: clean }).then(({ data, error }) => {
       if (!live) return;
+      // a network blip is not "no game": try again shortly
+      if (error) { timer = setTimeout(check, 2000); return; }
       const p = (data as Preview | null) ?? null;
       setPreview(p);
+      setChecked(clean);
       // the host is still setting the game up: look again shortly
       if (p?.pending) timer = setTimeout(check, 3000);
     });
@@ -61,14 +73,11 @@ function JoinForm() {
     router.push(`/games/${data.id}`);
   }
 
-  function paste(text: string) {
-    const m = text.toUpperCase().match(/DRFT-[A-Z0-9]{3,4}/);
-    setCode(m ? m[0] : text.toUpperCase());
-  }
 
   if (!userId) return <TopBar right={<CloseLink />} />;
 
-  const ready = preview && !preview.pending ? preview : null;
+  const shown = looking ? null : preview;
+  const ready = shown && !shown.pending ? shown : null;
   const full = ready ? ready.clubs.length >= ready.max_players : false;
   const started = ready ? ready.status !== 'lobby' : false;
 
@@ -80,17 +89,25 @@ function JoinForm() {
         <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 32 }}>
           <div className="stack" style={{ gap: 16 }}>
             <label htmlFor="code" className="lbl">Lobby code</label>
-            <input
-              id="code"
-              value={code}
-              onChange={(e) => paste(e.target.value)}
-              placeholder="DRFT-7K2Q"
-              autoComplete="off"
-              style={{ fontFamily: 'var(--px)', fontWeight: 700, fontSize: 44, letterSpacing: '.12em', padding: '18px 20px', border: '3px solid var(--ink)', borderRadius: 4, background: 'var(--card)', color: 'var(--ink)', boxShadow: '4px 4px 0 var(--ink)', width: '100%' }}
-            />
-            {valid && preview && !preview.pending && <span className="row" style={{ color: 'var(--pitch)', fontWeight: 700 }}><Icon name="check" size={14} /> Game found</span>}
-            {valid && preview?.pending && <span className="row" style={{ color: 'var(--ink-2)', fontWeight: 700 }}><Icon name="clock" size={14} /> {preview.host ?? 'The host'} is still setting this game up</span>}
-            {valid && !preview && <span className="err">No game with that code</span>}
+            <label className="code-box" style={{ minHeight: 76, boxShadow: '4px 4px 0 var(--ink)', borderWidth: 3 }}>
+              <span className="code-pre code" style={{ fontSize: 30 }}>DRFT-</span>
+              <input
+                id="code"
+                className="code"
+                value={code}
+                onChange={(e) => setCode(tidy(e.target.value))}
+                placeholder="7K2Q"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                style={{ fontSize: 40 }}
+              />
+            </label>
+            <span className="muted" style={{ fontSize: 13 }}>Just the 4 characters after DRFT-. Codes never use 0, O, 1 or I.</span>
+            {looking && <span className="row" style={{ color: 'var(--ink-2)', fontWeight: 700 }}><Icon name="clock" size={14} /> Looking for the game…</span>}
+            {valid && shown && !shown.pending && <span className="row" style={{ color: 'var(--pitch)', fontWeight: 700 }}><Icon name="check" size={14} /> Game found</span>}
+            {valid && shown?.pending && <span className="row" style={{ color: 'var(--ink-2)', fontWeight: 700 }}><Icon name="clock" size={14} /> {shown.host ?? 'The host'} is still setting this game up</span>}
+            {valid && !looking && !shown && <span className="err">No game with that code. Check it with the host.</span>}
             {err && <span className="err" role="alert">{err}</span>}
             <button
               type="button"
@@ -98,7 +115,7 @@ function JoinForm() {
               disabled={!ready || full || started || busy || !club}
               onClick={join}
             >
-              {preview?.pending ? 'Waiting for the host' : started ? 'Already started' : full ? 'Game is full' : 'Join this game'} <Icon name="arrow" size={16} />
+              {shown?.pending ? 'Waiting for the host' : started ? 'Already started' : full ? 'Game is full' : 'Join this game'} <Icon name="arrow" size={16} />
             </button>
           </div>
 
