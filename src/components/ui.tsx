@@ -173,12 +173,15 @@ const LINE_COLOUR = { GK: '#E9A426', DEF: '#1D3557', MID: '#13563B', FWD: '#C42E
  * Small sizes use the square face icon, large ones the card portrait (4:5). */
 export function PlayerFace({ id, name, role, size = 32, portrait }: { id: string; name: string; role: string; size?: number; portrait: string | null }) {
   if (portrait) {
-    const card = size > 48; // face icons are 32 x 32: show them at 32 or 64 to stay crisp
-    const src = card ? portrait : portrait.replace(/\.png$/, '-face.png');
+    const card = size > 48;
+    // big sizes show the card portrait; small ones show the player's 24 x 24 figurine, drawn at a
+    // whole-pixel scale (1x up to 47 px, 2x from 48) and sat on the frame's bottom edge
+    const src = card ? portrait : portrait.replace(/\.png$/, '-fig.png');
+    const fig = size >= 48 ? 48 : 24;
     return (
-      <span style={{ width: size + 4, height: (card ? Math.round(size * 1.25) : size) + 4, flexShrink: 0, overflow: 'hidden', border: '2px solid var(--ink)', borderRadius: 4, background: 'var(--card)', display: 'inline-block' }} data-player={id}>
+      <span style={{ width: size + 4, height: (card ? Math.round(size * 1.25) : size) + 4, flexShrink: 0, overflow: 'hidden', border: '2px solid var(--ink)', borderRadius: 4, background: 'var(--card)', display: 'inline-flex', alignItems: 'flex-end', justifyContent: 'center' }} data-player={id}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt="" className="px-img" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img src={src} alt="" className="px-img" style={card ? { width: '100%', height: '100%', objectFit: 'cover' } : { width: fig, height: fig }} />
       </span>
     );
   }
