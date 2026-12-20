@@ -32,14 +32,18 @@ export interface LiveRow {
   seed: number | null; home_sheet: TeamSheet | null; away_sheet: TeamSheet | null;
   ht_changes: HalftimeChanges; ht_home_ready: boolean; ht_away_ready: boolean;
   speed: LiveSpeed; anchor_vt: number; anchor_at: string | null; phase_at: string;
+  /** The clock holds at anchor_vt while paused; paused_by is the side that paused (null at kick-off). */
+  paused: boolean; paused_by: 'home' | 'away' | null;
 }
 export const LIVE_COLUMNS =
-  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at';
+  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by';
 
 /** Seconds managers get at half-time before either of them can restart the match. */
 export const HALFTIME_LIMIT = 120;
-/** Real seconds between both managers confirming and the kick-off. */
-export const KICKOFF_COUNTDOWN = 4;
+/** Real seconds between a manager pressing play at 0' and the kick-off. */
+export const KICKOFF_COUNTDOWN = 3;
+/** Real seconds between a manager pressing play after a pause and the match going again. */
+export const RESUME_COUNTDOWN = 2;
 const MENTALITIES: Mentality[] = ['defensive', 'balanced', 'attacking'];
 
 /** The team on the pitch now, in formation slot order (empty slots dropped, e.g. after a red card). */

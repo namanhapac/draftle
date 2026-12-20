@@ -60,7 +60,7 @@ export function makeTimeline(frames: Float32Array[], pacing: Pacing) {
   };
 }
 
-/** The live match time on every screen: anchor + elapsed real time at the agreed speed. */
+/** The live match time on every screen: anchor + elapsed real time at the agreed speed (held at the anchor while paused). */
 export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof makeTimeline> | null, htT: number, lastT: number, offset: number) {
   const [state, setState] = useState({ vt: 0, countdown: null as number | null });
   useEffect(() => {
@@ -74,8 +74,9 @@ export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof make
       let vt: number;
       if (live.phase === 'halftime') vt = htT;
       else if (live.phase === 'done') vt = lastT;
+      else if (live.paused) vt = Math.min(cap, live.anchor_vt);
       else vt = Math.min(cap, timeline.vtOf(base + Math.max(0, now - anchorAt) / 1000, live.speed));
-      const countdown = live.phase !== 'halftime' && anchorAt > now ? Math.ceil((anchorAt - now) / 1000) : null;
+      const countdown = live.phase !== 'halftime' && !live.paused && anchorAt > now ? Math.ceil((anchorAt - now) / 1000) : null;
       setState((p) => (p.vt === vt && p.countdown === countdown ? p : { vt, countdown }));
       raf = requestAnimationFrame(step);
     };
@@ -165,7 +166,7 @@ export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnr
             </div>
           )}
           {!myLineupSet && <p className="muted">Set your lineup first (Squad tab), then kick off.</p>}
-          <p className="muted" style={{ maxWidth: 460, fontSize: 14 }}>Kick-off needs both managers. When you both confirm, the match starts on every screen at once.</p>
+          <p className="muted" style={{ maxWidth: 460, fontSize: 14 }}>Kick-off needs both managers. When you both confirm, the match opens paused at kick-off and either of you presses play to start it.</p>
         </>
       ) : <p className="muted">The match starts when both managers kick off. Stay here to watch it live.</p>}
       {err && <p className="err">{err}</p>}

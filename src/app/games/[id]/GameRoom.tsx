@@ -229,8 +229,8 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     const kick = lives.find((l) => l.phase === 'first_half' && Date.now() - Date.parse(l.phase_at) < 30_000
       && fixtures.some((f) => f.id === l.fixture_id && (f.home_club_id === myClubId || f.away_club_id === myClubId)));
     if (!kick) return;
-    // The Kick-off tab shows the 3-2-1 first; the match page picks up from there.
-    const t = setTimeout(() => router.push(`/games/${gameId}/match/${kick.fixture_id}`), Math.max(0, Date.parse(kick.phase_at) + 4000 - Date.now()));
+    // The Kick-off tab shows a short GO first; the match page then waits for a manager to press play.
+    const t = setTimeout(() => router.push(`/games/${gameId}/match/${kick.fixture_id}`), Math.max(0, Date.parse(kick.phase_at) + 1000 - Date.now()));
     return () => clearTimeout(t);
   }, [lives, fixtures, myClubId, gameId, router, isDemo]);
 

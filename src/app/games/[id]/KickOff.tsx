@@ -6,9 +6,9 @@ import { Figurine } from '@/components/Figurine';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
 
 // The Kick-off tab: a face-off between the two managers of the match that's
-// up next (yours if you have one), with ready lamps and a 3-2-1 countdown.
+// up next (yours if you have one), with ready lamps and a short GO once both are ready.
 
-const COUNTDOWN_MS = 4000; // KICKOFF_COUNTDOWN on the server
+const COUNTDOWN_MS = 1000; // a short "GO", then the match page waits for a manager to press play
 
 interface Tape { ovr: number; att: number; mid: number; def: number; value: number }
 

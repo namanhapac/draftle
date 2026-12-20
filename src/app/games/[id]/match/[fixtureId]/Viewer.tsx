@@ -198,7 +198,10 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
     if (!m) return;
     const tag = `${live.phase}:${live.fixture_id}`;
     if (told.current === tag) return;
-    if (live.phase === 'first_half' && vt >= htT && htT > 0) { told.current = tag; act('halftime', {}, true); }
+    if (live.phase === 'first_half' && vt >= htT && htT > 0) {
+      told.current = tag;
+      act('halftime', {}, true).then((ok) => { if (!ok) setTimeout(() => { told.current = ''; }, 4000); });
+    }
     if (live.phase === 'second_half' && vt >= lastT && lastT > 0) {
       told.current = tag;
       act('finish', {}, true).then((ok) => { if (!ok) setTimeout(() => { told.current = ''; }, 4000); });
@@ -214,7 +217,11 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
     <Playback m={m} row={row} clubs={clubs} fixture={fixture} watchers={watchers}
       live={{
         vt, countdown, speed: live.speed, halftime: live.phase === 'halftime',
+        paused: live.paused && live.phase !== 'halftime',
+        pausedBy: live.paused_by ? clubs[live.paused_by === 'home' ? 0 : 1].name : null,
         onSpeed: mySide ? (s) => act('speed', { speed: s, vt }, true) : undefined,
+        onPlay: mySide ? () => act('play', {}, true) : undefined,
+        onPause: mySide ? () => act('pause', { vt }, true) : undefined,
         panel: live.phase === 'halftime'
           ? <Halftime ht={sims.ht} live={live} talksOn={talksOn} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
           : null,
@@ -224,8 +231,12 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
 
 export interface LiveControl {
   vt: number; countdown: number | null; speed: Speed; halftime: boolean;
-  /** Only the two managers get this. */
+  /** Held by a manager, or waiting for one to press play at kick-off. */
+  paused: boolean; pausedBy: string | null;
+  /** Only the two managers get these. */
   onSpeed?: (s: Speed) => void;
+  onPlay?: () => void;
+  onPause?: () => void;
   panel: React.ReactNode;
 }
 
@@ -310,7 +321,8 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
   }, [playing, speed, pacing, frameIndex, lastT, htT]);
 
   const done = vt >= lastT;
-  const started = vt > 0 || (!!live && live.countdown == null);
+  const started = vt > 0 || (!!live && live.countdown == null && !live.paused);
+  const kickoffWait = !!live && live.paused && vt === 0;
   function skip() { holdRef.current = 0; vtRef.current = lastT; setVt(lastT); setPlaying(false); }
   function restart() { vtRef.current = 0; holdRef.current = 0; setVt(0); setPlaying(true); }
 
@@ -340,10 +352,10 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
   const ht = events.find((e) => e.kind === 'halftime');
   const minute = frames.length ? frames[fi][7] : 90;
   const second = ht ? vt > (ht.t ?? 0) : false;
-  const clockText = live?.countdown != null ? `Kick-off in ${live.countdown}` : live?.halftime ? 'Half-time' : done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
+  const clockText = live?.countdown != null ? (vt > 0 ? `Back in ${live.countdown}` : `Kick-off in ${live.countdown}`) : live?.halftime ? 'Half-time' : live?.paused && vt > 0 ? 'Paused' : done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
-  const big = (playing || (!!live && !live.halftime && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 2;
-  const feed = lines.filter((l) => l.at <= vt).reverse();
+  const big = (playing || (!!live && !live.halftime && !live.paused && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 4;
+  const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
   const shown = done && row.home_pens != null;
 
   return (
@@ -442,6 +454,19 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
                   {live.halftime && <span style={{ position: 'absolute', bottom: 16, color: 'var(--ground)', fontWeight: 700 }}>Team talk below</span>}
                 </div>
               )}
+              {live?.paused && live.countdown == null && !live.halftime && (
+                <div className="stack" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', gap: 14, background: '#22201CAA', textAlign: 'center', padding: 16 }}>
+                  <span className="px" style={{ fontSize: kickoffWait ? 'clamp(26px, 6vw, 44px)' : 'clamp(32px, 8vw, 56px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{kickoffWait ? 'Ready for kick-off' : 'Paused'}</span>
+                  {live.onPlay ? (
+                    <button className="btn primary large" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
+                  ) : null}
+                  <span style={{ color: 'var(--ground)', fontWeight: 700, fontSize: 14 }}>
+                    {kickoffWait
+                      ? live.onPlay ? 'Either manager can press play. It starts on every screen at once.' : 'Waiting for a manager to press play'
+                      : `${live.pausedBy ?? 'A manager'} paused the match${live.onPlay ? '' : '. Waiting for a manager to resume.'}`}
+                  </span>
+                </div>
+              )}
               {goals.length > 0 && !done && (
                 <div key={goals.length} className="goal-flash">
                   <span className="px" style={{ fontSize: 96, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>GOAL</span>
@@ -450,12 +475,21 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live }:
             </div>
             {m && live && (
               <div className="row" style={{ justifyContent: 'space-between' }}>
+                <div className="row">
+                {live.onPlay && !live.halftime && !done && (
+                  live.paused ? (
+                    <button className="btn primary" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
+                  ) : (
+                    <button className="btn" onClick={live.onPause}><Icon name="pause" /> Pause</button>
+                  )
+                )}
                 <div className="seg" role="group" aria-label="Speed">
                   {(['slow', 'normal', 'fast'] as const).map((s) => (
                     <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
                   ))}
                 </div>
-                <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can change the speed' : 'Live: the managers control the speed'}</span>
+                </div>
+                <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can pause or change the speed' : 'Live: the managers control the match'}</span>
               </div>
             )}
             {m && !live && (

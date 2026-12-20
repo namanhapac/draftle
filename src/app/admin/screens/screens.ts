@@ -28,7 +28,7 @@ export const SCREENS: ScreenDef[] = [
   { key: 'squad', group: 'Season room', label: 'Your squad', states: [['mine', 'Your lineup'], ['other', 'Another club']], formats: true, you: true, managers: true },
   { key: 'board', group: 'Season room', label: 'Draft board', states: [['all', 'Every pick']], formats: true, managers: true },
 
-  { key: 'match', group: 'Match', label: 'Match', states: [['pregame', 'Pre-game'], ['countdown', 'Countdown'], ['first', 'First half'], ['halftime', 'Half-time'], ['second', 'Second half'], ['fulltime', 'Full time'], ['replay', 'Replay']], you: true },
+  { key: 'match', group: 'Match', label: 'Match', states: [['pregame', 'Pre-game'], ['kickoff', 'Press play'], ['countdown', 'Countdown'], ['first', 'First half'], ['paused', 'Paused'], ['halftime', 'Half-time'], ['second', 'Second half'], ['fulltime', 'Full time'], ['replay', 'Replay']], you: true },
 
   { key: 'champions', group: 'Finished', label: 'Champions', states: [['won', 'Season over']], formats: true, you: true, managers: true },
 ];

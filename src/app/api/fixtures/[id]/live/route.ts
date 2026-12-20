@@ -7,17 +7,18 @@ import { shootout } from '@/lib/engine-server/penalties';
 import { SPATIAL } from '@/lib/engine/spatial';
 import { botTalk, type TalkTone } from '@/lib/engine/talks';
 import {
-  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, LIVE_COLUMNS, resultOf, runLive,
+  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, LIVE_COLUMNS, RESUME_COUNTDOWN, resultOf, runLive,
   type HalftimeChange, type HalftimeChanges, type LiveRow,
 } from '@/lib/engine-server/live';
 
 export const maxDuration = 60;
 
-// Live match control. Managers ready up (kick-off needs both), change the speed
-// and make half-time changes; any member's screen reports half-time and
+// Live match control. Managers ready up (kick-off needs both); the match then
+// opens paused at 0' until either manager presses play. Either manager can
+// pause, play, change the speed and make half-time changes; any member's screen reports half-time and
 // full-time when its clock gets there. All writes go through here.
 //
-// POST { action: 'ready' | 'unready' | 'speed' | 'halftime' | 'ht_ready' | 'finish', ... }
+// POST { action: 'ready' | 'unready' | 'play' | 'pause' | 'speed' | 'halftime' | 'ht_ready' | 'finish', ... }
 
 type Admin = ReturnType<typeof createAdminClient>;
 const err = (error: string, status = 409) => NextResponse.json({ error }, { status });
@@ -97,9 +98,29 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         await update({
           phase: 'first_half', seed: newSeed(), home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
           ht_home_ready: false, ht_away_ready: false, speed: 'normal', anchor_vt: 0,
-          anchor_at: iso(now + KICKOFF_COUNTDOWN * 1000), phase_at: iso(now),
+          anchor_at: iso(now), phase_at: iso(now), paused: true, paused_by: null,
         }, { phase: 'pregame' });
         return NextResponse.json({ ok: true, started: true });
+      }
+
+      case 'play': {
+        if (!side) return err('Only the two managers can start the match', 403);
+        if (!live || (live.phase !== 'first_half' && live.phase !== 'second_half')) return err('The match is not running');
+        if (!live.paused) return NextResponse.json({ ok: true });
+        const wait = live.phase === 'first_half' && live.anchor_vt === 0 ? KICKOFF_COUNTDOWN : RESUME_COUNTDOWN;
+        await update({ paused: false, paused_by: null, anchor_at: iso(now + wait * 1000) }, { paused: true });
+        return NextResponse.json({ ok: true });
+      }
+
+      case 'pause': {
+        if (!side) return err('Only the two managers can pause the match', 403);
+        if (!live || (live.phase !== 'first_half' && live.phase !== 'second_half')) return err('The match is not running');
+        if (live.paused) return NextResponse.json({ ok: true });
+        const startAt = live.anchor_at ? Date.parse(live.anchor_at) : now;
+        // the screen says where it is; never before the anchor, and a countdown simply stops
+        const vt = now < startAt ? live.anchor_vt : Math.max(live.anchor_vt, Number(body.vt) || 0);
+        await update({ paused: true, paused_by: side, anchor_vt: vt, anchor_at: iso(now) }, { paused: false });
+        return NextResponse.json({ ok: true });
       }
 
       case 'speed': {
@@ -109,14 +130,14 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (speed !== 'slow' && speed !== 'normal' && speed !== 'fast') return err('Unknown speed', 400);
         const vt = Math.max(live.anchor_vt, Number(body.vt) || 0);
         const startAt = live.anchor_at ? Date.parse(live.anchor_at) : now;
-        // during the kick-off countdown keep the countdown; otherwise re-anchor here
-        await update(now < startAt ? { speed } : { speed, anchor_vt: vt, anchor_at: iso(now) });
+        // paused or counting down: keep the anchor; otherwise re-anchor here
+        await update(live.paused || now < startAt ? { speed } : { speed, anchor_vt: vt, anchor_at: iso(now) });
         return NextResponse.json({ ok: true });
       }
 
       case 'halftime': {
         if (!live || live.phase !== 'first_half') return NextResponse.json({ ok: true });
-        if (live.anchor_at && now - Date.parse(live.anchor_at) < 30_000) return err('Too early for half-time');
+        if (now - Date.parse(live.phase_at) < 30_000) return err('Too early for half-time');
         await update({ phase: 'halftime', phase_at: iso(now) }, { phase: 'first_half' });
         return NextResponse.json({ ok: true });
       }
@@ -199,7 +220,7 @@ async function startSecondHalf(admin: Admin, fixture: FixtureRef, live: LiveRow,
   });
   if (error) throw error;
   await admin.from('live_matches').update({
-    phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(),
+    phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null,
     phase_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(),
   }).eq('fixture_id', fixture.id).eq('phase', 'halftime');
 }
