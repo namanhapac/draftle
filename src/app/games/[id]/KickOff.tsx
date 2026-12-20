@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Crest, Icon, Sprite, lineOf } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
+import { LiveNowModal } from './LiveNow';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
 
 // The Kick-off tab: a face-off between the two managers of the match that's
@@ -49,6 +50,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [showLive, setShowLive] = useState(false);
   const quick = game.mode === 'quick';
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
@@ -208,10 +210,9 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
             ) : !lineupSet ? (
               <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
             ) : (
-              <button className="btn primary ko-cta" onClick={ready} disabled={busy || blocked}><Icon name="ball" size={16} /> Ready up</button>
+              <button className={blocked ? 'btn ko-cta' : 'btn primary ko-cta'} aria-disabled={blocked || undefined} onClick={blocked ? () => setShowLive(true) : ready} disabled={busy}><Icon name="ball" size={16} /> Ready up</button>
             )}
             {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
-            {blocked && up && <span className="muted" style={{ fontSize: 13, textAlign: 'center' }}>Another match is live</span>}
           </>
         ) : done ? (
           <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Watch again</Link>
@@ -219,6 +220,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
           <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name={live ? 'play' : 'ball'} size={16} /> {live ? 'Watch live' : 'Watch'}</Link>
         )}
       </section>
+      {showLive && liveNow && <LiveNowModal game={game} fixture={liveNow} clubs={clubById} onClose={() => setShowLive(false)} />}
     </div>
   );
 }
