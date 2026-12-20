@@ -20,7 +20,7 @@ function useClock(deadline: string | null) {
   return deadline ? Math.max(0, Math.ceil((new Date(deadline).getTime() - now) / 1000)) : null;
 }
 
-export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: Props & { userId: string; managers: Map<string, Manager>; call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void> }) {
+export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, startView }: Props & { userId: string; managers: Map<string, Manager>; call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void>; startView?: View }) {
   const n = clubs.length;
   const total = n * game.squad_size;
   const byPos = useMemo(() => new Map(clubs.map((c) => [c.draft_position, c])), [clubs]);
@@ -36,7 +36,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers }: 
   const [selId, setSelId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Opens on the player list when it's your turn; after that the view only changes when you switch it.
-  const [view, setView] = useState<View>(myTurn ? 'players' : 'board');
+  const [view, setView] = useState<View>(startView ?? (myTurn ? 'players' : 'board'));
 
   const taken = useMemo(() => new Set(picks.map((p) => p.footballer_id)), [picks]);
   const available = useMemo(() => pool.filter((f) => !taken.has(f.id)), [pool, taken]);

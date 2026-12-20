@@ -582,3 +582,20 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
   .ko-tape-row { grid-template-columns: 54px minmax(0,1fr) 70px minmax(0,1fr) 54px; gap: 6px; }
   .ko-tape-row > .px { font-size: 14px; }
 }
+
+/* Screen viewer (staff) */
+.sv { display: flex; min-height: calc(100vh - 86px); }
+.sv-list { flex: 0 0 240px; background: var(--card); border-right: 2px solid var(--ink); padding: 10px 0 24px; overflow-y: auto; max-height: calc(100vh - 86px); position: sticky; top: 0; }
+.sv-group { padding: 14px 16px 6px; }
+.sv-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 16px; border: 0; background: none; font: inherit; font-weight: 600; text-align: left; color: var(--ink); cursor: pointer; }
+.sv-item:hover { background: var(--ground); }
+.sv-item[aria-current='page'] { background: var(--ink); color: var(--ground); box-shadow: inset 4px 0 0 var(--red); }
+.sv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sv-bar { display: flex; flex-wrap: wrap; gap: 14px 18px; padding: 14px 20px; border-bottom: 2px solid var(--ink); background: var(--ground-2); }
+.sv-ctl { display: flex; flex-direction: column; gap: 6px; }
+.sv-ctl .seg button { min-height: 36px; padding: 6px 12px; font-size: 13px; }
+.sv-stage { flex: 1; display: flex; justify-content: center; padding: 20px; background: repeating-linear-gradient(45deg, var(--ground) 0 12px, var(--ground-2) 12px 24px); }
+.sv-frame { position: relative; max-width: 100%; height: calc(100vh - 200px); min-height: 560px; border: 2px solid var(--ink); border-radius: 4px; background: var(--ground); box-shadow: 4px 4px 0 var(--ink); overflow: hidden; }
+.sv-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+.sv-sample { position: absolute; right: 10px; bottom: 10px; z-index: 2; background: var(--gold); color: var(--ink); pointer-events: none; }
+@media (max-width: 900px) { .sv { flex-direction: column; } .sv-list { position: static; max-height: none; flex-basis: auto; border-right: 0; border-bottom: 2px solid var(--ink); } }

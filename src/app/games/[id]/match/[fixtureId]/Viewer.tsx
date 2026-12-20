@@ -36,13 +36,16 @@ function hexDist(a: string, b: string) {
   return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
 }
 
-export function Viewer({ gameId, fixtureId, userId }: { gameId: string; fixtureId: string; userId: string }) {
+/** A match handed in up front (the staff screen viewer): nothing loads, nothing is sent. */
+export interface DemoMatch { fixture: Fixture; clubs: [Club, Club]; row: MatchRow | null; live: LiveRow | null; watchers: Watcher[] }
+
+export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fixtureId: string; userId: string; demo?: DemoMatch }) {
   const supabase = useMemo(() => createClient(), []);
-  const [fixture, setFixture] = useState<Fixture | null>(null);
-  const [clubs, setClubs] = useState<[Club, Club] | null>(null);
-  const [row, setRow] = useState<MatchRow | null>(null);
-  const [live, setLive] = useState<LiveRow | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [fixture, setFixture] = useState<Fixture | null>(demo?.fixture ?? null);
+  const [clubs, setClubs] = useState<[Club, Club] | null>(demo?.clubs ?? null);
+  const [row, setRow] = useState<MatchRow | null>(demo?.row ?? null);
+  const [live, setLive] = useState<LiveRow | null>(demo?.live ?? null);
+  const [loaded, setLoaded] = useState(!!demo);
   const [err, setErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,7 +74,9 @@ export function Viewer({ gameId, fixtureId, userId }: { gameId: string; fixtureI
     setLoaded(true);
   }, [supabase, fixtureId]);
 
+  const isDemo = !!demo;
   useEffect(() => {
+    if (isDemo) return;
     // load() only sets state after its queries resolve
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
@@ -86,19 +91,21 @@ export function Viewer({ gameId, fixtureId, userId }: { gameId: string; fixtureI
       .on('postgres_changes', { event: '*', schema: 'public', table: 'fixtures', filter: `id=eq.${fixtureId}` }, load)
       .subscribe();
     return () => { supabase.removeChannel(ch); };
-  }, [supabase, fixtureId, userId, load]);
+  }, [supabase, fixtureId, userId, load, isDemo]);
 
   const mySide: 'home' | 'away' | null = clubs ? (clubs[0].owner_id === userId ? 'home' : clubs[1].owner_id === userId ? 'away' : null) : null;
   const me = useMemo<Watcher | null>(() => (myName ? { uid: userId, name: myName, role: mySide ?? 'spectator' } : null), [userId, myName, mySide]);
-  const watchers = useWatchers(supabase, fixtureId, me);
+  const liveWatchers = useWatchers(supabase, fixtureId, demo ? null : me);
+  const watchers = demo?.watchers ?? liveWatchers;
 
   const act = useCallback(async (action: string, extra: Record<string, unknown> = {}, quiet = false) => {
+    if (isDemo) return true;
     if (!quiet) { setBusy(true); setActionErr(null); }
     const res = await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) });
     const body = await res.json().catch(() => ({}));
     if (!quiet) { setBusy(false); if (!res.ok) setActionErr(body.error ?? 'Something went wrong'); }
     return res.ok;
-  }, [fixtureId]);
+  }, [fixtureId, isDemo]);
 
   const appbar = (
     <header className="appbar">

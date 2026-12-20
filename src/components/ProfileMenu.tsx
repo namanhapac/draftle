@@ -35,7 +35,7 @@ export function ProfileMenu({ name, look, staff }: { name: string; look: Look | 
     ['/games', 'Home', 'home'],
     ['/manager', 'Edit manager', 'user'],
     ['/account', 'Account and billing', 'gear'],
-    ...(staff ? [['/admin/figurines', 'Figurine workshop', 'lock'] as [string, string, IconName]] : []),
+    ...(staff ? [['/admin/figurines', 'Figurine workshop', 'lock'], ['/admin/screens', 'Screen viewer', 'list']] as [string, string, IconName][] : []),
   ];
 
   return (
