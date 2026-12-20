@@ -41,7 +41,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export const toSquad = (f: Footballer): SquadPlayer => ({ id: f.id, name: f.name, short_name: f.short_name, nation: f.nation, roles: f.roles, attrs: f.attrs!, overall: f.overall, kit_number: null });
 
 /** Snake draft from the pool, keeping each squad's shape (GK, DEF, MID, FWD). */
-function draft(clubs: Club[], pool: Footballer[], squad: number, upTo: number, seed: number): Pick[] {
+function draft(clubs: Club[], pool: Footballer[], squad: number, budget: number, upTo: number, seed: number): Pick[] {
   const r = rng(seed);
   const n = clubs.length;
   const gk = squad >= 16 ? 2 : 1, fwd = Math.round(squad * 0.22), def = Math.round((squad - gk - fwd) / 2);
@@ -50,14 +50,23 @@ function draft(clubs: Club[], pool: Footballer[], squad: number, upTo: number, s
   const taken = new Set<string>();
   const byPos = new Map(clubs.map((c) => [c.draft_position, c]));
   const sorted = [...pool].filter((f) => f.attrs).sort((a, b) => b.price_m - a.price_m);
+  const left = clubs.map(() => budget);
+  const cheapest = Math.min(...sorted.map((f) => f.price_m));
   const picks: Pick[] = [];
   for (let p = 0; p < Math.min(upTo, n * squad); p++) {
     const club = byPos.get(snake(p, n))!;
     const ci = clubs.indexOf(club);
-    const open = sorted.filter((f) => !taken.has(f.id) && have[ci][lineOf(f.roles[0] ?? '')] < need[lineOf(f.roles[0] ?? '')]);
-    const f = open[Math.min(open.length - 1, Math.floor(r() * Math.min(6, open.length)))];
+    const slotsAfter = squad - Object.values(have[ci]).reduce((x, y) => x + y, 0) - 1;
+    // keep enough for the slots still to fill, and spread the money: aim near an even share
+    const cap = left[ci] - slotsAfter * cheapest;
+    const share = left[ci] / (slotsAfter + 1);
+    const open = sorted.filter((f) => !taken.has(f.id) && f.price_m <= cap && have[ci][lineOf(f.roles[0] ?? '')] < need[lineOf(f.roles[0] ?? '')]);
+    const near = open.filter((f) => f.price_m <= share * (1.4 + r() * 1.6));
+    const list = near.length ? near : open;
+    const f = list[Math.min(list.length - 1, Math.floor(r() * Math.min(5, list.length)))];
     if (!f) break;
     taken.add(f.id);
+    left[ci] -= f.price_m;
     have[ci][lineOf(f.roles[0] ?? '')]++;
     picks.push({ id: p + 1, club_id: club.id, footballer_id: f.id, pick_no: p, price_m: f.price_m, auto: club.is_bot });
   }
@@ -222,13 +231,13 @@ export function buildRoom(o: Opts, pool: Footballer[], me: Me): DemoRoom {
     while (snake(p, o.n) !== target) p++;
     game.pick_no = p;
     game.pick_deadline = iso(now + (o.state === 'last' ? 5 : game.pick_seconds) * 1000);
-    const picks = draft(clubs, pool, squad, p, 11);
+    const picks = draft(clubs, pool, squad, budget, p, 11);
     spend(picks);
     return room({ picks, draftView: o.screen === 'draft-players' ? 'players' : 'board' });
   }
 
   // ---------------------------------------------------------------- season
-  const picks = draft(clubs, pool, squad, o.n * squad, 11);
+  const picks = draft(clubs, pool, squad, budget, o.n * squad, 11);
   spend(picks);
   const byId = new Map(pool.map((f) => [f.id, f]));
   const squadOf = (c: Club) => picks.filter((p) => p.club_id === c.id).map((p) => byId.get(p.footballer_id)).filter(Boolean).map((f) => toSquad(f!));

@@ -22,7 +22,7 @@ function matchDemo(o: Opts, s: Sample, me: Me): DemoMatch {
   const now = Date.now();
   const inGame = o.you !== 'watch';
   const [h, a] = s.clubs;
-  const clubs: [Club, Club] = [{ ...h, owner_id: inGame ? me.id : 'demo-user-1', is_bot: false }, { ...a, owner_id: null, is_bot: true }];
+  const clubs: [Club, Club] = [{ ...h, owner_id: inGame ? me.id : 'demo-user-1', is_bot: false, starting_xi: s.row.home_sheet.startingXI }, { ...a, owner_id: null, is_bot: true }];
   const base: LiveRow = {
     fixture_id: s.fixture.id, game_id: 'demo-game', phase: 'pregame', home_ready: false, away_ready: true, seed: Number(s.row.seed),
     home_sheet: s.row.home_sheet, away_sheet: s.row.away_sheet, ht_changes: {}, ht_home_ready: false, ht_away_ready: true,
@@ -64,10 +64,15 @@ function Screen() {
       if (!prof?.is_staff) return;
       const { data: club } = await sb.from('clubs').select(CLUB_COLUMNS).eq('owner_id', userId).order('created_at', { ascending: false }).limit(1).maybeSingle();
       setMe({ id: userId, name: shortName(prof.display_name ?? 'Manager'), look: asLook(prof.manager_look), club: club as Club | null });
-      const { data } = await sb.from('footballers')
-        .select('id, name, short_name, nation, roles, price_m, club, overall, position, form, season_stats, attrs')
-        .order('price_m', { ascending: false }).order('id').range(0, 999);
-      setPool((data ?? []) as Footballer[]);
+      const all: Footballer[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data } = await sb.from('footballers')
+          .select('id, name, short_name, nation, roles, price_m, club, overall, position, form, season_stats, attrs')
+          .order('price_m', { ascending: false }).order('id').range(from, from + 999);
+        all.push(...((data ?? []) as Footballer[]));
+        if (!data || data.length < 1000) break;
+      }
+      setPool(all);
     })();
   }, [userId]);
 
