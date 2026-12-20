@@ -1,0 +1,224 @@
+'use client';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Crest, Icon, Sprite, lineOf } from '@/components/ui';
+import { Figurine } from '@/components/Figurine';
+import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
+
+// The Kick-off tab: a face-off between the two managers of the match that's
+// up next (yours if you have one), with ready lamps and a 3-2-1 countdown.
+
+const COUNTDOWN_MS = 4000; // KICKOFF_COUNTDOWN on the server
+
+interface Tape { ovr: number; att: number; mid: number; def: number; value: number }
+
+function tapeFor(club: Club, picks: Pick[], byId: Map<string, Footballer>): Tape {
+  const mine = picks.filter((p) => p.club_id === club.id);
+  const players = mine.map((p) => byId.get(p.footballer_id)).filter(Boolean) as Footballer[];
+  const xiIds = club.starting_xi?.length === 11 ? new Set(club.starting_xi) : null;
+  const xi = xiIds ? players.filter((p) => xiIds.has(p.id)) : [...players].sort((a, b) => (b.overall ?? 0) - (a.overall ?? 0)).slice(0, 11);
+  const avg = (list: Footballer[]) => (list.length ? Math.round(list.reduce((s, p) => s + (p.overall ?? 0), 0) / list.length) : 0);
+  const line = (p: Footballer) => lineOf(p.roles[0] ?? '');
+  return {
+    ovr: avg(xi),
+    att: avg(xi.filter((p) => line(p) === 'FWD')),
+    mid: avg(xi.filter((p) => line(p) === 'MID')),
+    def: avg(xi.filter((p) => line(p) === 'DEF' || line(p) === 'GK')),
+    value: Math.round(mine.reduce((s, p) => s + p.price_m, 0)),
+  };
+}
+
+/** The current time, ticking only until `until` has passed. */
+function useNow(until: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return;
+    const t = setInterval(() => {
+      const n = Date.now();
+      setNow(n);
+      if (n > until + 1000) clearInterval(t);
+    }, 200);
+    return () => clearInterval(t);
+  }, [until]);
+  return now;
+}
+
+export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, squadSize, onTab, onKickOff }: {
+  game: Game; clubs: Club[]; fixtures: Fixture[]; lives: LiveLite[]; picks: Pick[]; byId: Map<string, Footballer>;
+  managers: Map<string, Manager>; myClub?: Club; squadSize: number;
+  onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const quick = game.mode === 'quick';
+  const clubById = new Map(clubs.map((c) => [c.id, c]));
+  const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
+  const open = fixtures.filter((f) => f.status !== 'played');
+  const nextDay = open.length ? Math.min(...open.map((f) => f.matchday)) : undefined;
+  const mineF = (f: Fixture) => !!myClub && (f.home_club_id === myClub.id || f.away_club_id === myClub.id);
+  const played = fixtures.filter((f) => f.status === 'played');
+  const f = open.find(mineF) ?? open[0] ?? [...played].reverse().find(mineF) ?? played[played.length - 1];
+  const liveNow = fixtures.find((x) => isLive(liveBy.get(x.id)));
+  const lv = f ? liveBy.get(f.id) : undefined;
+  const countingTo = lv?.phase === 'first_half' ? Date.parse(lv.phase_at) + COUNTDOWN_MS : 0;
+  const now = useNow(countingTo);
+
+  const final = fixtures.find((x) => x.stage === 'final' && x.status === 'played');
+  const champion = game.status === 'finished' && !quick ? (final ? clubById.get(final.winner_club_id ?? '') : tablesFor(clubs, fixtures)[0]?.rows[0]?.club) : undefined;
+
+  if (!f) return <div className="page"><div className="empty">No fixtures yet</div></div>;
+  const h = clubById.get(f.home_club_id), a = clubById.get(f.away_club_id);
+  if (!h || !a) return null;
+  const mine = mineF(f);
+  const flip = mine && a.id === myClub?.id; // you are always on the left
+  const [L, R] = flip ? [a, h] : [h, a];
+  const done = f.status === 'played';
+  const live = isLive(lv);
+  const up = !done && f.matchday === nextDay;
+  const readyOf = (c: Club) => c.is_bot || (!!lv && (c.id === f.home_club_id ? lv.home_ready : lv.away_ready));
+  const lineupSet = (myClub?.starting_xi?.length ?? 0) === 11;
+  const blocked = !!liveNow && liveNow.id !== f.id;
+  const meReady = mine && !!myClub && readyOf(myClub);
+  const them = mine ? (L.id === myClub?.id ? R : L) : undefined;
+  const counting = countingTo > now ? Math.ceil((countingTo - now) / 1000) - 1 : null;
+  const score = (c: Club) => (c.id === f.home_club_id ? f.home_score : f.away_score);
+
+  const lamp = (c: Club) => {
+    if (done) return null;
+    if (live) return { text: 'Live', on: true };
+    if (!up) return { text: 'Not yet', on: false };
+    if (readyOf(c)) return { text: 'Ready', on: true };
+    if (c.id === myClub?.id && !lineupSet) return { text: 'Lineup not set', on: false };
+    return { text: 'Not ready', on: false };
+  };
+  const tagOf = (c: Club) => (c.is_bot ? `Bot · ${game.bot_level ?? 'normal'}` : c.owner_id === game.host_id ? 'Host' : null);
+  const tL = tapeFor(L, picks, byId), tR = tapeFor(R, picks, byId);
+  const valueMax = Math.max(tL.value, tR.value, 1) * 1.1;
+  const tape: [string, number, number, (v: number) => number, (v: number) => string][] = [
+    ['Team OVR', tL.ovr, tR.ovr, (v) => (v - 40) / 60, String],
+    ['Attack', tL.att, tR.att, (v) => (v - 40) / 60, String],
+    ['Midfield', tL.mid, tR.mid, (v) => (v - 40) / 60, String],
+    ['Defence', tL.def, tR.def, (v) => (v - 40) / 60, String],
+    ['Squad value', tL.value, tR.value, (v) => v / valueMax, (v) => `£${v}M`],
+  ];
+  const pct = (x: number) => `${Math.round(Math.max(0, Math.min(1, x)) * 100)}%`;
+
+  async function ready() {
+    setBusy(true);
+    try { await onKickOff(f!.id); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="ko">
+      {champion && (
+        <section className="panel dark ko-banner" aria-label="Champions">
+          <Sprite src="trophy.png" w={56} h={56} alt="Trophy" />
+          <Crest primary={champion.primary_color} secondary={champion.secondary_color} look={champion.club_look} size={44} />
+          <div>
+            <div className="lbl" style={{ color: 'var(--gold)' }}>Champions</div>
+            <div className="px" style={{ fontSize: 32, lineHeight: 1 }}>{champion.name}</div>
+          </div>
+        </section>
+      )}
+      {liveNow && liveNow.id !== f.id && (() => {
+        const lh = clubById.get(liveNow.home_club_id)!, la = clubById.get(liveNow.away_club_id)!;
+        return (
+          <section className="panel dark ko-banner" aria-label="Live now">
+            <span className="tag" style={{ background: 'var(--red)' }}>Live now</span>
+            <span className="px" style={{ fontSize: 18 }}>{lh.name} v {la.name}</span>
+            <Link className="btn primary small" style={{ marginLeft: 'auto' }} href={`/games/${game.id}/match/${liveNow.id}`}><Icon name="play" size={12} /> Watch live</Link>
+          </section>
+        );
+      })()}
+
+      <section className="ko-arena" aria-label="Kick-off">
+        <div className="ko-l" /><div className="ko-r" /><div className="ko-shade" /><div className="ko-beam" /><div className="ko-hazard" />
+        {!quick && (
+          <div className="ko-badge"><span className="lbl" style={{ color: 'var(--gold)' }}>{stageLabel(f)}</span></div>
+        )}
+        <div className="ko-face">
+          {[L, R].map((c, i) => {
+            const m = managers.get(c.id);
+            const lp = lamp(c);
+            const tag = tagOf(c);
+            return (
+              <div key={c.id} className="ko-side" style={{ order: i * 2 }}>
+                <span className="ko-frame"><Figurine look={m?.look} size={168} frame={false} label={m?.name} /></span>
+                <span className="px ko-name">{m?.name ?? c.name}</span>
+                <span className="ko-club">
+                  <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={22} />
+                  <span style={{ fontWeight: 700 }}>{c.name}</span>
+                  {tag && <span className="tag" style={{ background: 'var(--ink-2)' }}>{tag}</span>}
+                </span>
+                {lp && (
+                  <span className="ko-lamp" data-on={lp.on}>
+                    <span className={lp.on ? undefined : 'flick'} />{lp.text}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+          <div className="ko-mid">
+            {done ? (
+              <>
+                <span className="px ko-score">{score(L)}–{score(R)}</span>
+                <span className="lbl" style={{ color: 'var(--gold)' }}>Full time</span>
+              </>
+            ) : counting != null ? (
+              <span key={counting} className="px ko-count">{counting > 0 ? counting : 'GO'}</span>
+            ) : (
+              <span className="ko-vs"><Icon name="bolt" size={56} color="var(--gold)" /><span className="px">VS</span></span>
+            )}
+          </div>
+        </div>
+
+        <div className="ko-tape">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="px" style={{ fontSize: 18, color: 'var(--red-l)' }}>{L.short_code}</span>
+            <span className="lbl" style={{ color: 'var(--muted)' }}>Tale of the tape</span>
+            <span className="px" style={{ fontSize: 18, color: '#8FA8D0' }}>{R.short_code}</span>
+          </div>
+          {tape.map(([k, l, r, scale, fmt]) => (
+            <div key={k} className="ko-tape-row">
+              <span className="px" style={{ textAlign: 'right', color: l >= r ? 'var(--card)' : 'var(--muted)' }}>{l ? fmt(l) : '–'}</span>
+              <span className="ko-bar"><i style={{ right: 0, width: pct(scale(l)), background: 'var(--red)' }} /></span>
+              <span className="lbl" style={{ color: 'var(--card)', textAlign: 'center' }}>{k}</span>
+              <span className="ko-bar"><i style={{ left: 0, width: pct(scale(r)), background: '#4F78B8' }} /></span>
+              <span className="px" style={{ color: r >= l ? 'var(--card)' : 'var(--muted)' }}>{r ? fmt(r) : '–'}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="ko-card" aria-label="Your lineup">
+        {mine && !done ? (
+          <>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span className="lbl">Your lineup</span>
+              <span className="tag" style={{ background: lineupSet ? 'var(--pitch)' : 'var(--gold)', color: lineupSet ? 'var(--on-red)' : 'var(--ink)' }}>{lineupSet ? 'Saved' : 'Not set'}</span>
+            </div>
+            <span className="px" style={{ fontSize: 22 }}>{myClub?.formation ?? '4-3-3'}</span>
+            {live ? (
+              <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Into the match</Link>
+            ) : counting != null ? (
+              <button className="btn dark ko-cta" disabled><Icon name="clock" size={16} /> <span className="flick">Kicking off</span></button>
+            ) : !up ? (
+              <button className="btn ko-cta" disabled><Icon name="clock" size={16} /> {stageLabel(f)}</button>
+            ) : meReady ? (
+              <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="clock" size={16} /> Waiting for {them?.name}</Link>
+            ) : !lineupSet ? (
+              <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
+            ) : (
+              <button className="btn primary ko-cta" onClick={ready} disabled={busy || blocked}><Icon name="ball" size={16} /> Ready up</button>
+            )}
+            {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
+            {blocked && up && <span className="muted" style={{ fontSize: 13, textAlign: 'center' }}>Another match is live</span>}
+          </>
+        ) : done ? (
+          <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Watch again</Link>
+        ) : (
+          <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name={live ? 'play' : 'ball'} size={16} /> {live ? 'Watch live' : 'Watch'}</Link>
+        )}
+      </section>
+    </div>
+  );
+}
