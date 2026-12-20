@@ -85,7 +85,7 @@ export default function Landing() {
               <Link href="/games/new?tab=new" className="btn primary large full"><Icon name="plus" size={16} /> New game</Link>
               <form onSubmit={join} aria-label="Join with code" className="album-join">
                 <label htmlFor="code" className="sr-only">Game code</label>
-                <input id="code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="DRFT-7K2" autoComplete="off" />
+                <input id="code" className="code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="DRFT-7K2Q" spellCheck={false} autoComplete="off" />
                 <button type="submit" className="btn dark"><Icon name="arrow" size={14} /> Join</button>
               </form>
             </nav>
