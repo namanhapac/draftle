@@ -28,6 +28,8 @@ export interface ClubRow {
   tactics: Record<string, string>;
   xi_roles?: string[] | null;
   philosophy?: string | null;
+  owner_id?: string | null;
+  is_bot?: boolean | null;
 }
 
 const PHILOSOPHIES: Philosophy[] = ['fiery', 'cool', 'motivator', 'showman', 'oldschool', 'gambler'];
@@ -92,5 +94,6 @@ export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
     mentality,
     tactics: cleanTactics(club.tactics),
     ...(PHILOSOPHIES.includes(club.philosophy as Philosophy) ? { philosophy: club.philosophy as Philosophy } : {}),
+    ...(club.owner_id && !club.is_bot ? { managed: true } : {}),
   };
 }

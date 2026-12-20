@@ -2471,6 +2471,8 @@ export class SpatialMatch {
   private autoSubs() {
     if (this.minute < 58) return;
     for (const t of [0, 1] as const) {
+      // A person's club is theirs to change (half-time for now); only bots are managed by the engine.
+      if (this.teams[t].managed) continue;
       if (this.subsUsed[t] >= SPATIAL.maxSubs - 1) continue;
       if (this.minute - this.lastAutoSub[t] < 5) continue;
       const tired = this.teamBodies(t)

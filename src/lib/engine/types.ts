@@ -97,6 +97,8 @@ export interface TeamSheet {
   setPieceTaker?: string; // player id
   penaltyTaker?: string; // player id
   philosophy?: Philosophy; // the manager's attitude; absent = neutral
+  /** A person manages this club: the engine never swaps tired players for them (injuries and red cards aside). */
+  managed?: boolean;
 }
 
 /** Manager philosophy: attitude and energy, small nudges to how a team plays. */

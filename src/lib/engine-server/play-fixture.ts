@@ -81,7 +81,7 @@ export async function loadSheets(admin: Admin, fixture: Pick<FixtureRef, 'home_c
     [fixture.home_club_id, fixture.away_club_id].map(async (clubId) => {
       const { data: club, error } = await admin
         .from('clubs')
-        .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics, xi_roles, philosophy')
+        .select('id, name, short_code, formation, starting_xi, bench, mentality, tactics, xi_roles, philosophy, owner_id, is_bot')
         .eq('id', clubId)
         .single();
       if (error) throw error;
