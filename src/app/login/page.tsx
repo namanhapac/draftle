@@ -1,5 +1,5 @@
 'use client';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import Link from 'next/link';
@@ -44,6 +44,10 @@ function LoginForm() {
     linkFailed ? 'That link could not sign you in here, but your email is confirmed. Sign in with your password.' : null,
   );
   const supabase = createClient();
+  // already signed in (e.g. sent here by a hiccup, or by an old link): carry on
+  useEffect(() => {
+    createClient().auth.getSession().then(({ data }) => { if (data.session) router.replace(next); });
+  }, [router, next]);
   const callback = () => `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
 
   async function submit(e: React.FormEvent) {

@@ -10,10 +10,19 @@ export function useRequireUser() {
   const path = usePathname();
   useEffect(() => {
     const supabase = createClient();
-    supabase.auth.getUser().then(({ data }) => {
-      if (!data.user) router.replace(`/login?next=${encodeURIComponent(path + window.location.search)}`);
-      else setUserId(data.user.id);
+    // getSession reads the saved session (refreshing it if needed) without asking
+    // the auth server, so a slow or dropped connection no longer looks like
+    // "signed out" and bounces people to /login. RLS still guards every read.
+    let live = true;
+    const toLogin = () => router.replace(`/login?next=${encodeURIComponent(path + window.location.search)}`);
+    const check = (tries: number) => supabase.auth.getSession().then(({ data, error }) => {
+      if (!live) return;
+      if (data.session) return setUserId(data.session.user.id);
+      if (error && tries > 0) return void setTimeout(() => check(tries - 1), 1500);
+      toLogin();
     });
+    check(2);
+    return () => { live = false; };
   }, [router, path]);
   return userId;
 }
