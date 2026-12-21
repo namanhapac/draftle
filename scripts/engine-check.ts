@@ -12,8 +12,11 @@
 // 4. Cost: CPU time and frame memory per match.
 // Ends with a PASS/FAIL scorecard against the engine rework plan's pass marks.
 //
-// Usage: npm run bench -- [matchesPerMatchup] [leagueRounds] [--out results.json]
+// 5. Head to head: one tactic against another, identical squads (judge by xG for/against).
+//
+// Usage: npm run bench -- [matchesPerMatchup] [leagueRounds] [--out results.json] [--only kinds]
 //   e.g. npm run bench -- 24 2 --out /tmp/bench-0.12.json
+//   --only h2h,underdog,formation runs just those sections (matrix, personnel, formation, underdog, h2h, league).
 // Runs on all CPU cores.
 
 import { readFileSync } from 'node:fs';
@@ -107,10 +110,22 @@ const LEAGUE_SETUPS: Setup[] = [
   { mentality: 'balanced', tactics: { pressing: 'mid' }, formation: '4-4-2' },
 ];
 
+// Tactic against tactic: first named is "me" in the table.
+const H2H: [string, string][] = [
+  ['attacking', 'defensive'],
+  ['all-out (att+high+press+fast)', 'park the bus (def+deep+low)'],
+  ['all-out (att+high+press+fast)', 'counter (def+deep+fast)'],
+  ['high press', 'low press'],
+  ['high line', 'deep line'],
+  ['attacking', 'counter (def+deep+fast)'],
+  ['fast tempo', 'slow tempo'],
+  ['wide', 'narrow'],
+];
+
 // For a weaker side facing a stronger one, which approach gives the best results?
 const UNDERDOG = ['default', 'attacking', 'defensive', 'high press', 'low press', 'all-out (att+high+press+fast)', 'park the bus (def+deep+low)', 'counter (def+deep+fast)'];
 
-interface Job { kind: 'matrix' | 'league' | 'underdog' | 'personnel' | 'formation'; label: string; home: TeamSheet; away: TeamSheet; seed: number; flip: boolean }
+interface Job { kind: 'matrix' | 'league' | 'underdog' | 'personnel' | 'formation' | 'h2h'; label: string; home: TeamSheet; away: TeamSheet; seed: number; flip: boolean }
 interface Row {
   label: string; kind: Job['kind']; flip: boolean;
   score: [number, number]; shots: [number, number]; onT: [number, number]; xg: [number, number]; corners: [number, number];
@@ -168,7 +183,10 @@ if (!isMainThread) {
   const outAt = args.indexOf('--out');
   const outFile = outAt >= 0 ? args[outAt + 1] : null;
   const vAt = args.indexOf('--version');
-  const nums = args.filter((a, i) => !a.startsWith('--') && (outAt < 0 || i !== outAt + 1) && (vAt < 0 || i !== vAt + 1));
+  const onlyAt = args.indexOf('--only');
+  const only = onlyAt >= 0 ? new Set(args[onlyAt + 1].split(',')) : null;
+  const want = (k: Job['kind']) => !only || only.has(k);
+  const nums = args.filter((a, i) => !a.startsWith('--') && (outAt < 0 || i !== outAt + 1) && (vAt < 0 || i !== vAt + 1) && (onlyAt < 0 || i !== onlyAt + 1));
   const perMatchup = Number(nums[0] ?? 24);
   const rounds = Number(nums[1] ?? 2);
   const pool = loadPool();
@@ -177,7 +195,7 @@ if (!isMainThread) {
   let seed = 1;
   // 1. tactic matchups
   const plain = buildSheet(club('Base', {}), base);
-  for (const [label, setup] of Object.entries(VARIANTS)) {
+  if (want('matrix')) for (const [label, setup] of Object.entries(VARIANTS)) {
     const v = twin(buildSheet(club('Var', setup), base), 'V');
     const b = twin(plain, 'B');
     for (let i = 0; i < perMatchup; i++) {
@@ -190,7 +208,7 @@ if (!isMainThread) {
     'wingers <-> full backs': (xi) => { const o = [...xi]; [o[1], o[8]] = [o[8], o[1]]; [o[4], o[10]] = [o[10], o[4]]; return o; },
     'outfield reversed': (xi) => [xi[0], ...xi.slice(1).reverse()],
   };
-  for (const [label, fn] of Object.entries(shuffles)) {
+  if (want('personnel')) for (const [label, fn] of Object.entries(shuffles)) {
     const v = twin({ ...plain, startingXI: fn(plain.startingXI) }, 'V');
     const b = twin(plain, 'B');
     for (let i = 0; i < perMatchup; i++) {
@@ -199,7 +217,7 @@ if (!isMainThread) {
     }
   }
   // 1c. formations: each shape against 4-3-3, identical squads, auto XI
-  for (const f of Object.keys(FORMATIONS)) {
+  if (want('formation')) for (const f of Object.keys(FORMATIONS)) {
     if (f === '4-3-3') continue;
     const v = twin(buildSheet(club('Var', { formation: f }), base), 'V');
     const b = twin(plain, 'B');
@@ -210,16 +228,25 @@ if (!isMainThread) {
   }
   // 1b. underdog: the base squad against a stronger one that plays the default
   const fav = twin(buildSheet(club('Fav', {}), favourite), 'F');
-  for (const label of UNDERDOG) {
+  if (want('underdog')) for (const label of UNDERDOG) {
     const u = twin(buildSheet(club('Dog', label === 'default' ? {} : VARIANTS[label]), base), 'U');
     for (let i = 0; i < perMatchup; i++) {
       const flip = i % 2 === 1;
       jobs.push({ kind: 'underdog', label, home: flip ? fav : u, away: flip ? u : fav, seed: seed++, flip });
     }
   }
+  // 1d. head to head: one tactic against another
+  if (want('h2h')) for (const [a, b] of H2H) {
+    const va = twin(buildSheet(club('A', VARIANTS[a]), base), 'A');
+    const vb = twin(buildSheet(club('B', VARIANTS[b]), base), 'B');
+    for (let i = 0; i < perMatchup; i++) {
+      const flip = i % 2 === 1;
+      jobs.push({ kind: 'h2h', label: `${a} v ${b}`, home: flip ? vb : va, away: flip ? va : vb, seed: seed++, flip });
+    }
+  }
   // 2. league
   const sheets = leagueSquads.map((sq, i) => buildSheet(club(`Club${i}`, LEAGUE_SETUPS[i % LEAGUE_SETUPS.length]), sq));
-  for (let r = 0; r < rounds; r++)
+  if (want('league')) for (let r = 0; r < rounds; r++)
     for (let a = 0; a < sheets.length; a++)
       for (let b = 0; b < sheets.length; b++) if (a !== b) jobs.push({ kind: 'league', label: 'league', home: sheets[a], away: sheets[b], seed: seed++, flip: false });
 
@@ -249,8 +276,12 @@ if (!isMainThread) {
     const f = (k: 'score' | 'shots' | 'xg' | 'corners', dp = 1) => `${avg(rs.map((r) => me(r, k))).toFixed(dp)}-${avg(rs.map((r) => op(r, k))).toFixed(dp)}`;
     const pct = (x: number) => String(Math.round((100 * x) / rs.length)).padStart(3);
     winPct[`${kind}:${label}`] = (100 * w) / rs.length;
-    console.log(label.padEnd(32), `${pct(w)} ${pct(d)} ${pct(rs.length - w - d)}   ${f('score').padEnd(10)} ${f('shots').padEnd(10)} ${f('xg', 2).padEnd(11)} ${avg(rs.map((r) => me(r, 'poss'))).toFixed(0).padStart(3)}%  ${f('corners')}`);
+    if (!rs.length) continue;
+    const xs = avg(rs.map((r) => me(r, 'xg'))) / Math.max(0.01, avg(rs.map((r) => me(r, 'xg') + op(r, 'xg'))));
+    xgShare[`${kind}:${label}`] = 100 * xs;
+    console.log(label.padEnd(32), `${pct(w)} ${pct(d)} ${pct(rs.length - w - d)}   ${f('score').padEnd(10)} ${f('shots').padEnd(10)} ${f('xg', 2).padEnd(11)} ${avg(rs.map((r) => me(r, 'poss'))).toFixed(0).padStart(3)}%  ${f('corners').padEnd(8)} xG ${(100 * xs).toFixed(0)}%`);
   } };
+  const xgShare: Record<string, number> = {};
   table('matrix', Object.keys(VARIANTS));
   const formations = Object.keys(FORMATIONS).filter((f) => f !== '4-3-3');
   console.log(`\nFORMATIONS (identical squads, auto XI, each shape vs 4-3-3)`);
@@ -261,6 +292,12 @@ if (!isMainThread) {
   console.log(`\nUNDERDOG (squad ${avgOvr(base)} using each approach vs a ${avgOvr(favourite)} squad on default tactics)`);
   console.log('approach'.padEnd(32), 'W%  D%  L%   goals      shots      xG          poss  corners');
   table('underdog', UNDERDOG);
+  console.log(`\nHEAD TO HEAD (identical squads, first-named side's view; judge by xG share, 40-60% = no tactic dominates)`);
+  table('h2h', H2H.map(([a, b]) => `${a} v ${b}`));
+  if (!want('league')) {
+    console.log(`\nCPU per match ${(avg(rows.map((r) => r.cpuMs)) / 1000).toFixed(2)} s; ${rows.length} matches in ${((Date.now() - t0) / 1000).toFixed(0)} s on ${n} threads (league and scorecard skipped)`);
+    process.exit(0);
+  }
 
   const L = rows.filter((r) => r.kind === 'league');
   const per = (fn: (r: Row) => number) => avg(L.map(fn));
