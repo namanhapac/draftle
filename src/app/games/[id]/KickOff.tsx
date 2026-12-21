@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Crest, Icon, Sprite, lineOf } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
+import { FORMATIONS, xiRating } from '@/lib/engine/formations';
 import { LiveNowModal } from './LiveNow';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
 
@@ -21,7 +22,7 @@ function tapeFor(club: Club, picks: Pick[], byId: Map<string, Footballer>): Tape
   const avg = (list: Footballer[]) => (list.length ? Math.round(list.reduce((s, p) => s + (p.overall ?? 0), 0) / list.length) : 0);
   const line = (p: Footballer) => lineOf(p.roles[0] ?? '');
   return {
-    ovr: avg(xi),
+    ovr: xiIds && FORMATIONS[club.formation] ? xiRating(club.formation, club.starting_xi, (id) => byId.get(id)) : avg(xi),
     att: avg(xi.filter((p) => line(p) === 'FWD')),
     mid: avg(xi.filter((p) => line(p) === 'MID')),
     def: avg(xi.filter((p) => line(p) === 'DEF' || line(p) === 'GK')),

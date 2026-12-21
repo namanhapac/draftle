@@ -36,7 +36,7 @@ export default function Home() {
         sb.from('games').select(GAME).in('id', ids),
         sb.from('clubs').select(CLUB).in('game_id', ids),
         sb.from('fixtures').select(FIX).in('game_id', ids),
-        sb.from('matches').select('fixture_id, stats').in('game_id', ids),
+        sb.from('matches').select('fixture_id, stats, hf:home_sheet->>formation, af:away_sheet->>formation, hm:home_sheet->>mentality, am:away_sheet->>mentality, ht:home_sheet->tactics, at:away_sheet->tactics').in('game_id', ids),
       ]);
       const owners = [...new Set((c.data ?? []).map((x) => x.owner_id).filter(Boolean))] as string[];
       const { data: profs } = await sb.from('profiles').select('id, display_name, manager_look').in('id', owners);
