@@ -6,7 +6,7 @@ import { FRAME_HEAD, type MatchView, type ReplayMatch } from '@/lib/engine/match
 import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { flightAt, flightPos, hasTrail } from '@/lib/engine/flight';
-import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, setPieceMoments, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
+import { buildPacing, goalReplays, HALFTIME_HOLD, MATCH_MINUTES, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
 import { LIVE_COLUMNS, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { Result } from './Result';
@@ -205,10 +205,11 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
   const m = sim ?? (kept && kept.phase === live.phase ? kept.m : null);
   const frames = useMemo(() => m?.frames ?? [], [m]);
   const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces) : null), [m, frames]);
-  const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing) : null), [frames, pacing]);
   const htT = m?.events.find((e) => e.kind === 'halftime')?.t ?? 0;
+  const replays = useMemo(() => (m ? goalReplays(m.events, frames, htT) : []), [m, frames, htT]);
+  const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing, replays) : null), [frames, pacing, replays]);
   const lastT = frames.length ? frames[frames.length - 1][0] : 0;
-  const { vt, countdown } = useLiveVt(m ? live : null, timeline, htT, lastT, offset);
+  const { vt, countdown, replay } = useLiveVt(m ? live : null, timeline, htT, lastT, offset);
 
   // the first screen to reach the whistle tells the server
   const told = useRef('');
@@ -261,7 +262,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
   return (
     <Playback m={m} row={row} clubs={clubs} fixture={fixture} watchers={watchers}
       live={{
-        vt, countdown, speed: live.speed, halftime: live.phase === 'halftime',
+        vt, countdown, replay, speed: live.speed, halftime: live.phase === 'halftime',
         paused: live.paused && live.phase !== 'halftime',
         pausedBy: live.paused_by ? clubs[live.paused_by === 'home' ? 0 : 1].name : null,
         onSpeed: mySide ? (s) => act('speed', { speed: s, vt }, true) : undefined,
@@ -280,6 +281,8 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
 
 export interface LiveControl {
   vt: number; countdown: number | null; speed: Speed; halftime: boolean;
+  /** The goal replay on screen (same moment on every screen): index into goalReplays, real seconds into it. */
+  replay: { k: number; s: number } | null;
   /** Held by a manager, or waiting for one to press play at kick-off. */
   paused: boolean; pausedBy: string | null;
   /** Only the two managers get these. */
@@ -368,7 +371,12 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   // Fixed real length per speed (see pacing.ts); levels mark highlights.
   const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces) : null), [m, frames]);
   const htT = useMemo(() => m?.events.find((e) => e.kind === 'halftime')?.t ?? null, [m]);
+  const replays = useMemo(() => (m ? goalReplays(m.events, frames, htT) : []), [m, frames, htT]);
   const holdRef = useRef(0);
+  // a goal replay playing on this screen (not live): which one, and real seconds into it
+  const [ownReplay, setOwnReplay] = useState<{ k: number; s: number } | null>(null);
+  const replayRef = useRef<{ k: number; s: number } | null>(null);
+  const setReplay = useCallback((r: { k: number; s: number } | null) => { replayRef.current = r; setOwnReplay(r); }, []);
 
   useEffect(() => {
     if (!playing || !pacing) return;
@@ -379,11 +387,17 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
       const dt = Math.min(0.5, (now - last) / 1000);
       last = now;
       const t = vtRef.current;
-      if (holdRef.current > 0) {
+      const rp = replayRef.current;
+      if (rp) {
+        const s = rp.s + dt;
+        setReplay(s >= replays[rp.k].hold ? null : { k: rp.k, s });
+      } else if (holdRef.current > 0) {
         holdRef.current -= dt;
       } else {
         let next = Math.min(lastT, t + dt * pacing.rate(frameIndex(t), speed));
         if (htT != null && t < htT && next >= htT) { next = htT; holdRef.current = HALFTIME_HOLD; }
+        const k = replays.findIndex((r) => t < r.at && next >= r.at);
+        if (k >= 0) { next = replays[k].at; setReplay({ k, s: 0 }); }
         vtRef.current = next;
         setVt(next);
         if (next >= lastT) { setPlaying(false); return; }
@@ -392,13 +406,16 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, pacing, frameIndex, lastT, htT]);
+  }, [playing, speed, pacing, frameIndex, lastT, htT, replays, setReplay]);
 
   const done = vt >= lastT;
   const started = vt > 0 || (!!live && live.countdown == null && !live.paused);
   const kickoffWait = !!live && live.paused && vt === 0;
-  function skip() { holdRef.current = 0; vtRef.current = lastT; setVt(lastT); setPlaying(false); }
-  function restart() { vtRef.current = 0; holdRef.current = 0; setVt(0); setPlaying(true); }
+  function skip() { holdRef.current = 0; setReplay(null); vtRef.current = lastT; setVt(lastT); setPlaying(false); }
+  function restart() { vtRef.current = 0; holdRef.current = 0; setReplay(null); setVt(0); setPlaying(true); }
+  const replay = live ? live.replay : ownReplay;
+  const rp = replay && replays[replay.k] ? replays[replay.k] : null;
+  const rvt = rp ? replayClock(rp, replay!.s) : vt;
 
   // ----- what is on screen at vt -----
   const events = m?.events ?? [];
@@ -450,14 +467,14 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   return (
     <>
       <section style={{ background: 'var(--ink)', color: 'var(--ground)', borderTop: '2px solid #3a3e40' }} aria-label="Score">
-        <div className="page" style={{ padding: '20px 24px' }}>
+        <div className="page" style={{ padding: '14px 24px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px 1fr', alignItems: 'center', gap: 24 }}>
             <div className="row" style={{ justifyContent: 'flex-end', gap: 14, flexWrap: 'nowrap' }}>
               <span className="px" style={{ fontSize: 26, textAlign: 'right' }}>{home.name}</span>
               <Crest primary={home.primary_color} secondary={home.secondary_color} look={home.club_look} size={48} />
             </div>
             <div style={{ textAlign: 'center' }}>
-              <div className="px" style={{ fontSize: 56, lineHeight: 1 }} aria-live="polite">{score[0]} – {score[1]}</div>
+              <div className="px" style={{ fontSize: 48, lineHeight: 1 }} aria-live="polite">{score[0]} – {score[1]}</div>
               <div className="px" style={{ fontSize: 22, color: done ? 'var(--gold)' : 'var(--red-l)', marginTop: 8 }}>{clockText}</div>
               {shown && <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>{row.home_pens}–{row.away_pens} on penalties</div>}
             </div>
@@ -482,8 +499,120 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
         </div>
       </section>
 
-      <div className="page" style={{ paddingTop: 24 }}>
-        <div className="match-grid">
+      <div className="page match-page">
+        <div className="match-stage">
+          {m && live && (
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <div className="row">
+              {live.onPlay && !live.halftime && !done && (
+                live.paused ? (
+                  <button className="btn primary" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
+                ) : (
+                  <button className="btn" onClick={live.onPause}><Icon name="pause" /> Pause</button>
+                )
+              )}
+              {live.onManage && (
+                <button className="btn dark" onClick={live.onManage} title="Subs, shape, roles and game plan. The match is held while you decide."><Icon name="shirt" /> Team management</button>
+              )}
+              <div className="seg" role="group" aria-label="Speed">
+                {(['slow', 'normal', 'fast'] as const).map((s) => (
+                  <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
+                ))}
+              </div>
+              </div>
+              <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can pause, change the speed or make changes' : 'Live: the managers control the match'}</span>
+            </div>
+          )}
+          {m && !live && (
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <div className="row">
+                {done ? (
+                  <button className="btn dark" onClick={restart}><Icon name="play" /> Watch again</button>
+                ) : (
+                  <button className="btn primary" onClick={() => setPlaying(!playing)}>
+                    <Icon name={playing ? 'pause' : 'play'} /> {playing ? 'Pause' : started ? 'Resume' : 'Kick off'}
+                  </button>
+                )}
+                {rp && !live && <button className="btn" onClick={() => setReplay(null)}><Icon name="skip" /> Skip replay</button>}
+                <div className="seg" role="group" aria-label="Speed">
+                  {(['slow', 'normal', 'fast'] as const).map((s) => (
+                    <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
+                  ))}
+                </div>
+              </div>
+              {!done && <button className="btn" onClick={skip}><Icon name="skip" /> Skip to result</button>}
+              {done && onContinue && <button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button>}
+            </div>
+          )}
+          {!m && done && onContinue && (
+            <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button></div>
+          )}
+          <div className="match-screen">
+          <div className={rp ? 'pitch-box replaying' : 'pitch-box'}>
+            {m ? <Pitch m={m} vt={rvt} fi={rp ? frameIndex(rvt) : fi} colours={colours} moment={rp ? null : moment} /> : (
+              <div className="empty" style={{ margin: 16 }}>{home.name} {row.home_score} – {row.away_score} {away.name}</div>
+            )}
+            {rp && (
+              <div className="replay-badge"><Icon name="play" size={12} /><span className="px">Replay</span></div>
+            )}
+            {moment && !rp && <SetPieceBanner m={m!} sm={moment} vt={vt} clubs={clubs} />}
+            {big && !rp && (
+              <div style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', background: 'var(--red)', color: 'var(--on-red)', border: '2px solid var(--ink)', borderRadius: 4, padding: '6px 14px', boxShadow: '3px 3px 0 var(--ink)' }}>
+                <span className="px" style={{ fontSize: 18 }}>Big chance</span>
+              </div>
+            )}
+            {(live?.countdown != null || live?.halftime) && (
+              <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#22201C88' }}>
+                <span className="px" style={{ fontSize: live.halftime ? 56 : 120, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>{live.halftime ? 'Half-time' : live.countdown}</span>
+                {live.halftime && <span style={{ position: 'absolute', bottom: 16, color: 'var(--ground)', fontWeight: 700 }}>Team talk below</span>}
+              </div>
+            )}
+            {live?.paused && live.countdown == null && !live.halftime && (
+              <div className="stack" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', gap: 14, background: '#22201CAA', textAlign: 'center', padding: 16 }}>
+                <span className="px" style={{ fontSize: kickoffWait || live.managing ? 'clamp(26px, 6vw, 44px)' : 'clamp(32px, 8vw, 56px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{live.managing ? 'Team changes' : kickoffWait ? 'Ready for kick-off' : 'Paused'}</span>
+                {live.managing === 'you' ? null : live.onPlay ? (
+                  <button className="btn primary large" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
+                ) : null}
+                <span style={{ color: 'var(--ground)', fontWeight: 700, fontSize: 14 }}>
+                  {live.managing === 'you' ? 'The match is held for everyone while you make your changes below.'
+                    : live.managing ? `${live.managing} is making changes. The match is held until they are done.`
+                    : kickoffWait
+                    ? live.onPlay ? 'Either manager can press play. It starts on every screen at once.' : 'Waiting for a manager to press play'
+                    : `${live.pausedBy ?? 'A manager'} paused the match${live.onPlay ? '' : '. Waiting for a manager to resume.'}`}
+                </span>
+              </div>
+            )}
+            {flash != null && !done && !rp && (
+              <div key={flash} className="goal-flash">
+                <span className="px" style={{ fontSize: 96, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>GOAL</span>
+              </div>
+            )}
+          </div>
+          {m && <Caption line={rp ? null : feed[0] ?? null} vt={vt} replay={rp} m={m} clubs={clubs} />}
+          </div>
+        </div>
+
+        <div className="match-below">
+          <section className="panel match-feed" aria-label="Commentary">
+            <div className="panel-head"><span className="lbl">Commentary</span><span className="lbl" style={{ color: 'var(--ink)' }}>{stageLabel(fixture)}</span></div>
+            {feed.length ? (
+              <ol className="feed">
+                {feed.map((l, i) => {
+                  const ended = l.end <= vt;
+                  const goal = l.e.kind === 'goal' && ended;
+                  return (
+                    <li key={feed.length - i} className={goal ? 'goal' : KEY.includes(l.e.kind) ? 'key' : l.tag ?? (l.e.importance >= 2 ? 'big' : undefined)}>
+                      <span className="m">{clock(l.e)}</span>
+                      <span>
+                        {l.label && !goal && <span className="feed-tag">{l.label}</span>}
+                        {l.lead}{l.tail && ended ? ` ${l.tail}` : ''}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>}
+          </section>
           <aside className="match-stats stack" style={{ gap: 16 }}>
             <section className="panel" aria-label="Match stats">
               <div className="panel-head"><span className="lbl">Stats</span><span className="row" style={{ gap: 6 }}><Crest primary={home.primary_color} secondary={home.secondary_color} look={home.club_look} size={14} /><Crest primary={away.primary_color} secondary={away.secondary_color} look={away.club_look} size={14} /></span></div>
@@ -526,117 +655,40 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
             )}
             <Watchers list={watchers} clubs={clubs} />
           </aside>
-
-          <div className="stack" style={{ gap: 14 }}>
-            <div style={{ position: 'relative', border: '2px solid var(--ink)', borderRadius: 4, overflow: 'hidden', boxShadow: '4px 4px 0 var(--ink)' }}>
-              {m ? <Pitch m={m} vt={vt} fi={fi} colours={colours} moment={moment} /> : (
-                <div className="empty" style={{ margin: 16 }}>{home.name} {row.home_score} – {row.away_score} {away.name}</div>
-              )}
-              {moment && <SetPieceBanner m={m!} sm={moment} vt={vt} clubs={clubs} />}
-              {big && (
-                <div style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', background: 'var(--red)', color: 'var(--on-red)', border: '2px solid var(--ink)', borderRadius: 4, padding: '6px 14px', boxShadow: '3px 3px 0 var(--ink)' }}>
-                  <span className="px" style={{ fontSize: 18 }}>Big chance</span>
-                </div>
-              )}
-              {(live?.countdown != null || live?.halftime) && (
-                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#22201C88' }}>
-                  <span className="px" style={{ fontSize: live.halftime ? 56 : 120, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>{live.halftime ? 'Half-time' : live.countdown}</span>
-                  {live.halftime && <span style={{ position: 'absolute', bottom: 16, color: 'var(--ground)', fontWeight: 700 }}>Team talk below</span>}
-                </div>
-              )}
-              {live?.paused && live.countdown == null && !live.halftime && (
-                <div className="stack" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', gap: 14, background: '#22201CAA', textAlign: 'center', padding: 16 }}>
-                  <span className="px" style={{ fontSize: kickoffWait || live.managing ? 'clamp(26px, 6vw, 44px)' : 'clamp(32px, 8vw, 56px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{live.managing ? 'Team changes' : kickoffWait ? 'Ready for kick-off' : 'Paused'}</span>
-                  {live.managing === 'you' ? null : live.onPlay ? (
-                    <button className="btn primary large" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
-                  ) : null}
-                  <span style={{ color: 'var(--ground)', fontWeight: 700, fontSize: 14 }}>
-                    {live.managing === 'you' ? 'The match is held for everyone while you make your changes below.'
-                      : live.managing ? `${live.managing} is making changes. The match is held until they are done.`
-                      : kickoffWait
-                      ? live.onPlay ? 'Either manager can press play. It starts on every screen at once.' : 'Waiting for a manager to press play'
-                      : `${live.pausedBy ?? 'A manager'} paused the match${live.onPlay ? '' : '. Waiting for a manager to resume.'}`}
-                  </span>
-                </div>
-              )}
-              {flash != null && !done && (
-                <div key={flash} className="goal-flash">
-                  <span className="px" style={{ fontSize: 96, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>GOAL</span>
-                </div>
-              )}
-            </div>
-            {m && live && (
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <div className="row">
-                {live.onPlay && !live.halftime && !done && (
-                  live.paused ? (
-                    <button className="btn primary" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
-                  ) : (
-                    <button className="btn" onClick={live.onPause}><Icon name="pause" /> Pause</button>
-                  )
-                )}
-                {live.onManage && (
-                  <button className="btn dark" onClick={live.onManage} title="Subs, shape, roles and game plan. The match is held while you decide."><Icon name="shirt" /> Team management</button>
-                )}
-                <div className="seg" role="group" aria-label="Speed">
-                  {(['slow', 'normal', 'fast'] as const).map((s) => (
-                    <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
-                  ))}
-                </div>
-                </div>
-                <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can pause, change the speed or make changes' : 'Live: the managers control the match'}</span>
-              </div>
-            )}
-            {m && !live && (
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <div className="row">
-                  {done ? (
-                    <button className="btn dark" onClick={restart}><Icon name="play" /> Watch again</button>
-                  ) : (
-                    <button className="btn primary" onClick={() => setPlaying(!playing)}>
-                      <Icon name={playing ? 'pause' : 'play'} /> {playing ? 'Pause' : started ? 'Resume' : 'Kick off'}
-                    </button>
-                  )}
-                  <div className="seg" role="group" aria-label="Speed">
-                    {(['slow', 'normal', 'fast'] as const).map((s) => (
-                      <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
-                    ))}
-                  </div>
-                </div>
-                {!done && <button className="btn" onClick={skip}><Icon name="skip" /> Skip to result</button>}
-                {done && onContinue && <button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button>}
-              </div>
-            )}
-            {!m && done && onContinue && (
-              <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button></div>
-            )}
-          </div>
-
-          <section className="panel match-feed" aria-label="Commentary">
-            <div className="panel-head"><span className="lbl">Commentary</span><span className="lbl" style={{ color: 'var(--ink)' }}>{stageLabel(fixture)}</span></div>
-            {feed.length ? (
-              <ol className="feed">
-                {feed.map((l, i) => {
-                  const ended = l.end <= vt;
-                  const goal = l.e.kind === 'goal' && ended;
-                  return (
-                    <li key={feed.length - i} className={goal ? 'goal' : KEY.includes(l.e.kind) ? 'key' : l.tag ?? (l.e.importance >= 2 ? 'big' : undefined)}>
-                      <span className="m">{clock(l.e)}</span>
-                      <span>
-                        {l.label && !goal && <span className="feed-tag">{l.label}</span>}
-                        {l.lead}{l.tail && ended ? ` ${l.tail}` : ''}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>}
-          </section>
         </div>
         {live?.panel}
         {m && <Lineups m={m} vt={vt} clubs={clubs} finalLines={done && !live ? row.player_lines : undefined} />}
       </div>
     </>
+  );
+}
+
+/** The newest commentary line, large under the pitch, so nobody has to look away from the play. */
+function Caption({ line, vt, replay, m, clubs }: { line: Line | null; vt: number; replay: GoalReplay | null; m: MatchView; clubs: [Club, Club] }) {
+  if (replay) {
+    const g = replay.goal;
+    const club = clubs[g.team];
+    const scorer = m.byId.get(g.players[0])?.shortName ?? 'Goal';
+    const assist = g.shot?.assist ? m.byId.get(g.shot.assist)?.shortName : null;
+    return (
+      <div className="caption replay" aria-live="polite">
+        <span className="m">{clock(g)}</span>
+        <Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={20} />
+        <span><b>{scorer}</b> scores for {club.name}{assist ? `, set up by ${assist}` : ''}.</span>
+      </div>
+    );
+  }
+  if (!line) return <div className="caption" />;
+  const ended = line.end <= vt;
+  const goal = line.e.kind === 'goal' && ended;
+  return (
+    <div key={line.at} className={`caption ${goal ? 'goal' : line.tag ?? ''}`} aria-live="polite">
+      <span className="m">{clock(line.e)}</span>
+      <span>
+        {line.label && !goal && <span className="feed-tag">{line.label}</span>}
+        {line.lead}{line.tail && ended ? ` ${line.tail}` : ''}
+      </span>
+    </div>
   );
 }
 
@@ -681,10 +733,13 @@ function Pitch({ m, vt, fi, colours, moment }: { m: MatchView; vt: number; fi: n
   const fl = a[5] === 1 ? flightAt(m.flights, vt) : null;
   const fu = fl ? (vt - fl.t0) / fl.dur : 0;
   const fp = fl ? flightPos(fl, fu) : null;
-  const bx = fp ? fp.x : lerp(1), by = fp ? fp.y : lerp(2), bz = fp ? fp.z : lerp(3);
-  const trail = fl && hasTrail(fl) && fu > 0.05 ? [0.05, 0.1, 0.15].map((d) => flightPos(fl, fu - d)) : [];
-  // Goals ripple the net for a moment after the ball goes in.
+  // Goals ripple the net for a moment after the ball goes in, and the ball stays in it
+  // (the engine puts it straight back on the centre spot).
   const goalIn = m.flights.length ? lastGoalNet(m, vt) : null;
+  const inNet = goalIn && !fp && a[5] === 3;
+  const bx = fp ? fp.x : inNet ? (goalIn.side === 1 ? 105.8 : -0.8) : lerp(1);
+  const by = fp ? fp.y : inNet ? goalIn.y : lerp(2), bz = fp ? fp.z : inNet ? 0 : lerp(3);
+  const trail = fl && hasTrail(fl) && fu > 0.05 ? [0.05, 0.1, 0.15].map((d) => flightPos(fl, fu - d)) : [];
   // The ball turns as it moves: a seam drawn at an angle that follows its path.
   const spin = ((bx * 47 + by * 31) % 360 + 360) % 360;
   const owner = a[5] === 0 ? a[4] : -1;
@@ -716,7 +771,9 @@ function Pitch({ m, vt, fi, colours, moment }: { m: MatchView; vt: number; fi: n
           ))}
         </g>
       )}
-      {m.roster.map((id, i) => {
+      {/* the player on the ball is drawn last, so his name label sits on top */}
+      {(owner >= 0 ? [...m.roster.keys()].filter((i) => i !== owner).concat(owner) : [...m.roster.keys()]).map((i) => {
+        const id = m.roster[i];
         const x0 = a[FRAME_HEAD + 2 * i];
         if (Number.isNaN(x0)) return null;
         let x1 = b[FRAME_HEAD + 2 * i], y1 = b[FRAME_HEAD + 2 * i + 1];
@@ -728,12 +785,19 @@ function Pitch({ m, vt, fi, colours, moment }: { m: MatchView; vt: number; fi: n
         const gk = p.roles[0] === 'GK';
         return (
           <g key={id} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
-            {owner === i && <circle r={2.6} fill="none" stroke="#E9A426" strokeWidth={0.5} />}
+            {owner === i && <circle r={2.65} fill="none" stroke="#FFF7E8" strokeWidth={0.6} />}
             {takerIdx === i && settingUp && <circle r={2.9} fill="none" stroke="#E9A426" strokeWidth={0.6} strokeDasharray="1.2 0.8" className="sp-taker-ring" />}
             {cardIdx === i && <rect x={-0.9} y={-5.6} width={1.8} height={2.5} rx={0.2} fill={cardRed ? '#C42E24' : '#F2C230'} stroke="#22201C" strokeWidth={0.25} />}
-            <circle r={1.8} fill={gk ? (team === 0 ? '#E9A426' : '#22201C') : colours[team]} stroke="#22201C" strokeWidth={0.35} />
+            <circle r={1.8} fill={gk ? (team === 0 ? '#E9A426' : '#22201C') : colours[team]} stroke={owner === i ? '#FFF7E8' : '#22201C'} strokeWidth={owner === i ? 0.5 : 0.35} />
             <text y={0.62} textAnchor="middle" fontSize={1.7} fontWeight={700} fill={gk && team === 0 ? '#22201C' : '#FFF7E8'} style={{ fontFamily: 'var(--px)' }}>{p.number ?? ''}</text>
-            <text y={3.9} textAnchor="middle" fontSize={1.4} fill="#FFF7E8" opacity={0.9} style={{ fontFamily: 'var(--ui)' }}>{p.shortName}</text>
+            {owner === i ? (
+              <g>
+                <rect x={-(p.shortName.length * 0.5 + 0.9)} y={2.85} width={p.shortName.length + 1.8} height={2.3} rx={0.3} fill="#22201C" stroke="#FFF7E8" strokeWidth={0.15} />
+                <text y={4.5} textAnchor="middle" fontSize={1.6} fontWeight={700} fill="#FFF7E8" style={{ fontFamily: 'var(--ui)' }}>{p.shortName}</text>
+              </g>
+            ) : (
+              <text y={3.9} textAnchor="middle" fontSize={1.4} fill="#FFF7E8" opacity={0.85} style={{ fontFamily: 'var(--ui)' }}>{p.shortName}</text>
+            )}
           </g>
         );
       })}

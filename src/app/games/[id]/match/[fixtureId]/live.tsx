@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { roleFit, slotLabel } from '@/lib/engine/formations';
-import type { Pacing, Speed } from '@/lib/engine/pacing';
+import type { GoalReplay, Pacing, Speed } from '@/lib/engine/pacing';
 import { liveRatings, unpackReplay, type HalftimeSide, type HalftimeState, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { HALFTIME_LIMIT, type HalftimeChange, type LiveRow } from '@/lib/live-shared';
 import type { MatchEvent } from '@/lib/engine/types';
@@ -86,36 +86,47 @@ export function useServerOffset() {
 }
 
 /** Real seconds from kick-off to each frame, per speed, so match time and real time convert both ways. */
-export function makeTimeline(frames: Float32Array[], pacing: Pacing) {
-  const cache = new Map<Speed, Float64Array>();
-  const cum = (s: Speed) => {
-    let c = cache.get(s);
-    if (!c) {
-      c = new Float64Array(frames.length);
-      for (let i = 1; i < frames.length; i++) c[i] = c[i - 1] + (frames[i][0] - frames[i - 1][0]) / pacing.rate(i - 1, s);
-      cache.set(s, c);
-    }
-    return c;
-  };
+export function makeTimeline(frames: Float32Array[], pacing: Pacing, replays: GoalReplay[] = []) {
   const idxByVt = (vt: number) => {
     let lo = 0, hi = frames.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (frames[mid][0] <= vt) lo = mid; else hi = mid - 1; }
     return lo;
   };
+  // Goal replays hold the clock on one frame for their real length: the hold comes
+  // first in that frame's slot, then play goes on.
+  const hold = new Float64Array(frames.length);
+  const replayAt = new Map<number, number>();
+  replays.forEach((r, k) => { const i = idxByVt(r.at); hold[i] += r.hold; replayAt.set(i, k); });
+  const cache = new Map<Speed, Float64Array>();
+  const cum = (s: Speed) => {
+    let c = cache.get(s);
+    if (!c) {
+      c = new Float64Array(frames.length);
+      for (let i = 1; i < frames.length; i++) c[i] = c[i - 1] + hold[i - 1] + (frames[i][0] - frames[i - 1][0]) / pacing.rate(i - 1, s);
+      cache.set(s, c);
+    }
+    return c;
+  };
+  const at = (real: number, s: Speed): { vt: number; replay: { k: number; s: number } | null } => {
+    const c = cum(s);
+    let lo = 0, hi = c.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (c[mid] <= real) lo = mid; else hi = mid - 1; }
+    const into = real - c[lo];
+    if (into < hold[lo]) return { vt: frames[lo][0], replay: { k: replayAt.get(lo)!, s: into } };
+    return { vt: Math.min(frames[frames.length - 1][0], frames[lo][0] + (into - hold[lo]) * pacing.rate(lo, s)), replay: null };
+  };
   return {
-    realOf(vt: number, s: Speed) { const i = idxByVt(vt); return cum(s)[i] + (vt - frames[i][0]) / pacing.rate(i, s); },
-    vtOf(real: number, s: Speed) {
-      const c = cum(s);
-      let lo = 0, hi = c.length - 1;
-      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (c[mid] <= real) lo = mid; else hi = mid - 1; }
-      return Math.min(frames[frames.length - 1][0], frames[lo][0] + (real - c[lo]) * pacing.rate(lo, s));
-    },
+    /** Real seconds from kick-off to vt. A vt on a replay's frame counts as after the replay. */
+    realOf(vt: number, s: Speed) { const i = idxByVt(vt); return cum(s)[i] + hold[i] + (vt - frames[i][0]) / pacing.rate(i, s); },
+    vtOf(real: number, s: Speed) { return at(real, s).vt; },
+    /** Match time at a real time, and the goal replay playing then (index into replays, real seconds into it). */
+    at,
   };
 }
 
 /** The live match time on every screen: anchor + elapsed real time at the agreed speed (held at the anchor while paused). */
 export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof makeTimeline> | null, htT: number, lastT: number, offset: number) {
-  const [state, setState] = useState({ vt: 0, countdown: null as number | null });
+  const [state, setState] = useState({ vt: 0, countdown: null as number | null, replay: null as { k: number; s: number } | null });
   useEffect(() => {
     if (!live || !timeline) return;
     let raf = 0;
@@ -125,12 +136,17 @@ export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof make
     const step = () => {
       const now = Date.now() + offset;
       let vt: number;
+      let replay: { k: number; s: number } | null = null;
       if (live.phase === 'halftime') vt = htT;
       else if (live.phase === 'done') vt = lastT;
       else if (live.paused) vt = Math.min(cap, live.anchor_vt);
-      else vt = Math.min(cap, timeline.vtOf(base + Math.max(0, now - anchorAt) / 1000, live.speed));
+      else {
+        const at = timeline.at(base + Math.max(0, now - anchorAt) / 1000, live.speed);
+        vt = Math.min(cap, at.vt);
+        replay = at.replay;
+      }
       const countdown = live.phase !== 'halftime' && !live.paused && anchorAt > now ? Math.ceil((anchorAt - now) / 1000) : null;
-      setState((p) => (p.vt === vt && p.countdown === countdown ? p : { vt, countdown }));
+      setState((p) => (p.vt === vt && p.countdown === countdown && p.replay?.s === replay?.s ? p : { vt, countdown, replay }));
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);

@@ -175,3 +175,51 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], s
   }
   return { levels, rate: (i, speed) => k[speed] / (weights[speed][i] || WEIGHT.open) };
 }
+
+/** Action replay of each goal, shown once the ball is in the net. The match
+ * clock holds while it plays (on every screen of a live match at once), so a
+ * match runs a few seconds longer per goal at every speed. */
+export interface GoalReplay {
+  goal: MatchEvent;
+  /** Match second the clock holds at while the replay plays. */
+  at: number;
+  /** Match seconds shown: the move from `from`, slow motion from `slowFrom` to `to`. */
+  from: number; slowFrom: number; to: number;
+  /** Real seconds the replay takes. */
+  hold: number;
+}
+
+/** Match seconds per real second in a replay (move, slow), how much of the move it shows, and the real seconds it holds on the ball in the net (still). */
+export const REPLAY = { before: 8, minBefore: 4, slowBefore: 0.7, move: 1.5, slow: 0.45, still: 1.4, gap: 2.5 };
+
+/** One replay per goal. `htT` keeps a first-half goal's replay inside the first half. */
+export function goalReplays(events: MatchEvent[], frames: ArrayLike<number>[], htT?: number | null): GoalReplay[] {
+  const n = frames.length;
+  if (n < 2) return [];
+  const lastT = frames[n - 1][0];
+  const out: GoalReplay[] = [];
+  for (const g of events) {
+    if (g.kind !== 'goal' || g.t == null) continue;
+    const end = g.tEnd ?? g.t;
+    // the move: back to when the scoring side won the ball, within REPLAY.before seconds of the shot
+    let j = 0;
+    while (j < n - 1 && frames[j + 1][0] <= g.t) j++;
+    while (j > 0 && frames[j - 1][6] === g.team && frames[j - 1][5] !== 3 && g.t - frames[j - 1][0] <= REPLAY.before) j--;
+    const from = Math.min(g.t - REPLAY.minBefore, Math.max(frames[j][0], g.t - REPLAY.before));
+    // it ends with the ball in the net (the engine puts it back on the centre spot straight after)
+    const slowFrom = g.t - REPLAY.slowBefore, to = Math.min(lastT, end);
+    let at = end + REPLAY.gap;
+    const cap = htT != null && g.t < htT ? htT - 0.2 : frames[n - 2][0];
+    at = Math.max(end, Math.min(at, cap));
+    const hold = (slowFrom - from) / REPLAY.move + (to - slowFrom) / REPLAY.slow + REPLAY.still;
+    out.push({ goal: g, at, from: Math.max(0, from), slowFrom, to, hold });
+  }
+  return out;
+}
+
+/** The match second a replay shows `s` real seconds after it starts. */
+export function replayClock(r: GoalReplay, s: number): number {
+  const fast = (r.slowFrom - r.from) / REPLAY.move;
+  if (s <= fast) return r.from + s * REPLAY.move;
+  return Math.min(r.to, r.slowFrom + (s - fast) * REPLAY.slow);
+}
