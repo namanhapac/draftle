@@ -50,6 +50,7 @@ export const SPATIAL = {
   noise: 0.008, // decision noise (scaled by 1.4 - mental/20)
   lossWeight: 1.0,
   turnoverCost: 0.012, // extra cost of giving the ball away (counter-attack danger)
+  safetyFirst: 0.02, // how much a side set up to defend prefers getting it clear over playing out
   shotBias: 1.2,
   // Passing
   passSpeed: 14, // m/s base for ground passes (+0.25 per creativity point)
@@ -58,8 +59,16 @@ export const SPATIAL = {
   interceptMax: 0.9,
   interceptSharp: 5,
   reachReact: 0.3,
+  /** How far ahead of a runner (share of his top-speed distance over the flight) a ball into space is played. */
+  runOnto: 0.75,
+  /** Metres of space behind the opposing line that send forwards running in behind from deep. */
+  spaceRun: 31,
   // Duels
   challengeRate: { low: 0.8, mid: 1.0, high: 1.3 } as Record<string, number>,
+  /** From spatial-0.13 a low press tackles as readily as any side once the ball is in its zone. */
+  challengeRate2: { low: 1.0, mid: 1.0, high: 1.3 } as Record<string, number>,
+  /** How often a defender chasing from behind tries a tackle, against one goal-side of the man. */
+  chaseTackle: 0.35,
   foulPerChallenge: 0.13,
   tackleBias: 0.25, // even players: the attacker wins about 45% of take-ons, as in top leagues
   yellowPerFoul: 0.12,
@@ -74,17 +83,32 @@ export const SPATIAL = {
   // Shape
   press: {
     trigger: { low: 9, mid: 15, high: 24 } as Record<string, number>,
+    trigger2: { low: 15, mid: 15, high: 24 } as Record<string, number>, // spatial-0.13: a low press engages in its zone like anyone
     zone: { low: 42, mid: 68, high: 105 } as Record<string, number>, // own-frame x up to which we press
   },
   lineHeight: { deep: 21, normal: 29, high: 37 } as Record<string, number>,
+  lineHeight2: { deep: 24, normal: 29, high: 37 } as Record<string, number>,
+  /** Deepest a back line stands (m from goal) before the ball comes in. */
+  lineFloor: 22,
+  // Out of possession: how far apart the lines stand (x role offsets) and how
+  // wide the block spreads, by pressing instruction.
+  blockScale: { low: 0.6, mid: 0.72, high: 0.8 } as Record<string, number>,
+  blockWidth: { low: 0.66, mid: 0.74, high: 0.78 } as Record<string, number>,
+  // A ball played in behind: defenders facing the play need this long (s) to
+  // turn before they can sprint back, less for good readers of the game.
+  turn: [0.2, 0.55] as [number, number],
+  /** Longest delay (s) for players caught upfield when the ball is lost, at balanced risk. */
+  commitLag: 0.6,
   widthMul: { narrow: 0.82, normal: 0.95, wide: 1.08 } as Record<string, number>,
   tempo: { slow: 1.35, normal: 1, fast: 0.72 } as Record<string, number>,
   mentality: {
     // counter: how eagerly forwards break the moment the ball is won back.
-    defensive: { attack: 0.92, defend: 1.05, line: -4, runs: 0.75, shot: 0.9, fatigue: 0.95, counter: 1.35, risk: 0.8 },
-    balanced: { attack: 1, defend: 1, line: 0, runs: 1, shot: 1, fatigue: 1, counter: 1, risk: 1 },
-    attacking: { attack: 1.07, defend: 0.95, line: 4, runs: 1.3, shot: 1.1, fatigue: 1.08, counter: 0.85, risk: 1.3 },
-  } as Record<Mentality, { attack: number; defend: number; line: number; runs: number; shot: number; fatigue: number; counter: number; risk: number }>,
+    // push: how far the team pushes on with the ball (from spatial-0.13 the
+    // line instruction is out of possession only). defend: focus without the ball.
+    defensive: { attack: 0.92, defend: 1.05, line: -4, push: -4, runs: 0.75, shot: 0.9, fatigue: 0.95, counter: 1.35, risk: 0.8 },
+    balanced: { attack: 1, defend: 1, line: 0, push: 0, runs: 1, shot: 1, fatigue: 1, counter: 1, risk: 1 },
+    attacking: { attack: 1.07, defend: 0.95, line: 4, push: 4, runs: 1.3, shot: 1.1, fatigue: 1.08, counter: 0.85, risk: 1.3 },
+  } as Record<Mentality, { attack: number; defend: number; line: number; push: number; runs: number; shot: number; fatigue: number; counter: number; risk: number }>,
   // Confidence swings. Kicks are added on events and fade back to zero with
   // a time constant of `fade` seconds; `effect` is the most a full swing moves
   // a nervy player's attributes. chase/protect: how far the scoreline late on
@@ -106,6 +130,8 @@ export const SPATIAL = {
     outOfCharacter: 0.7,
   },
   pressingFatigue: { low: 0.85, mid: 1, high: 1.7 } as Record<string, number>,
+  /** spatial-0.13: a pressing side runs harder all game, with the ball too (counter-pressing, pushing up). */
+  pressingIntensity: { low: 0.9, mid: 1, high: 1.5 } as Record<string, number>,
   // Dead-ball time (seconds) before a restart is taken.
   /** Most a wall blocks of direct free kicks (spatial-0.12 set pieces). */
   wallBlock: 0.26,
@@ -113,6 +139,7 @@ export const SPATIAL = {
 };
 
 type Attr = AnyAttr;
+const DEF_FOCUS = new Set<string>(['tackling', 'marking', 'anticipation', 'defending']);
 const raw = (p: Player, k: AnyAttr) => attrOf(p.attrs, k);
 
 export interface Body {
@@ -135,6 +162,8 @@ export interface Body {
   supportUntil: number;
   cooldown: number;
   stumble: number;
+  /** Caught facing the wrong way (ball played in behind, or lost upfield): turning, not yet sprinting back. */
+  turn: number;
 }
 
 interface OnPitch {
@@ -248,6 +277,8 @@ function inBox(x: number, y: number) {
 export class SpatialMatch {
   readonly teams: [TeamSheet, TeamSheet];
   readonly opts: MatchOptions;
+  /** Tactic trade-offs on (spatial-0.13 and later). */
+  private readonly v2: boolean;
   readonly events: MatchEvent[] = [];
   readonly score: [number, number] = [0, 0];
   readonly states = new Map<string, PlayerMatchState>();
@@ -311,6 +342,7 @@ export class SpatialMatch {
   constructor(home: TeamSheet, away: TeamSheet, opts: MatchOptions) {
     this.teams = [home, away];
     this.opts = { homeAdvantage: true, autoSubs: true, ...opts };
+    this.v2 = this.opts.tactics !== 1;
     this.rng = new Rng(opts.seed);
     this.stoppage = [this.rng.int(1, 4), this.rng.int(2, 6)];
     // separate stream so the day factor doesn't shift every later draw
@@ -510,7 +542,11 @@ export class SpatialMatch {
     const energy = 1 - 0.4 * (1 - o.st.energy / 100) ** 1.5;
     // Confidence: calm heads (high mental) swing less either way.
     const conf = 1 + SPATIAL.momentum.effect * clamp(this.conf[o.st.team] + (o.st.talk ?? 0), -1, 1) * (1.4 - raw(p, 'composure') / 20);
-    return this.squash(raw(p, attr)) * fit * form * energy * conf * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, groupOf(attr));
+    // Mentality is also focus: a side set up to defend is switched on without
+    // the ball (marking, tackling, reading the play); one set up to attack is
+    // a little looser at the back.
+    const focus = this.v2 && this.poss !== o.st.team && DEF_FOCUS.has(attr) ? SPATIAL.mentality[this.tactics[o.st.team].mentality].defend : 1;
+    return this.squash(raw(p, attr)) * fit * form * energy * conf * focus * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, groupOf(attr));
   }
 
   /**
@@ -626,6 +662,7 @@ export class SpatialMatch {
       supportUntil: 0,
       cooldown: 0,
       stumble: 0,
+      turn: 0,
     };
     this.bodies.set(id, b);
     return b;
@@ -844,7 +881,9 @@ export class SpatialMatch {
       const sp = hyp(b.vx, b.vy);
       const tac = this.tactics[b.team];
       // Pressing costs most while we are out of possession, chasing the ball.
-      const pressing = b.team !== this.poss ? SPATIAL.pressingFatigue[tac.pressing] : 1;
+      // A pressing side also runs harder with the ball: counter-pressing the
+      // moment it's lost and pushing up behind every attack.
+      const pressing = (b.team !== this.poss ? SPATIAL.pressingFatigue[tac.pressing] : 1) * (this.v2 ? SPATIAL.pressingIntensity[tac.pressing] : 1);
       const rate = SPATIAL.fatigue * (0.4 + (sp / 7) ** 2) * (1.3 - raw(b.player, 'stamina') / 20) * this.ment(b.team).fatigue * pressing * this.dm(b).fatigue;
       b.st.energy = Math.max(25, b.st.energy - rate * DT);
     }
@@ -969,6 +1008,7 @@ export class SpatialMatch {
       this.lastPass = null;
       if (!opts.held) this.breakUntil[b.team] = this.t + 5;
       this.lostAt[prev] = this.t;
+      if (this.v2) this.caughtUpfield(prev, b);
     }
     const [lo, hi] = SPATIAL.reaction;
     let react = (lo + this.rng.next() * (hi - lo)) * SPATIAL.tempo[this.tactics[b.team].tempo];
@@ -1184,10 +1224,13 @@ export class SpatialMatch {
     }
 
     // 4. Clear / long ball out of trouble
-    if (cx < 28 && press < 5) {
+    // A side set up to defend (low appetite for risk) gets it away sooner,
+    // under less pressure, instead of trying to play out from the back.
+    const safety = this.v2 ? Math.max(0, 1 - ment.risk) : 0;
+    if (cx < 28 + 40 * safety && press < 5 + 15 * safety) {
       // A clearance lands around halfway as a 50-50: worth it only when keeping
       // the ball here is riskier than giving it up up there.
-      const U = 0.45 * value(50, H / 2) - 0.55 * (value(W - 50, H / 2) + SPATIAL.turnoverCost * 0.5);
+      const U = 0.45 * value(50, H / 2) - 0.55 * (value(W - 50, H / 2) + SPATIAL.turnoverCost * 0.5) + SPATIAL.safetyFirst * safety;
       opts.push({ U, go: () => this.clearance(c, c.x, c.y) });
     }
 
@@ -1228,6 +1271,18 @@ export class SpatialMatch {
     const lead = kind === 'through' || overTop ? 1.0 : 0.55;
     let x = m.x + m.vx * dur * lead;
     let y = m.y + m.vy * dur * lead;
+    // A runner is played into the space ahead of him, so he meets the ball in
+    // stride at full pace instead of getting there first and waiting.
+    if (this.v2 && (kind === 'through' || overTop) && m.run?.phase === 'go') {
+      const rx = m.tx - m.x;
+      const ry = m.ty - m.y;
+      const rl = hyp(rx, ry);
+      if (rl > 1) {
+        const reach = this.topSpeed(m) * dur * SPATIAL.runOnto;
+        x = m.x + (rx / rl) * reach;
+        y = m.y + (ry / rl) * reach;
+      }
+    }
     if (kind === 'through' || overTop) {
       const dir = t === 0 ? 1 : -1;
       x += dir * 2.5;
@@ -1380,7 +1435,45 @@ export class SpatialMatch {
       this.counters.get(c.id)!.passesDone++;
     }
     this.lastPass = { from: c, to: m, kind, t: this.t, fromX: fx(t, c.x), fromY: fy(t, c.y), toX: fx(t, x1) };
+    if (this.v2 && (kind === 'through' || kind === 'long') && m.run?.phase === 'go' && res.type !== 'out') this.caughtTurning(t, x1, y1);
     this.launchRaw(kind, c, x1, y1, dur, plan.peak, res);
+  }
+
+  /**
+   * A ball played over or through a line: the defenders it goes past were
+   * facing the play and have to turn before they can chase. Those already on
+   * their way back are not caught out.
+   */
+  private caughtTurning(t: 0 | 1, x1: number, y1: number) {
+    const d: 0 | 1 = t === 0 ? 1 : 0;
+    const lx = fx(t, x1);
+    const [lo, hi] = SPATIAL.turn;
+    for (const o of this.teamBodies(d)) {
+      if (this.isGk(o)) continue;
+      const ox = fx(t, o.x);
+      if (ox > lx - 1 || lx - ox > 35 || Math.abs(o.y - y1) > 25) continue;
+      const back = t === 0 ? o.vx : -o.vx; // his speed toward his own goal
+      if (back > 2) continue;
+      o.turn = Math.max(o.turn, this.t + lo + (hi - lo) * (1 - this.e(o, 'anticipation') / 20));
+    }
+  }
+
+  /**
+   * Rest defence: when the ball is lost, players who had pushed on beyond it
+   * were facing the other goal and need a moment to turn and get back. The
+   * more a side commits (its appetite for risk), the longer that moment; the
+   * men near the ball can still counter-press straight away.
+   */
+  private caughtUpfield(lost: 0 | 1, winner: Body) {
+    const bx = fx(lost, winner.x);
+    const [lo, hi] = SPATIAL.turn;
+    const commit = SPATIAL.commitLag * this.ment(lost).risk;
+    for (const o of this.teamBodies(lost)) {
+      if (this.isGk(o)) continue;
+      if (fx(lost, o.x) < bx + 6 || hyp(o.x - winner.x, o.y - winner.y) < 10) continue;
+      const lag = (commit * (lo + (hi - lo) * (1 - this.e(o, 'anticipation') / 20))) / hi;
+      o.turn = Math.max(o.turn, this.t + lag);
+    }
   }
 
   private projS(c: Body, x: number, y: number, o: Body) {
@@ -1724,7 +1817,7 @@ export class SpatialMatch {
     // A presser who gets touch-tight to a player dwelling on the ball tries to win it.
     if (this.t - this.gainT < 0.7) return;
     const d: 0 | 1 = c.team === 0 ? 1 : 0;
-    const rate = SPATIAL.challengeRate[this.tactics[d].pressing];
+    const rate = (this.v2 ? SPATIAL.challengeRate2 : SPATIAL.challengeRate)[this.tactics[d].pressing];
     for (const o of this.teamBodies(d)) {
       if (this.isGk(o) && fx(d, o.x) > 16) continue;
       if (o.cooldown > this.t || o.stumble > this.t) continue;
@@ -1733,9 +1826,16 @@ export class SpatialMatch {
       // in: a mistimed tackle there is a penalty. Calmer defenders hold back more.
       const ownBox = inBox(fx(c.team, c.x), fy(c.team, c.y));
       const restraint = ownBox ? 0.25 + 0.5 * (1 - this.e(o, 'decisions') / 20) : 1;
-      if (!this.rng.chance(1 - Math.exp(-rate * this.dm(o).press * restraint * DT))) continue;
+      // Chasing from behind: a defender who has lost the goal side can only
+      // try to nick it, and risks a foul when he does.
+      const chasing = this.v2 && fx(c.team, o.x) < fx(c.team, c.x) - 0.5;
+      if (!this.rng.chance(1 - Math.exp(-rate * this.dm(o).press * restraint * (chasing ? SPATIAL.chaseTackle : 1) * DT))) continue;
       o.cooldown = this.t + 3;
-      const { pBeat, pFoul } = this.takeOnOdds(o, c);
+      let { pBeat, pFoul } = this.takeOnOdds(o, c);
+      if (chasing) {
+        pFoul = Math.min(0.5, pFoul * 2);
+        pBeat = Math.min(1 - pFoul, pBeat + 0.25);
+      }
       const r = this.rng.next();
       // Shielding: a player not running at the defender keeps it more often than he beats him.
       const outcome = r < pFoul ? 'foul' : r < pFoul + (1 - pBeat - pFoul) * 0.7 ? 'tackle' : 'shield';
@@ -1936,22 +2036,36 @@ export class SpatialMatch {
     let wm: number;
     let shift: number;
     if (inPoss) {
-      L = clamp(bx - 30, 15, 56) + ment.line + (tac.line === 'high' ? 4 : tac.line === 'deep' ? -4 : 0);
+      // From spatial-0.13 the line instruction is about defending: with the
+      // ball, how far the team pushes on comes from the mentality alone.
+      L = this.v2 ? clamp(bx - 30, 15, 56) + ment.push : clamp(bx - 30, 15, 56) + ment.line + (tac.line === 'high' ? 4 : tac.line === 'deep' ? -4 : 0);
       scale = 1;
       wm = SPATIAL.widthMul[tac.width];
       shift = 0.22;
     } else {
       // The back line's height comes from the line instruction alone; pressing
       // pushes the midfield and forwards up, which stretches the gap between them.
-      const base = SPATIAL.lineHeight[tac.line] + ment.line;
+      // A back line holds the edge of its box at the deepest: it only drops
+      // further as the ball comes in (bx - 13 below).
+      const base = this.v2 ? Math.max(SPATIAL.lineFloor, SPATIAL.lineHeight2[tac.line] + ment.line) : SPATIAL.lineHeight[tac.line] + ment.line;
       L = clamp(Math.min(base, bx - 13), 7, base);
       if (slot.line !== 'DEF' && tac.pressing === 'high') L += 8 * clamp((bx - 13 - 7) / 30, 0, 1);
-      scale = 0.72;
-      wm = 0.74;
+      // A block that sits off the ball stays tight between and across its
+      // lines; a pressing side stretches as its front players go.
+      scale = this.v2 ? SPATIAL.blockScale[tac.pressing] : 0.72;
+      wm = this.v2 ? SPATIAL.blockWidth[tac.pressing] : 0.74;
       shift = 0.4;
     }
     let x = L + roleOffset(slot) * scale + (inPoss ? dm.depth : dm.defDepth);
     if (!inPoss && tac.pressing === 'low' && slot.line === 'ATT') x = Math.min(x, L + 26);
+    // A side sitting off the ball brings its wide forwards back into the
+    // midfield line, so the block has the numbers to hold out; only the
+    // striker stays up as the outlet.
+    if (this.v2 && !inPoss && slot.line === 'ATT' && slot.role !== 'ST') {
+      const drop = Math.min(1, (tac.pressing === 'low' ? 0.7 : 0) + (tac.mentality === 'defensive' ? 0.5 : 0));
+      const mid = L + 21 * scale + 3;
+      if (drop > 0 && x > mid) x -= drop * (x - mid);
+    }
     // The striker stays up as an outlet when we defend deep, so winning the
     // ball back gives us somewhere to go.
     if (!inPoss && slot.role === 'ST') x = Math.max(x, tac.pressing === 'low' ? 44 : 47);
@@ -2064,7 +2178,9 @@ export class SpatialMatch {
           }
         }
       }
-      if (!b.run && c && b.runCooldown < this.t && rx > 32) {
+      // Runs start once we're out of our third, or straight away when the
+      // other side's line leaves a big space behind it to run into.
+      if (!b.run && c && b.runCooldown < this.t && (rx > 32 || (this.v2 && space > SPATIAL.spaceRun && fx(t, b.x) > off - 25))) {
         const roleW = { ST: 1, LW: 0.8, RW: 0.8, AM: 0.55, CM: 0.2, LB: 0, RB: 0, DM: 0.03, CB: 0, GK: 0 }[role] ?? 0;
         const overlap = (role === 'LB' || role === 'RB') && rx > 50 && Math.sign(fy(t, b.y) - H / 2) === Math.sign(ry - H / 2) && Math.abs(ry - H / 2) > 14;
         const w = overlap ? 0.6 * this.dm(b).overlap : roleW * this.dm(b).runs;
@@ -2173,7 +2289,7 @@ export class SpatialMatch {
     };
     const sorted = [...defs].sort((a, b) => hyp(a.x - ref.x, a.y - ref.y) / this.dm(a).press - hyp(b.x - ref.x, b.y - ref.y) / this.dm(b).press);
     const zoneOk = bxOwn < SPATIAL.press.zone[tac.pressing];
-    const trig = SPATIAL.press.trigger[tac.pressing];
+    const trig = (this.v2 ? SPATIAL.press.trigger2 : SPATIAL.press.trigger)[tac.pressing];
     const pressers = new Set<Body>();
     if (sorted[0] && !this.gkHold) {
       const p1 = sorted[0];
@@ -2452,9 +2568,17 @@ export class SpatialMatch {
       if (d > 0.25) {
         want = b.urgent ? top : Math.min(top * 0.75, d * 1.1 + 0.4);
         if (b === this.owner && this.carry) want = top;
+        // Timing the run onto a ball in the air: arrive as it does, at pace,
+        // rather than get there early and stand waiting for it.
+        const fl = this.flight;
+        if (this.v2 && fl && b.task && (fl.res as { by?: Body }).by === b && (fl.kind === 'long' || fl.kind === 'through')) {
+          const left = fl.t0 + fl.dur - this.t;
+          if (left > 0.1) want = Math.min(top, Math.max(d / left, 2.5));
+        }
         if (this.bs === 'dead') want = Math.min(want, b.urgent ? top : top * 0.5);
       }
       if (b.stumble > this.t) want = Math.min(want, 1.2);
+      if (b.turn > this.t) want = Math.min(want, 1.5);
       if (b === this.owner && this.bs === 'owned' && d > 0.25) {
         // A defender standing in the way blocks the carrier's path.
         for (const o of this.bodies.values()) {

@@ -113,6 +113,8 @@ export interface MatchOptions {
   pauseAt?: number[]; // minutes where the engine stops (e.g. [45])
   /** How players line up for penalties and free kicks: 1 = before spatial-0.12 (old replays), 2 = real setups (default). */
   setPieces?: 1 | 2;
+  /** Tactic trade-offs (spatial-0.13): 1 = before, for replaying older matches; 2 = default. */
+  tactics?: 1 | 2;
 }
 
 export type EventKind =
