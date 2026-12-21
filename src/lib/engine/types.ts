@@ -115,6 +115,8 @@ export interface MatchOptions {
   setPieces?: 1 | 2;
   /** Tactic trade-offs (spatial-0.13): 1 = before, for replaying older matches; 2 = default. */
   tactics?: 1 | 2;
+  /** The ball (spatial-0.14): 1 = outcomes drawn at the kick, for older matches; 2 = physical ball (default). */
+  ball?: 1 | 2;
 }
 
 export type EventKind =
