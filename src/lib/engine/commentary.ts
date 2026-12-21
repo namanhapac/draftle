@@ -4,8 +4,8 @@
 // never mention managers' tactical instructions.
 
 import type { Match as ChainMatch } from './engine.ts';
-import type { SpatialMatch } from './spatial.ts';
-type Match = ChainMatch | SpatialMatch;
+import type { MatchView } from './match-view.ts';
+type Match = ChainMatch | MatchView;
 import type { MatchEvent } from './types.ts';
 import { Rng } from './rng.ts';
 

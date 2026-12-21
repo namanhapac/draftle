@@ -11,40 +11,11 @@ import type { Mentality, TeamSheet } from '../engine/types.ts';
 import { TACTIC_OPTIONS } from './sheet.ts';
 import { versionOpts } from './run.ts';
 
-export type Phase = 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done';
-export type LiveSpeed = 'slow' | 'normal' | 'fast';
-
-/**
- * What a manager changed at half-time. xi is in formation slot order; a change
- * can be just a team talk (talk = a line id from engine/talks.ts) with no xi.
- */
-export interface HalftimeChange {
-  formation?: string;
-  xi?: string[];
-  roles?: string[];
-  mentality?: string;
-  tactics?: Record<string, string>;
-  talk?: string | null;
-}
-export interface HalftimeChanges { home?: HalftimeChange | null; away?: HalftimeChange | null }
-
-export interface LiveRow {
-  fixture_id: string; game_id: string; phase: Phase; home_ready: boolean; away_ready: boolean;
-  seed: number | null; home_sheet: TeamSheet | null; away_sheet: TeamSheet | null;
-  ht_changes: HalftimeChanges; ht_home_ready: boolean; ht_away_ready: boolean;
-  speed: LiveSpeed; anchor_vt: number; anchor_at: string | null; phase_at: string;
-  /** The clock holds at anchor_vt while paused; paused_by is the side that paused (null at kick-off). */
-  paused: boolean; paused_by: 'home' | 'away' | null;
-}
-export const LIVE_COLUMNS =
-  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by';
-
-/** Seconds managers get at half-time before either of them can restart the match. */
-export const HALFTIME_LIMIT = 120;
-/** Real seconds between a manager pressing play at 0' and the kick-off. */
-export const KICKOFF_COUNTDOWN = 3;
-/** Real seconds between a manager pressing play after a pause and the match going again. */
-export const RESUME_COUNTDOWN = 2;
+export {
+  HALFTIME_LIMIT, KICKOFF_COUNTDOWN, LIVE_COLUMNS, RESUME_COUNTDOWN,
+  timedFromHalftime, type HalftimeChange, type HalftimeChanges, type LiveRow, type LiveSpeed, type Phase, type TimedChange,
+} from '../live-shared.ts';
+import { timedFromHalftime, type HalftimeChange, type HalftimeChanges, type TimedChange } from '../live-shared.ts';
 const MENTALITIES: Mentality[] = ['defensive', 'balanced', 'attacking'];
 
 /** The team on the pitch now, in formation slot order (empty slots dropped, e.g. after a red card). */
@@ -105,10 +76,32 @@ export function applyChange(m: SpatialMatch, team: 0 | 1, ch: HalftimeChange): s
  * the half-time changes go in and it runs to the end.
  */
 export function runLive(home: TeamSheet, away: TeamSheet, seed: number, changes: HalftimeChanges | null | undefined, stopAtHalftime = false, version?: string) {
-  const m = new SpatialMatch(structuredClone(home), structuredClone(away), { seed, homeAdvantage: true, autoSubs: true, ...versionOpts(version) }).runToHalftime();
-  if (stopAtHalftime || m.isFinished) return m;
-  if (changes?.home) applyChange(m, 0, changes.home);
-  if (changes?.away) applyChange(m, 1, changes.away);
+  if (stopAtHalftime) return newMatch(home, away, seed, version).runToHalftime();
+  return runMatch(home, away, seed, timedFromHalftime(changes), version);
+}
+
+function newMatch(home: TeamSheet, away: TeamSheet, seed: number, version?: string) {
+  return new SpatialMatch(structuredClone(home), structuredClone(away), { seed, homeAdvantage: true, autoSubs: true, ...versionOpts(version) });
+}
+
+/** When a change goes in, in match seconds (half-time counts as 45 minutes for ordering). */
+const changeOrder = (c: TimedChange) => (c.at === 'ht' ? 45 * 60 : c.at);
+
+/**
+ * Runs a match from its seed with managers' changes at any minute: the match
+ * plays to each change, it goes in at the next stoppage, and the rest is
+ * simulated from there. Everything before a change is the same as without it.
+ * Changes that can't go in (say, no subs left) are skipped.
+ */
+export function runMatch(home: TeamSheet, away: TeamSheet, seed: number, changes: TimedChange[], version?: string) {
+  const m = newMatch(home, away, seed, version);
+  const list = changes.map((c, i) => ({ c, i })).sort((a, b) => changeOrder(a.c) - changeOrder(b.c) || a.i - b.i).map((x) => x.c);
+  for (const c of list) {
+    if (c.at === 'ht') m.runToHalftime();
+    else { m.runUntilTime(c.at); m.runToDeadBall(); }
+    if (m.isFinished) break;
+    applyChange(m, c.side === 'home' ? 0 : 1, c.change);
+  }
   return m.run();
 }
 
@@ -122,62 +115,4 @@ export function resultOf(m: SpatialMatch) {
   };
 }
 
-/** Ratings so far, from what each player has done up to match time vt. */
-export function liveRatings(m: SpatialMatch, vt: number, finalLines?: { id: string; rating: number | null }[]): Map<string, number | null> {
-  const out = new Map<string, number | null>();
-  const end = m.events.find((e) => e.kind === 'fulltime')?.t ?? Infinity;
-  if (vt >= end && finalLines) {
-    for (const l of finalLines) out.set(l.id, l.rating);
-    return out;
-  }
-  const seen = m.events.filter((e) => (e.tEnd ?? e.t ?? 0) <= vt);
-  const score = [0, 0];
-  const goals = new Map<string, number>();
-  const assists = new Map<string, number>();
-  const shots = new Map<string, [number, number]>();
-  const saves = new Map<string, number>();
-  const cards = new Map<string, number>();
-  const conceded = [0, 0];
-  const bump = (mp: Map<string, number>, id: string | undefined, by = 1) => id && mp.set(id, (mp.get(id) ?? 0) + by);
-  for (const e of seen) {
-    if (e.shot) {
-      const s = shots.get(e.players[0]) ?? [0, 0];
-      s[0]++; if (e.shot.onTarget) s[1]++;
-      shots.set(e.players[0], s);
-      if (e.shot.outcome === 'goal') {
-        bump(goals, e.players[0]); bump(assists, e.shot.assist);
-        score[e.team]++; conceded[e.team === 0 ? 1 : 0]++;
-      } else if (e.shot.onTarget) {
-        const keeper = [...m.states.values()].find((s) => s.team !== e.team && s.slot?.role === 'GK');
-        bump(saves, keeper?.id);
-      }
-    }
-    if (e.kind === 'yellow') bump(cards, e.players[0], 0.3);
-    if (e.kind === 'red') bump(cards, e.players[0], 1.2);
-  }
-  // on-pitch spells so far, from sub events
-  const minuteNow = Math.min(90, vt / 60);
-  const subs = seen.filter((e) => e.kind === 'sub');
-  for (const st of m.states.values()) {
-    const started = (m.teams[st.team].startingXI as string[]).includes(st.id);
-    const cameOn = subs.find((e) => e.players[0] === st.id);
-    const wentOff = subs.find((e) => e.subOut === st.id) ?? seen.find((e) => (e.kind === 'red' || e.kind === 'injury') && e.players[0] === st.id);
-    if (!started && !cameOn) { out.set(st.id, null); continue; }
-    const p = m.byId.get(st.id)!;
-    const isGk = p.roles[0] === 'GK';
-    const isDef = ['CB', 'LB', 'RB'].includes(p.roles[0]);
-    const g = goals.get(st.id) ?? 0;
-    const [sh, ot] = shots.get(st.id) ?? [0, 0];
-    let r = 6.3 + g * (isDef ? 1.2 : 1.0) + (assists.get(st.id) ?? 0) * 0.6 + (ot - g) * 0.08 - Math.max(0, sh - ot - 2) * 0.05;
-    r += (saves.get(st.id) ?? 0) * 0.22 - (cards.get(st.id) ?? 0);
-    const share = Math.min(1, minuteNow / 90);
-    if (isGk || isDef) r += conceded[st.team] === 0 ? 0.5 * share : -0.25 * conceded[st.team];
-    r += Math.sign(score[st.team] - score[st.team === 0 ? 1 : 0]) * 0.25 * share;
-    const from = cameOn ? (cameOn.minute ?? 45) : 0;
-    const to = wentOff ? (wentOff.minute ?? 90) : minuteNow;
-    const w = Math.min(1, Math.max(0, to - from) / 60);
-    r = 6.5 + (r - 6.5) * Math.max(0.3, w);
-    out.set(st.id, Math.round(Math.max(3, Math.min(10, r)) * 10) / 10);
-  }
-  return out;
-}
+export { liveRatings } from '../engine/match-view.ts';

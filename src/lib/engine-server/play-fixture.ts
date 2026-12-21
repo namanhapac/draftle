@@ -1,7 +1,8 @@
 import 'server-only';
 import type { createAdminClient } from '@/lib/supabase/admin';
 import { buildSheet, type ClubRow, type FootballerRow } from './sheet.ts';
-import { ENGINE_VERSION, newSeed, simulate } from './run.ts';
+import { ENGINE_VERSION, newSeed, simulateWithMatch } from './run.ts';
+import { storeReplay } from './replay-store.ts';
 import { shootout } from './penalties.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
@@ -44,7 +45,7 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
     const sheets = await loadSheets(admin, fixture);
 
     const seed = newSeed();
-    const result = simulate(sheets[0], sheets[1], seed);
+    const { match: sim, result } = simulateWithMatch(sheets[0], sheets[1], seed);
     const [hs, as] = result.score;
     const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
     const pens = knockout && hs === as ? shootout(sheets[0], sheets[1], seed) : null;
@@ -65,6 +66,8 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
     };
     const { error: insErr } = await admin.from('matches').insert(match);
     if (insErr) throw insErr;
+    // the replay file the match page plays (built from the run we already have)
+    await storeReplay(admin, fixture.game_id, id, { home: sheets[0], away: sheets[1], seed, version: ENGINE_VERSION, changes: [] }, sim);
     await finishFixture(admin, fixture, match);
 
     return { ok: true, match };

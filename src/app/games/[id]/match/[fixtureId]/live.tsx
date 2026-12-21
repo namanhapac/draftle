@@ -3,17 +3,55 @@
 // pre-match ready-up, the half-time team talk and the two line-ups.
 import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { SpatialMatch } from '@/lib/engine/spatial';
-import { SPATIAL } from '@/lib/engine/spatial';
 import type { Pacing, Speed } from '@/lib/engine/pacing';
-import { availableSubs, currentXI, HALFTIME_LIMIT, liveRatings, type HalftimeChange, type LiveRow } from '@/lib/engine-server/live';
+import { liveRatings, unpackReplay, type HalftimeSide, type HalftimeState, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
+import { HALFTIME_LIMIT, type HalftimeChange, type LiveRow } from '@/lib/live-shared';
 import type { MatchEvent } from '@/lib/engine/types';
-import { PHILOSOPHY_LABEL, talkOptions } from '@/lib/engine/talks';
+import { PHILOSOPHY_LABEL } from '@/lib/engine/talks';
 import { Crest, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import type { Look } from '@/lib/kit';
 import type { Club, SquadPlayer } from '../../types';
 import { LineupEditor, MENTALITIES, type LineupValue } from '../../LineupEditor';
+
+// ---------------------------------------------------------------- replay
+
+/** Most substitutions a side can make (maxSubs in the engine's settings). */
+const MAX_SUBS = 5;
+
+/**
+ * Downloads a match's replay file (the server simulates the match; this only
+ * draws it). key changes when the match changes, e.g. at the second half.
+ */
+export function useReplay(fixtureId: string, part: 'first' | 'final', key: string) {
+  const [state, setState] = useState<{ key: string; m: ReplayMatch | null; failed: boolean } | null>(null);
+  useEffect(() => {
+    let gone = false;
+    const id = `${fixtureId}:${part}:${key}`;
+    (async () => {
+      for (let attempt = 0; attempt < 3 && !gone; attempt++) {
+        try {
+          const res = await fetch(`/api/fixtures/${fixtureId}/replay?part=${part}`, { cache: 'no-store' });
+          if (res.status === 410 || res.status === 404 || res.status === 401) break;
+          if (!res.ok) throw new Error(`replay link ${res.status}`);
+          const { url } = await res.json();
+          const file = await fetch(url);
+          if (!file.ok) throw new Error(`replay file ${file.status}`);
+          const m = unpackReplay(new Uint8Array(await file.arrayBuffer()));
+          if (!gone) setState({ key: id, m, failed: false });
+          return;
+        } catch (e) {
+          console.error('loading replay', e);
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        }
+      }
+      if (!gone) setState({ key: id, m: null, failed: true });
+    })();
+    return () => { gone = true; };
+  }, [fixtureId, part, key]);
+  const current = state?.key === `${fixtureId}:${part}:${key}` ? state : null;
+  return { m: current?.m ?? null, failed: current?.failed ?? false };
+}
 
 // ---------------------------------------------------------------- clock
 
@@ -214,13 +252,14 @@ function Face({ kind, size = 20 }: { kind: FaceKind | null; size?: number }) {
 }
 
 /** The half-time team talk card: the manager speaks one of five lines (two in his own voice), the room reacts, then ready up. */
-function TeamTalk({ ht, team, seed, value, onChange, look, ready }: {
-  ht: SpatialMatch; team: 0 | 1; seed: number; value: string | null; onChange: (id: string | null) => void; look: Look | null; ready: React.ReactNode;
+function TeamTalk({ m, side, team, value, onChange, look, ready }: {
+  m: MatchView; side: HalftimeSide; team: 0 | 1; value: string | null; onChange: (id: string | null) => void; look: Look | null; ready: React.ReactNode;
 }) {
-  const ph = ht.teams[team].philosophy;
-  const options = useMemo(() => talkOptions(ph, seed, team), [ph, seed, team]);
-  const fx = value ? ht.talkEffect(team, value) : null;
-  const xi = currentXI(ht, team);
+  const ph = m.teams[team].philosophy;
+  const options = side.talks;
+  const picked = value ? options.find((o) => o.id === value) : null;
+  const fx = picked ? { lift: picked.lift, players: new Map(Object.entries(picked.players)) } : null;
+  const xi = side.xi;
   const [mood, moodColor] = fx ? moodOf(fx.lift) : ['', ''];
   return (
     <div className="panel talk">
@@ -249,7 +288,7 @@ function TeamTalk({ ht, team, seed, value, onChange, look, ready }: {
           {xi.map((id) => (
             <div key={id} className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
               <Face kind={fx ? faceOf(fx.players.get(id) ?? 0) : null} />
-              <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ht.byId.get(id)?.shortName}</span>
+              <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.byId.get(id)?.shortName}</span>
             </div>
           ))}
         </div>
@@ -260,8 +299,8 @@ function TeamTalk({ ht, team, seed, value, onChange, look, ready }: {
 }
 
 /** Half-time: both managers can make subs and change shape and plan, then ready up. */
-export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, talksOn = true, look = null }: {
-  talksOn?: boolean; look?: Look | null; ht: SpatialMatch | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
+export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, err, busy, talksOn = true, look = null }: {
+  talksOn?: boolean; look?: Look | null; m: MatchView; ht: HalftimeState | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
   onReady: (change: HalftimeChange | null) => void; err: string | null; busy: boolean;
 }) {
   const team = mySide === 'away' ? 1 : 0;
@@ -272,31 +311,26 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, 
   const meReady = mySide ? readyOf(team) : false;
 
   // the team at the whistle, as the lineup editor's value
+  const side = ht?.sides[team] ?? null;
   const start = useMemo<LineupValue | null>(() => {
-    if (!ht) return null;
-    const tac = ht.tacticsOf(team);
-    const xi = currentXI(ht, team);
-    return {
-      formation: ht.formationOf(team), xi, roles: xi.map((id) => ht.states.get(id)?.duty ?? ''),
-      mentality: ht.mentalityOf(team), tactics: { pressing: tac.pressing, tempo: tac.tempo, width: tac.width, line: tac.line },
-    };
-  }, [ht, team]);
+    if (!side) return null;
+    return { formation: side.formation, xi: side.xi, roles: side.duties, mentality: side.mentality, tactics: side.tactics };
+  }, [side]);
   const [plan, setPlan] = useState<LineupValue | null>(null);
   const [talk, setTalk] = useState<string | null>(null);
   const cur = plan ?? start;
-  const squad = useMemo<SquadPlayer[]>(() => (ht ? ht.teams[team].players.map((p) => ({
+  const squad = useMemo<SquadPlayer[]>(() => m.teams[team].players.map((p) => ({
     id: p.id, name: p.name, short_name: p.shortName, nation: p.nation, roles: p.roles, attrs: p.attrs, overall: null, kit_number: p.number ?? null,
-  })) : []), [ht, team]);
+  })), [m, team]);
   const locked = useMemo(() => {
-    if (!ht || !start) return [];
-    const free = new Set([...start.xi, ...availableSubs(ht, team)]);
+    if (!side || !start) return [];
+    const free = new Set([...start.xi, ...side.available]);
     return squad.map((p) => p.id).filter((id) => !free.has(id));
-  }, [ht, start, squad, team]);
-  const subsUsed = ht ? ht.events.filter((e) => e.kind === 'sub' && e.team === team).length : 0;
-  const subsLeft = Math.max(0, SPATIAL.maxSubs - subsUsed);
+  }, [side, start, squad]);
+  const subsLeft = Math.max(0, MAX_SUBS - (side?.subsUsed ?? 0));
   const incoming = cur && start ? cur.xi.filter((id) => !start.xi.includes(id)).length : 0;
   const full = start?.xi.length === 11;
-  const withTalk = talksOn && !!ht;
+  const withTalk = talksOn && !!side;
   const readyBtn = (
     <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, talk } : talk ? { talk } : null)}><Icon name="check" /> Ready for the second half</button>
   );
@@ -317,10 +351,10 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, 
       </div>
       {mySide && !meReady && cur ? (
         <div className="pad stack" style={{ gap: 16 }}>
-          {withTalk && <TeamTalk ht={ht!} team={team} seed={Number(live.seed)} value={talk} onChange={setTalk} look={look} ready={readyBtn} />}
+          {withTalk && <TeamTalk m={m} side={side!} team={team} value={talk} onChange={setTalk} look={look} ready={readyBtn} />}
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="muted" style={{ fontSize: 14 }}>{full ? 'Drag a sub onto a player to bring him on. Change shape, roles and game plan for the second half.' : 'Down to ten: you can change the game plan, not the shape.'}</span>
-            <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {SPATIAL.maxSubs}</span>
+            <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {MAX_SUBS}</span>
           </div>
           {full ? (
             <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} />
@@ -350,7 +384,7 @@ export function Halftime({ ht, live, clubs, mySide, offset, onReady, err, busy, 
 // ---------------------------------------------------------------- line-ups
 
 /** Both XIs and benches with ratings so far, goals, cards and subs. */
-export function Lineups({ m, vt, clubs, finalLines }: { m: SpatialMatch; vt: number; clubs: [Club, Club]; finalLines?: { id: string; rating: number | null }[] }) {
+export function Lineups({ m, vt, clubs, finalLines }: { m: MatchView; vt: number; clubs: [Club, Club]; finalLines?: { id: string; rating: number | null }[] }) {
   // ratings move every few match seconds, not every frame
   const bucket = Math.floor(vt / 4);
   const ratings = useMemo(() => liveRatings(m, bucket * 4 + 4, finalLines), [m, bucket, finalLines]);
