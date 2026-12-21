@@ -5,11 +5,12 @@ import { finishFixture, loadSheets, playBotFixtures, type FixtureRef } from '@/l
 import { ENGINE_VERSION, newSeed } from '@/lib/engine-server/run';
 import { shootout } from '@/lib/engine-server/penalties';
 import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
-import { timedFromHalftime } from '@/lib/live-shared';
+import { sideState, simulateReplay, type Simulated } from '@/lib/engine-server/replay';
+import { allChanges, type TimedChange } from '@/lib/live-shared';
 import { SPATIAL } from '@/lib/engine/spatial';
 import { botTalk, type TalkTone } from '@/lib/engine/talks';
 import {
-  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, LIVE_COLUMNS, RESUME_COUNTDOWN, resultOf, runLive,
+  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, LIVE_COLUMNS, RESUME_COUNTDOWN, resultOf, runMatch, runToHalftime,
   type HalftimeChange, type HalftimeChanges, type LiveRow,
 } from '@/lib/engine-server/live';
 
@@ -20,7 +21,12 @@ export const maxDuration = 60;
 // pause, play, change the speed and make half-time changes; any member's screen reports half-time and
 // full-time when its clock gets there. All writes go through here.
 //
-// POST { action: 'ready' | 'unready' | 'play' | 'pause' | 'speed' | 'halftime' | 'ht_ready' | 'finish', ... }
+// Team management: 'manage' holds the match for everyone and returns the
+// manager's team as it will be at the next stoppage; 'change' puts a change in
+// there, re-simulates the rest of the match and plays on; 'cancel' closes it.
+//
+// POST { action: 'ready' | 'unready' | 'play' | 'pause' | 'speed' | 'halftime' | 'ht_ready' | 'finish'
+//        | 'manage' | 'change' | 'cancel', ... }
 
 type Admin = ReturnType<typeof createAdminClient>;
 const err = (error: string, status = 409) => NextResponse.json({ error }, { status });
@@ -113,7 +119,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (!live || (live.phase !== 'first_half' && live.phase !== 'second_half')) return err('The match is not running');
         if (!live.paused) return NextResponse.json({ ok: true });
         const wait = live.phase === 'first_half' && live.anchor_vt === 0 ? KICKOFF_COUNTDOWN : RESUME_COUNTDOWN;
-        await update({ paused: false, paused_by: null, anchor_at: iso(now + wait * 1000) }, { paused: true });
+        await update({ paused: false, paused_by: null, managing: null, anchor_at: iso(now + wait * 1000) }, { paused: true });
         return NextResponse.json({ ok: true });
       }
 
@@ -156,7 +162,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (body.change && !talksOn) delete body.change.talk;
         if (side && body.change !== undefined) {
           if (body.change) {
-            const check = runLive(live.home_sheet!, live.away_sheet!, Number(live.seed), null, true);
+            const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? []);
             const problem = applyChange(check, side === 'home' ? 0 : 1, body.change);
             if (problem) return err(problem, 400);
           }
@@ -171,6 +177,63 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (talksOn) addBotTalks(live, changes, human(home), human(away));
         await startSecondHalf(admin, fixture as FixtureRef, live, changes, now);
         return NextResponse.json({ ok: true, resumed: true });
+      }
+
+      case 'manage':
+      case 'change':
+      case 'cancel': {
+        if (!side) return err('Only the two managers can change their team', 403);
+        if (!live || (live.phase !== 'first_half' && live.phase !== 'second_half')) return err('Team management is open while the match is being played. At half-time, use the team talk.');
+        const startAt = live.anchor_at ? Date.parse(live.anchor_at) : now;
+        // where the match stands: held at the anchor while paused or counting down, else where the screen is
+        const vt = live.paused || now < startAt ? live.anchor_vt : Math.max(live.anchor_vt, Number(body.vt) || 0);
+        const mine = side === 'home' ? 0 : 1;
+
+        if (body.action === 'cancel') {
+          if (live.managing !== side) return NextResponse.json({ ok: true });
+          // the hold was for this manager's changes: play on
+          const resume = live.paused && live.paused_by === side;
+          await update(resume ? { managing: null, paused: false, paused_by: null, anchor_at: iso(now + RESUME_COUNTDOWN * 1000) } : { managing: null });
+          return NextResponse.json({ ok: true });
+        }
+
+        if (body.action === 'manage') {
+          if (!live.paused) await update({ paused: true, paused_by: side, anchor_vt: vt, anchor_at: iso(now), managing: side }, { paused: false });
+          else await update({ managing: side });
+          // the team as it will be when the change goes in (the next stoppage from here)
+          const at = Math.max(vt, ...lastAts(live.changes, live.phase));
+          const m = runMatch(live.home_sheet!, live.away_sheet!, Number(live.seed), allChanges(live.changes, live.ht_changes), undefined, { stopAt: at });
+          if (m.isFinished) return err('The match is over');
+          return NextResponse.json({ ok: true, at, minute: Math.ceil(m.currentMinute), team: sideState(m, mine, Number(live.seed), false) });
+        }
+
+        // 'change'
+        const change = body.change;
+        if (!change || !Array.isArray(change.xi)) return err('Nothing to change', 400);
+        delete change.talk; // team talks are for half-time
+        // hold every screen while the rest of the match is simulated again
+        if (!live.paused) await update({ paused: true, paused_by: side, anchor_vt: vt, anchor_at: iso(now) }, { paused: false });
+        const at = Math.max(vt, ...lastAts(live.changes, live.phase));
+        const half = live.phase === 'first_half' ? 1 : 2;
+        const list: TimedChange[] = [...(live.changes ?? []), { at, half, side, change }];
+        const next = { ...live, changes: list };
+        const input = inputFromLive(next, half === 1 ? 'first' : 'final')!;
+        const results: (string | null)[] = [];
+        const sim = simulateReplay(input, results);
+        // the new change is the last in-play one; in-play changes come first in the list
+        const problem = results[list.length - 1];
+        if (problem !== null && problem !== undefined) return err(problem, 400);
+        if (results.length < list.length) return err('The match is over', 400);
+        await storeReplay(admin, fixture.game_id, id, input, sim);
+        if (half === 2) await storeMatch(admin, fixture as FixtureRef, next, live.ht_changes ?? {}, sim.m);
+        // play on, unless the other manager is holding the match
+        const resume = !live.paused || live.paused_by === side || live.paused_by === null;
+        const ok = await update({
+          changes: list, managing: live.managing === side ? null : live.managing, anchor_vt: at,
+          ...(resume ? { paused: false, paused_by: null, anchor_at: iso(Date.now() + RESUME_COUNTDOWN * 1000) } : { anchor_at: iso(Date.now()) }),
+        }, { phase: live.phase });
+        if (!ok) return err('The match moved on before the change went in');
+        return NextResponse.json({ ok: true, at });
       }
 
       case 'finish': {
@@ -199,7 +262,7 @@ async function teamTalksOn(admin: Admin, gameId: string) {
 
 /** A bot manager gives the in-character talk that suits the score best. */
 function addBotTalks(live: LiveRow, changes: HalftimeChanges, homeHuman: boolean, awayHuman: boolean) {
-  const ht = runLive(live.home_sheet!, live.away_sheet!, Number(live.seed), null, true);
+  const ht = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? []);
   const fit = (tone: TalkTone, diff: number) => SPATIAL.momentum.talk[diff > 0 ? 'ahead' : diff < 0 ? 'behind' : 'level'][tone];
   for (const [side, t, isHuman] of [['home', 0, homeHuman], ['away', 1, awayHuman]] as const) {
     if (isHuman || changes[side]?.talk) continue;
@@ -208,28 +271,38 @@ function addBotTalks(live: LiveRow, changes: HalftimeChanges, homeHuman: boolean
   }
 }
 
-/** Plays out the match with both sides' changes, stores it, and restarts the clock at half-time. */
-async function startSecondHalf(admin: Admin, fixture: FixtureRef, live: LiveRow, changes: HalftimeChanges, now: number) {
+/** Changes made in this half so far: a new one can't go in before them. */
+function lastAts(changes: TimedChange[] | null | undefined, phase: string): number[] {
+  const half = phase === 'first_half' ? 1 : 2;
+  return (changes ?? []).filter((c) => c.at !== 'ht' && (c.half ?? 2) === half).map((c) => c.at as number);
+}
+
+/** Stores the match as it now stands (score, events, ratings), with every change made. */
+async function storeMatch(admin: Admin, fixture: FixtureRef, live: LiveRow, changes: HalftimeChanges, m: Simulated['m']) {
   const seed = Number(live.seed);
-  const m = runLive(live.home_sheet!, live.away_sheet!, seed, changes);
   const res = resultOf(m);
   const [hs, as] = res.score;
   const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
   const pens = knockout && hs === as ? shootout(live.home_sheet!, live.away_sheet!, seed) : null;
-  const htT = m.events.find((e) => e.kind === 'halftime')?.t ?? 0;
   const { error } = await admin.from('matches').upsert({
     fixture_id: fixture.id, game_id: fixture.game_id, seed, engine_version: ENGINE_VERSION,
-    home_sheet: live.home_sheet, away_sheet: live.away_sheet, ht_changes: changes,
+    home_sheet: live.home_sheet, away_sheet: live.away_sheet, ht_changes: changes, changes: live.changes ?? [],
     home_score: hs, away_score: as, home_pens: pens?.score[0] ?? null, away_pens: pens?.score[1] ?? null,
     events: res.events, stats: pens ? { ...res.stats, shootout: pens.kicks } : res.stats, player_lines: res.playerLines,
   });
   if (error) throw error;
+}
+
+/** Plays out the match with both sides' changes, stores it, and restarts the clock at half-time. */
+async function startSecondHalf(admin: Admin, fixture: FixtureRef, live: LiveRow, changes: HalftimeChanges, now: number) {
+  const input = inputFromLive({ ...live, ht_changes: changes, phase: 'second_half' }, 'final')!;
+  const sim = simulateReplay(input);
+  const htT = sim.m.events.find((e) => e.kind === 'halftime')?.t ?? 0;
+  await storeMatch(admin, fixture, live, changes, sim.m);
   // the second half's replay (the whole match with the changes), from this run
-  await storeReplay(admin, fixture.game_id, fixture.id, {
-    home: live.home_sheet!, away: live.away_sheet!, seed, version: ENGINE_VERSION, changes: timedFromHalftime(changes),
-  }, m);
+  await storeReplay(admin, fixture.game_id, fixture.id, input, sim);
   await admin.from('live_matches').update({
-    phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null,
+    phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null, managing: null,
     phase_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(),
   }).eq('fixture_id', fixture.id).eq('phase', 'halftime');
 }

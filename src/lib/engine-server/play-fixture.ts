@@ -67,7 +67,7 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
     const { error: insErr } = await admin.from('matches').insert(match);
     if (insErr) throw insErr;
     // the replay file the match page plays (built from the run we already have)
-    await storeReplay(admin, fixture.game_id, id, { home: sheets[0], away: sheets[1], seed, version: ENGINE_VERSION, changes: [] }, sim);
+    await storeReplay(admin, fixture.game_id, id, { home: sheets[0], away: sheets[1], seed, version: ENGINE_VERSION, changes: [] }, { m: sim, ht: null });
     await finishFixture(admin, fixture, match);
 
     return { ok: true, match };

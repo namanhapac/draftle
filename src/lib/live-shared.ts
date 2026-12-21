@@ -26,9 +26,13 @@ export interface LiveRow {
   speed: LiveSpeed; anchor_vt: number; anchor_at: string | null; phase_at: string;
   /** The clock holds at anchor_vt while paused; paused_by is the side that paused (null at kick-off). */
   paused: boolean; paused_by: 'home' | 'away' | null;
+  /** Changes made during play from the team management button (half-time ones are in ht_changes). */
+  changes: TimedChange[];
+  /** The manager who has team management open (the match is held while they decide). */
+  managing: 'home' | 'away' | null;
 }
 export const LIVE_COLUMNS =
-  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by';
+  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by, changes, managing';
 
 /** Seconds managers get at half-time before either of them can restart the match. */
 export const HALFTIME_LIMIT = 120;
@@ -43,7 +47,11 @@ export const RESUME_COUNTDOWN = 2;
  * stoppage from then, so a change can be made at any minute and the rest of
  * the match re-simulated from there.
  */
-export interface TimedChange { at: number | 'ht'; side: 'home' | 'away'; change: HalftimeChange }
+export interface TimedChange {
+  at: number | 'ht'; side: 'home' | 'away'; change: HalftimeChange;
+  /** Which half a change made during play belongs to (a first-half change in stoppage time can be past 45:00). */
+  half?: 1 | 2;
+}
 
 /** Half-time changes as timed changes (home first, as they have always gone in). */
 export function timedFromHalftime(c: HalftimeChanges | null | undefined): TimedChange[] {
@@ -51,4 +59,9 @@ export function timedFromHalftime(c: HalftimeChanges | null | undefined): TimedC
   if (c?.home) out.push({ at: 'ht', side: 'home', change: c.home });
   if (c?.away) out.push({ at: 'ht', side: 'away', change: c.away });
   return out;
+}
+
+/** Every change of a match, in-play and half-time, as one list for the engine. */
+export function allChanges(inPlay: TimedChange[] | null | undefined, ht: HalftimeChanges | null | undefined): TimedChange[] {
+  return [...(inPlay ?? []), ...timedFromHalftime(ht)];
 }

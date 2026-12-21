@@ -29,7 +29,7 @@ export async function GET(req: Request, ctx: RouteContext<'/api/fixtures/[id]/re
   const admin = createAdminClient();
   const { data: fixture } = await admin.from('fixtures').select('id, game_id').eq('id', id).maybeSingle();
   if (!fixture) return NextResponse.json({ error: 'Match not found' }, { status: 404 });
-  const { data: match } = await admin.from('matches').select('seed, engine_version, home_sheet, away_sheet, ht_changes').eq('fixture_id', id).maybeSingle();
+  const { data: match } = await admin.from('matches').select('seed, engine_version, home_sheet, away_sheet, ht_changes, changes').eq('fixture_id', id).maybeSingle();
   let input = null;
   if (match) input = inputFromMatch(match, part);
   else {

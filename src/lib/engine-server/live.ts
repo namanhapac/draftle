@@ -84,8 +84,26 @@ function newMatch(home: TeamSheet, away: TeamSheet, seed: number, version?: stri
   return new SpatialMatch(structuredClone(home), structuredClone(away), { seed, homeAdvantage: true, autoSubs: true, ...versionOpts(version) });
 }
 
-/** When a change goes in, in match seconds (half-time counts as 45 minutes for ordering). */
-const changeOrder = (c: TimedChange) => (c.at === 'ht' ? 45 * 60 : c.at);
+/**
+ * Order of changes: first-half ones by time, then half-time, then second-half
+ * ones by time. A change without a half (older data) is placed by its time.
+ */
+function changeOrder(c: TimedChange): [number, number] {
+  if (c.at === 'ht') return [1, 0];
+  const half = c.half ?? (c.at < 45 * 60 ? 1 : 2);
+  return [half === 1 ? 0 : 2, c.at];
+}
+
+export interface RunHooks {
+  /** Called once with the match stopped at the half-time whistle, before half-time changes go in. */
+  onHalftime?: (m: SpatialMatch) => void;
+  /** Filled with each change's outcome, by its index in the list given: null when it went in, else why not. */
+  results?: (string | null)[];
+  /** Stop at the first stoppage at or after this match time (and its changes up to then), instead of playing on. */
+  stopAt?: number;
+  /** Stop at the half-time whistle (pass first-half changes only). */
+  untilHalftime?: boolean;
+}
 
 /**
  * Runs a match from its seed with managers' changes at any minute: the match
@@ -93,16 +111,34 @@ const changeOrder = (c: TimedChange) => (c.at === 'ht' ? 45 * 60 : c.at);
  * simulated from there. Everything before a change is the same as without it.
  * Changes that can't go in (say, no subs left) are skipped.
  */
-export function runMatch(home: TeamSheet, away: TeamSheet, seed: number, changes: TimedChange[], version?: string) {
+export function runMatch(home: TeamSheet, away: TeamSheet, seed: number, changes: TimedChange[], version?: string, hooks: RunHooks = {}) {
   const m = newMatch(home, away, seed, version);
-  const list = changes.map((c, i) => ({ c, i })).sort((a, b) => changeOrder(a.c) - changeOrder(b.c) || a.i - b.i).map((x) => x.c);
-  for (const c of list) {
+  const list = changes.map((c, i) => ({ c, i, k: changeOrder(c) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i);
+  let htSeen = false;
+  const halftime = () => {
+    if (htSeen || !hooks.onHalftime) return;
+    htSeen = true;
+    m.runToHalftime();
+    hooks.onHalftime(m);
+  };
+  for (const { c, i, k } of list) {
+    if (hooks.stopAt != null && k[0] !== 1 && (c.at as number) > hooks.stopAt) break;
+    if (k[0] >= 1) halftime();
     if (c.at === 'ht') m.runToHalftime();
     else { m.runUntilTime(c.at); m.runToDeadBall(); }
-    if (m.isFinished) break;
-    applyChange(m, c.side === 'home' ? 0 : 1, c.change);
+    if (m.isFinished) { if (hooks.results) hooks.results[i] = 'The match is over'; continue; }
+    const problem = applyChange(m, c.side === 'home' ? 0 : 1, c.change);
+    if (hooks.results) hooks.results[i] = problem;
   }
+  if (hooks.stopAt != null) { m.runUntilTime(hooks.stopAt); m.runToDeadBall(); return m; }
+  if (hooks.untilHalftime) return m.runToHalftime();
+  halftime();
   return m.run();
+}
+
+/** The match stopped at the half-time whistle with the first-half changes in (half-time ones not yet). */
+export function runToHalftime(home: TeamSheet, away: TeamSheet, seed: number, changes: TimedChange[], version?: string) {
+  return runMatch(home, away, seed, changes.filter((c) => changeOrder(c)[0] === 0), version, { untilHalftime: true });
 }
 
 export function resultOf(m: SpatialMatch) {
