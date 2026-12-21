@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/server';
 import { finishFixture, loadSheets, playBotFixtures, type FixtureRef } from '@/lib/engine-server/play-fixture';
 import { ENGINE_VERSION, newSeed } from '@/lib/engine-server/run';
 import { shootout } from '@/lib/engine-server/penalties';
+import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
+import { timedFromHalftime } from '@/lib/live-shared';
 import { SPATIAL } from '@/lib/engine/spatial';
 import { botTalk, type TalkTone } from '@/lib/engine/talks';
 import {
@@ -95,8 +97,11 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const { data: claimed } = await admin.from('fixtures').update({ status: 'playing' }).eq('id', id).eq('status', 'scheduled').select('id').maybeSingle();
         if (!claimed) return NextResponse.json({ ok: true });
         const sheets = await loadSheets(admin, fixture);
+        const seed = newSeed();
+        // the first half's replay is stored before any screen asks for it
+        await storeReplay(admin, fixture.game_id, id, inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half' }, 'first')!);
         await update({
-          phase: 'first_half', seed: newSeed(), home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
+          phase: 'first_half', seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
           ht_home_ready: false, ht_away_ready: false, speed: 'normal', anchor_vt: 0,
           anchor_at: iso(now), phase_at: iso(now), paused: true, paused_by: null,
         }, { phase: 'pregame' });
@@ -219,6 +224,10 @@ async function startSecondHalf(admin: Admin, fixture: FixtureRef, live: LiveRow,
     events: res.events, stats: pens ? { ...res.stats, shootout: pens.kicks } : res.stats, player_lines: res.playerLines,
   });
   if (error) throw error;
+  // the second half's replay (the whole match with the changes), from this run
+  await storeReplay(admin, fixture.game_id, fixture.id, {
+    home: live.home_sheet!, away: live.away_sheet!, seed, version: ENGINE_VERSION, changes: timedFromHalftime(changes),
+  }, m);
   await admin.from('live_matches').update({
     phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null,
     phase_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(),

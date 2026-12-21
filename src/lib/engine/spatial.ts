@@ -378,6 +378,24 @@ export class SpatialMatch {
   get pastHalftime() {
     return this.half === 2;
   }
+  /** True while play is stopped (a restart is being set up): substitutions go in then. */
+  get ballDead() {
+    return this.bs === 'dead';
+  }
+  /** Simulate on to the next stoppage (or the end). */
+  runToDeadBall(): this {
+    while (!this.finished && this.bs !== 'dead') this.tick();
+    return this;
+  }
+  /** Which side a player belongs to. */
+  teamOf(id: string): 0 | 1 {
+    return this.states.get(id)!.team;
+  }
+  /** The side's goalkeeper on the pitch now, if any. */
+  keeperOf(team: 0 | 1): string | null {
+    for (const st of this.states.values()) if (st.team === team && st.slot?.role === 'GK') return st.id;
+    return null;
+  }
 
   mentalityOf(team: 0 | 1): Mentality {
     return this.tactics[team].mentality;

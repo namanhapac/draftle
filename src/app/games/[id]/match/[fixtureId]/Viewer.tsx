@@ -2,23 +2,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { type SpatialMatch, FRAME_HEAD } from '@/lib/engine/spatial';
+import { FRAME_HEAD, type MatchView } from '@/lib/engine/match-view';
 import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { flightAt, flightPos, hasTrail } from '@/lib/engine/flight';
 import { buildPacing, HALFTIME_HOLD, MATCH_MINUTES, setPieceMoments, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
-import { LIVE_COLUMNS, runLive, type HalftimeChanges, type LiveRow } from '@/lib/engine-server/live';
+import { LIVE_COLUMNS, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { Result } from './Result';
-import { Halftime, Lineups, makeTimeline, Pregame, useLiveVt, useServerOffset, useWatchers, Watchers, type Watcher } from './live';
-import { ENGINE_VERSION, replayable as canReplay } from '@/lib/engine-server/run';
+import { Halftime, Lineups, makeTimeline, Pregame, useLiveVt, useReplay, useServerOffset, useWatchers, Watchers, type Watcher } from './live';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
 import { Loader, Crest, Icon, Wordmark } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, type Club, type Fixture } from '../../types';
 
-// Match viewer. Matches are simulated on the server and stored as seed +
-// team sheets; the engine is deterministic, so the browser re-runs it from
-// those to draw every frame, then plays it back with live text and stats.
+// Match viewer. Matches are simulated once on the server, which stores a
+// compact replay (events, ball flights, every frame of positions). The browser
+// downloads that and only draws it, with live text and stats; it never runs
+// the engine, so old phones and laptops open a match quickly.
 
 export interface MatchRow {
   seed: number; engine_version: string; home_sheet: TeamSheet; away_sheet: TeamSheet;
@@ -178,21 +178,13 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   return <>{appbar}<Replay row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done'} watchers={watchers} onContinue={isDemo ? undefined : () => { setShowResult(true); window.scrollTo(0, 0); }} /></>;
 }
 
-/** A played match, rebuilt from its seed, sheets and half-time changes. */
+/** A played match, from its stored replay. */
 function Replay({ row, clubs, fixture, atEnd, watchers, onContinue }: { row: MatchRow; clubs: [Club, Club]; fixture: Fixture; atEnd: boolean; watchers: Watcher[]; onContinue?: () => void }) {
-  const [m, setM] = useState<SpatialMatch | null>(null);
-  const [replayable, setReplayable] = useState(true);
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (!canReplay(row.engine_version, [row.home_sheet.formation, row.away_sheet.formation])) return setReplayable(false);
-      const sim = runLive(row.home_sheet, row.away_sheet, Number(row.seed), row.ht_changes, false, row.engine_version);
-      if (sim.score[0] !== row.home_score || sim.score[1] !== row.away_score) return setReplayable(false);
-      setM(sim);
-    }, 30);
-    return () => clearTimeout(t);
-  }, [row]);
-  if (replayable && !m) return <Loader label="Loading match" />;
-  return <Playback key={m ? 'sim' : 'none'} m={m} row={row} clubs={clubs} fixture={fixture} startAtEnd={atEnd} watchers={watchers} onContinue={onContinue} />;
+  const { m, failed } = useReplay(fixture.id, 'final', `${row.seed}:${JSON.stringify(row.ht_changes ?? {})}`);
+  // a replay that doesn't match the stored result (never expected) shows the result only
+  const usable = m && m.score[0] === row.home_score && m.score[1] === row.away_score ? m : null;
+  if (!m && !failed) return <Loader label="Loading match" />;
+  return <Playback key={usable ? 'sim' : 'none'} m={usable} row={row} clubs={clubs} fixture={fixture} startAtEnd={atEnd} watchers={watchers} onContinue={onContinue} />;
 }
 
 /** The match as it happens: same moment on every screen. */
@@ -202,26 +194,16 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
 }) {
   const second = live.phase === 'second_half';
   const changesKey = second ? JSON.stringify(live.ht_changes ?? {}) : '';
-  const [sims, setSims] = useState<{ key: string; m: SpatialMatch; ht: SpatialMatch | null } | null>(null);
-  const key = `${live.seed}:${second}:${changesKey}:${live.phase === 'halftime'}`;
-  useEffect(() => {
-    const t = setTimeout(() => {
-      // first half: the match as if nobody changes anything (it paces the half); second half: with the changes
-      const m = runLive(live.home_sheet!, live.away_sheet!, Number(live.seed), second ? JSON.parse(changesKey) : null);
-      const ht = live.phase === 'halftime' ? runLive(live.home_sheet!, live.away_sheet!, Number(live.seed), null, true) : null;
-      setSims({ key, m, ht });
-    }, 20);
-    return () => clearTimeout(t);
-    // key covers every input
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  const m = sims?.m ?? null;
+  // first half and half-time: the match as if nobody changes anything (it paces the half), with the
+  // half-time state; second half: the match with the changes. The server simulates both.
+  const { m: sim } = useReplay(live.fixture_id, second ? 'final' : 'first', `${live.seed}:${second}:${changesKey}`);
+  const m = sim;
   const frames = useMemo(() => m?.frames ?? [], [m]);
   const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces) : null), [m, frames]);
   const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing) : null), [frames, pacing]);
   const htT = m?.events.find((e) => e.kind === 'halftime')?.t ?? 0;
   const lastT = frames.length ? frames[frames.length - 1][0] : 0;
-  const { vt, countdown } = useLiveVt(sims ? live : null, timeline, htT, lastT, offset);
+  const { vt, countdown } = useLiveVt(m ? live : null, timeline, htT, lastT, offset);
 
   // the first screen to reach the whistle tells the server
   const told = useRef('');
@@ -239,9 +221,9 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
     }
   }, [m, vt, htT, lastT, live.phase, live.fixture_id, act]);
 
-  if (!m || !sims || sims.key !== key) return <Loader label="Loading match" />;
+  if (!m) return <Loader label="Loading match" />;
   const row: MatchRow = {
-    seed: Number(live.seed), engine_version: ENGINE_VERSION, home_sheet: live.home_sheet!, away_sheet: live.away_sheet!,
+    seed: Number(live.seed), engine_version: m.engine, home_sheet: live.home_sheet!, away_sheet: live.away_sheet!,
     home_score: 0, away_score: 0, home_pens: null, away_pens: null, stats: [{}, {}] as unknown as MatchRow['stats'], player_lines: [],
   };
   return (
@@ -254,7 +236,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
         onPlay: mySide ? () => act('play', {}, true) : undefined,
         onPause: mySide ? () => act('pause', { vt }, true) : undefined,
         panel: live.phase === 'halftime'
-          ? <Halftime ht={sims.ht} live={live} talksOn={talksOn} look={look} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
+          ? <Halftime m={m} ht={m.ht} live={live} talksOn={talksOn} look={look} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
           : null,
       }} />
   );
@@ -272,7 +254,7 @@ export interface LiveControl {
 }
 
 export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, onContinue }: {
-  m: SpatialMatch | null; row: MatchRow; clubs: [Club, Club]; fixture: Fixture; startAtEnd?: boolean; watchers: Watcher[]; live?: LiveControl; onContinue?: () => void;
+  m: MatchView | null; row: MatchRow; clubs: [Club, Club]; fixture: Fixture; startAtEnd?: boolean; watchers: Watcher[]; live?: LiveControl; onContinue?: () => void;
 }) {
   const [home, away] = clubs;
   const awayColour = hexDist(home.primary_color, away.primary_color) < 120 ? away.secondary_color : away.primary_color;
@@ -612,7 +594,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
 }
 
 /** Shown over the pitch while a set piece is on: what it is, for whom, and any card that came with it. */
-function SetPieceBanner({ m, sm, vt, clubs }: { m: SpatialMatch; sm: SetPieceMoment; vt: number; clubs: [Club, Club] }) {
+function SetPieceBanner({ m, sm, vt, clubs }: { m: MatchView; sm: SetPieceMoment; vt: number; clubs: [Club, Club] }) {
   const club = clubs[sm.sp.team];
   const booked = sm.card ? m.byId.get(sm.card.players[0])?.shortName : null;
   const red = sm.card && (sm.card.kind === 'red' || sm.card.importance >= 3);
@@ -632,7 +614,7 @@ function SetPieceBanner({ m, sm, vt, clubs }: { m: SpatialMatch; sm: SetPieceMom
 }
 
 /** The goal whose net is still rippling at vt, if any (1.6 match seconds after it goes in). */
-function lastGoalNet(m: SpatialMatch, vt: number): { t: number; side: 1 | -1; y: number } | null {
+function lastGoalNet(m: MatchView, vt: number): { t: number; side: 1 | -1; y: number } | null {
   for (let i = m.flights.length - 1; i >= 0; i--) {
     const f = m.flights[i];
     if (f.t0 > vt) continue;
@@ -643,7 +625,7 @@ function lastGoalNet(m: SpatialMatch, vt: number): { t: number; side: 1 | -1; y:
   return null;
 }
 
-function Pitch({ m, vt, fi, colours, moment }: { m: SpatialMatch; vt: number; fi: number; colours: string[]; moment?: SetPieceMoment | null }) {
+function Pitch({ m, vt, fi, colours, moment }: { m: MatchView; vt: number; fi: number; colours: string[]; moment?: SetPieceMoment | null }) {
   const F = m.frames;
   const a = F[fi], b = F[Math.min(F.length - 1, fi + 1)];
   const k = b[0] > a[0] ? Math.max(0, Math.min(1, (vt - a[0]) / (b[0] - a[0]))) : 0;
@@ -695,7 +677,7 @@ function Pitch({ m, vt, fi, colours, moment }: { m: SpatialMatch; vt: number; fi
         if (Number.isNaN(x1)) { x1 = x0; y1 = y0; }
         const x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k;
         const p = m.byId.get(id)!;
-        const team = m.states.get(id)!.team;
+        const team = m.teamOf(id);
         const gk = p.roles[0] === 'GK';
         return (
           <g key={id} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)})`}>
