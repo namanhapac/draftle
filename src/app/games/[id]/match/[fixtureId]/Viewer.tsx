@@ -334,7 +334,9 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     if (!playing || !pacing) return;
     let raf = 0, last = performance.now();
     const step = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
+      // Keep to the clock when the device draws slowly (old phones, a hidden or
+      // throttled tab): a 0.1 s cap made a 1 fps screen play 10 times too slow.
+      const dt = Math.min(0.5, (now - last) / 1000);
       last = now;
       const t = vtRef.current;
       if (holdRef.current > 0) {

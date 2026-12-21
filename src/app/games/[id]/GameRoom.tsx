@@ -166,16 +166,23 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     load();
     (async () => {
       // The API returns at most 1000 rows per request, so page through the pool.
+      // The first three pages (the whole pool today) are asked for at once.
+      const page = (from: number) => supabase
+        .from('footballers')
+        .select('id, name, short_name, nation, roles, price_m, club, overall, position, form, season_stats, attrs')
+        .order('price_m', { ascending: false })
+        .order('id')
+        .range(from, from + 999)
+        .then(({ data }) => (data ?? []) as Footballer[]);
       const all: Footballer[] = [];
-      for (let from = 0; ; from += 1000) {
-        const { data } = await supabase
-          .from('footballers')
-          .select('id, name, short_name, nation, roles, price_m, club, overall, position, form, season_stats, attrs')
-          .order('price_m', { ascending: false })
-          .order('id')
-          .range(from, from + 999);
-        all.push(...(data ?? []));
-        if (!data || data.length < 1000) break;
+      const first = await Promise.all([0, 1000, 2000].map(page));
+      for (const d of first) all.push(...d);
+      if (first[2].length === 1000) {
+        for (let from = 3000; ; from += 1000) {
+          const d = await page(from);
+          all.push(...d);
+          if (d.length < 1000) break;
+        }
       }
       setPool(all);
     })();

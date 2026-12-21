@@ -84,8 +84,11 @@ export function DraftRail({ game, clubs, picks, byId, managers, userId }: {
   const drafting = game.status === 'drafting';
   const onClock = drafting ? order.find((c) => c.draft_position === snake(game.pick_no, n)) : undefined;
   const rawSecs = useClock(drafting ? game.pick_deadline : null);
-  // During the start countdown the deadline is further out than one pick: show a full clock.
-  const secs = rawSecs === null ? null : Math.min(rawSecs, game.pick_seconds);
+  const startsIn = useClock(drafting ? game.draft_starts_at ?? null : null);
+  // During the start countdown the first pick's clock has not started: hold it at
+  // the time it will start from (the deadline minus the countdown still to run).
+  const secs = rawSecs === null ? null
+    : Math.max(0, Math.min(game.pick_seconds, startsIn ? rawSecs - startsIn : rawSecs));
   const lastBy = new Map<string, Pick>();
   for (const p of picks) { const cur = lastBy.get(p.club_id); if (!cur || p.pick_no > cur.pick_no) lastBy.set(p.club_id, p); }
   const count = (id: string) => picks.filter((p) => p.club_id === id).length;

@@ -41,9 +41,15 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club
     if (!error) { setDirty(false); onSaved(); }
     return !error;
   }
+  // Readying can take a few seconds (against a bot the first half is simulated
+  // before the call returns), so the button says so instead of looking idle.
+  const [readying, setReadying] = useState(false);
   async function saveAndReady() {
-    if (dirty && !(await save())) return;
-    await ready?.go();
+    setReadying(true);
+    try {
+      if (dirty && !(await save())) return;
+      await ready?.go();
+    } finally { setReadying(false); }
   }
 
   return (
@@ -60,14 +66,14 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club
             {msg && <span className="err">{msg}</span>}
             {ready ? (
               <>
-                <button className={dirty ? 'btn large' : 'btn large'} disabled={!dirty || saving} onClick={save}>
+                <button className={dirty ? 'btn large' : 'btn large'} disabled={!dirty || saving || readying} onClick={save}>
                   <Icon name="check" /> {dirty ? 'Save lineup' : 'Lineup saved'}
                 </button>
                 {ready.state === 'waiting' ? (
                   <button className="btn dark large" onClick={ready.open}><Icon name="clock" /> Ready · waiting</button>
                 ) : (
-                  <button className="btn primary large" disabled={saving || ready.state === 'blocked' || value.xi.length !== 11} onClick={saveAndReady}>
-                    <Icon name="ball" /> {dirty ? 'Save lineup and ready' : 'Ready up'}
+                  <button className="btn primary large" disabled={saving || readying || ready.state === 'blocked' || value.xi.length !== 11} onClick={saveAndReady}>
+                    <Icon name="ball" /> {readying ? 'Getting ready…' : dirty ? 'Save lineup and ready' : 'Ready up'}
                   </button>
                 )}
               </>

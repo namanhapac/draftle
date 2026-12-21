@@ -96,6 +96,8 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   const tagOf = (c: Club) => (c.is_bot ? `Bot · ${game.bot_level ?? 'normal'}` : c.owner_id === game.host_id ? 'Host' : null);
   const tL = tapeFor(L, picks, byId), tR = tapeFor(R, picks, byId);
   const valueMax = Math.max(tL.value, tR.value, 1) * 1.1;
+  // Ratings come from the player pool, which loads a moment after the page: show "…" until then, not "–".
+  const tapeLoading = picks.length > 0 && byId.size === 0;
   const tape: [string, number, number, (v: number) => number, (v: number) => string][] = [
     ['Team OVR', tL.ovr, tR.ovr, (v) => (v - 40) / 60, String],
     ['Attack', tL.att, tR.att, (v) => (v - 40) / 60, String],
@@ -182,11 +184,11 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
           </div>
           {tape.map(([k, l, r, scale, fmt]) => (
             <div key={k} className="ko-tape-row">
-              <span className="px" style={{ textAlign: 'right', color: l >= r ? 'var(--card)' : 'var(--muted)' }}>{l ? fmt(l) : '–'}</span>
+              <span className="px" style={{ textAlign: 'right', color: l >= r ? 'var(--card)' : 'var(--muted)' }}>{l ? fmt(l) : tapeLoading ? '…' : '–'}</span>
               <span className="ko-bar"><i style={{ right: 0, width: pct(scale(l)), background: 'var(--red)' }} /></span>
               <span className="lbl" style={{ color: 'var(--card)', textAlign: 'center' }}>{k}</span>
               <span className="ko-bar"><i style={{ left: 0, width: pct(scale(r)), background: '#4F78B8' }} /></span>
-              <span className="px" style={{ color: r >= l ? 'var(--card)' : 'var(--muted)' }}>{r ? fmt(r) : '–'}</span>
+              <span className="px" style={{ color: r >= l ? 'var(--card)' : 'var(--muted)' }}>{r ? fmt(r) : tapeLoading ? '…' : '–'}</span>
             </div>
           ))}
         </div>
@@ -207,11 +209,11 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
             ) : !up ? (
               <button className="btn ko-cta" disabled><Icon name="clock" size={16} /> {stageLabel(f)}</button>
             ) : meReady ? (
-              <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="clock" size={16} /> Waiting for {them?.name}</Link>
+              <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="clock" size={16} /> {them?.is_bot ? 'Starting the match…' : `Waiting for ${them?.name}`}</Link>
             ) : !lineupSet ? (
               <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
             ) : (
-              <button className={blocked ? 'btn ko-cta' : 'btn primary ko-cta'} aria-disabled={blocked || undefined} onClick={blocked ? () => setShowLive(true) : ready} disabled={busy}><Icon name="ball" size={16} /> Ready up</button>
+              <button className={blocked ? 'btn ko-cta' : 'btn primary ko-cta'} aria-disabled={blocked || undefined} onClick={blocked ? () => setShowLive(true) : ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
             )}
             {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
           </>
