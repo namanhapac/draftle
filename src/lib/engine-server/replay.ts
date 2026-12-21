@@ -10,7 +10,7 @@ import type { TimedChange } from '../live-shared.ts';
 import { availableSubs, currentXI, runLive, runMatch } from './live.ts';
 
 /** Bump when the replay file changes shape, so stored files are rebuilt. */
-export const REPLAY_FORMAT = 1;
+export const REPLAY_FORMAT = 2;
 
 export interface ReplayInput {
   home: TeamSheet;
@@ -60,6 +60,8 @@ export function replayFile(m: SpatialMatch, version: string, ht: HalftimeState |
     score: [m.score[0], m.score[1]],
     formations: [m.formationOf(0), m.formationOf(1)],
     keepers: [m.keeperOf(0), m.keeperOf(1)],
+    slotLog: m.slotLog,
+    formationLog: m.formationLog,
     ht,
   }, m.frames, m.frameStride, (b) => new Uint8Array(gzipSync(b, { level: 6 })));
 }

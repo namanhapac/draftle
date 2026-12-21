@@ -5,7 +5,11 @@ import { snake, tableFor, type Club as RoomClub, type Fixture as RoomFixture } f
 export interface HGame { id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished'; lobby_code: string; max_players: number; squad_size: number; pick_no: number; pick_deadline: string | null; created_at: string; started_at: string | null }
 export interface HClub { id: string; game_id: string; name: string; short_code: string; owner_id: string | null; is_bot: boolean; manager_name: string | null; manager_look: unknown; draft_position: number | null; primary_color: string; secondary_color: string; club_look?: unknown; formation: string; mentality: string; tactics: Record<string, string> | null; created_at: string }
 export interface HFixture { id: string; game_id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null; stage: 'league' | 'group' | 'semi' | 'final'; group_label: string | null; home_pens: number | null; away_pens: number | null; winner_club_id: string | null; played_at: string | null }
-export interface HMatch { fixture_id: string; stats: { possession: number; xg: number }[] }
+/** A played match: team stats, and the shape and plan each side kicked off with (from the stored team sheets). */
+export interface HMatch {
+  fixture_id: string; stats: { possession: number; xg: number }[];
+  hf?: string | null; af?: string | null; hm?: string | null; am?: string | null; ht?: Record<string, string> | null; at?: Record<string, string> | null;
+}
 export interface HProfile { id: string; display_name: string; manager_look: unknown }
 
 export interface Mgr { name: string; look: Look | null; me: boolean; bot: boolean; onClock?: boolean }
@@ -47,12 +51,14 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
     ? { name: c.manager_name ?? 'Bot', look: asLook(c.manager_look), me: false, bot: true }
     : { name: c.owner_id === userId ? 'You' : shortName(prof.get(c.owner_id)?.display_name ?? 'Manager'), look: asLook(prof.get(c.owner_id)?.manager_look), me: c.owner_id === userId, bot: false };
   const statsBy = new Map(matches.map((m) => [m.fixture_id, m.stats]));
+  const matchBy = new Map(matches.map((m) => [m.fixture_id, m]));
 
   const rows: Row[] = [];
   let upNext: (UpNext & { rank: number }) | null = null;
   const offer = (u: UpNext, rank: number) => { if (!upNext || rank < upNext.rank) upNext = { ...u, rank }; };
   let played = 0, won = 0;
   const poss: number[] = [], xg: number[] = [], xga: number[] = [];
+  const shapes: string[] = [], plans: string[] = [];
   const trophies: { game: string }[] = [];
 
   for (const me of mine) {
@@ -70,6 +76,12 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
       const home = f.home_club_id === me.id;
       const gf = (home ? f.home_score : f.away_score) ?? 0, ga = (home ? f.away_score : f.home_score) ?? 0;
       if (gf > ga || f.winner_club_id === me.id) won++;
+      const mt = matchBy.get(f.id);
+      const shape = home ? mt?.hf : mt?.af;
+      if (shape) {
+        shapes.push(shape);
+        plans.push(tacticName({ mentality: (home ? mt?.hm : mt?.am) ?? 'balanced', tactics: (home ? mt?.ht : mt?.at) ?? null }));
+      }
       const s = statsBy.get(f.id);
       if (s?.[0] && s[1]) {
         poss.push(s[home ? 0 : 1].possession); xg.push(s[home ? 0 : 1].xg); xga.push(s[home ? 1 : 0].xg);
@@ -138,8 +150,9 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
   const active = mine.filter((c) => gameById.get(c.game_id)?.status !== 'lobby');
   const stats: Stats = {
     played, won, titles: trophies.length,
-    formation: mostCommon(active.map((c) => c.formation)) ?? '4-3-3',
-    tactic: mostCommon(active.map(tacticName)) ?? 'Balanced',
+    // what you actually played with, match by match; before your first match, your clubs' current setup
+    formation: mostCommon(shapes) ?? mostCommon(active.map((c) => c.formation)) ?? '4-3-3',
+    tactic: mostCommon(plans) ?? mostCommon(active.map(tacticName)) ?? 'Balanced',
     possession: avg(poss), xg: avg(xg), xga: avg(xga),
   };
   rows.sort((a, b) => b.sort - a.sort);

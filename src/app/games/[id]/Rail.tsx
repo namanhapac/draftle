@@ -36,7 +36,7 @@ function Who({ club, manager, sub, dark }: { club: Club; manager?: Manager; sub:
           <Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={16} />
           <span style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{club.name}</span>
         </div>
-        <div style={{ fontSize: 13, color: dark ? 'var(--muted)' : 'var(--ink-2)' }}>{sub}</div>
+        <div style={{ fontSize: 13, color: dark ? 'var(--muted)' : 'var(--ink-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</div>
       </div>
     </>
   );
@@ -83,7 +83,9 @@ export function DraftRail({ game, clubs, picks, byId, managers, userId }: {
   const order = [...clubs].sort((a, b) => (a.draft_position ?? 0) - (b.draft_position ?? 0));
   const drafting = game.status === 'drafting';
   const onClock = drafting ? order.find((c) => c.draft_position === snake(game.pick_no, n)) : undefined;
-  const secs = useClock(drafting ? game.pick_deadline : null);
+  const rawSecs = useClock(drafting ? game.pick_deadline : null);
+  // During the start countdown the deadline is further out than one pick: show a full clock.
+  const secs = rawSecs === null ? null : Math.min(rawSecs, game.pick_seconds);
   const lastBy = new Map<string, Pick>();
   for (const p of picks) { const cur = lastBy.get(p.club_id); if (!cur || p.pick_no > cur.pick_no) lastBy.set(p.club_id, p); }
   const count = (id: string) => picks.filter((p) => p.club_id === id).length;
@@ -102,11 +104,12 @@ export function DraftRail({ game, clubs, picks, byId, managers, userId }: {
             <div className="rail-row" style={{ border: 0 }}>
               <span className="mono" style={{ width: 14, fontSize: 12, textAlign: 'right' }}>{i + 1}</span>
               <Who club={c} manager={managers.get(c.id)} dark={on} sub={<>{managers.get(c.id)?.name ?? 'Manager'}{mine ? ' (you)' : ''} · <span className="mono">{count(c.id)}/{game.squad_size}</span></>} />
-              {on && <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>{mine ? 'Your pick' : 'Picking'}</span>}
             </div>
             <div className="rail-extra">
               {on && (
                 <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                  {/* the tag sits with the clock, so the club and manager names keep the full width */}
+                  <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)', flexShrink: 0 }}>{mine ? 'Your pick' : 'Picking'}</span>
                   <div className="bar" style={{ flex: 1, borderColor: 'var(--ground)', background: '#3a3e40' }}>
                     <span style={{ width: `${secs === null ? 0 : (100 * secs) / game.pick_seconds}%`, background: low ? 'var(--red-l)' : 'var(--gold)' }} />
                   </div>

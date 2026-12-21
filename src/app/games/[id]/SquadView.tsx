@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Crest, Icon, PlayerFace, PosTag, lineOf } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { portraitUrl } from '@/lib/portraits';
-import { FORMATIONS, slotLabel } from '@/lib/engine/formations';
+import { FORMATIONS, slotLabel, slotRating, xiRating as xiRatingOf } from '@/lib/engine/formations';
 import { normalizeLineup, pitchSpots } from './LineupEditor';
 import type { Club, Footballer, Manager, Pick, SquadPlayer } from './types';
 
@@ -68,7 +68,7 @@ export function OtherSquad({ club, picks, byId, manager }: { club: Club; picks: 
   const rest = players
     .filter((f) => !onPitch.has(f.id))
     .sort((a, b) => ORDER[lineOf(a.roles[0])] - ORDER[lineOf(b.roles[0])] || (b.overall ?? 0) - (a.overall ?? 0));
-  const xiRating = lineup ? Math.round(lineup.xi.reduce((s, id) => s + (byId.get(id)?.overall ?? 0), 0) / 11) : null;
+  const xiRating = lineup ? xiRatingOf(lineup.formation, lineup.xi, (id) => byId.get(id)) : null;
 
   return (
     <div className="squad-view">
@@ -118,7 +118,7 @@ export function OtherSquad({ club, picks, byId, manager }: { club: Club; picks: 
         {lineup && (
           <>
             <div className="panel-head"><span className="lbl">Starting XI</span></div>
-            {lineup.xi.map((id, i) => <SquadRow key={id} f={byId.get(id)} tag={slotLabel(slots[i])} line={lineOf(slots[i].role)} />)}
+            {lineup.xi.map((id, i) => <SquadRow key={id} f={byId.get(id)} tag={slotLabel(slots[i])} line={lineOf(slots[i].role)} role={slots[i].role} />)}
           </>
         )}
         <div className="panel-head" style={{ borderTop: lineup ? '2px solid var(--ink)' : undefined }}><span className="lbl">{lineup ? 'Bench' : 'Squad'}</span></div>
@@ -129,8 +129,10 @@ export function OtherSquad({ club, picks, byId, manager }: { club: Club; picks: 
   );
 }
 
-function SquadRow({ f, tag, line }: { f?: Footballer; tag?: string; line?: string }) {
+function SquadRow({ f, tag, line, role }: { f?: Footballer; tag?: string; line?: string; role?: string }) {
   if (!f) return null;
+  const now = role && f.overall != null ? slotRating(f.overall, f.roles, role) : f.overall;
+  const down = now != null && f.overall != null && now < f.overall;
   return (
     <div className="row" style={{ padding: '8px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap', gap: 10 }}>
       {tag ? <span className={`tag ${line}`} style={{ minWidth: 44, textAlign: 'center' }}>{tag}</span> : <PosTag role={f.roles[0]} />}
@@ -139,7 +141,7 @@ function SquadRow({ f, tag, line }: { f?: Footballer; tag?: string; line?: strin
         <span style={{ fontWeight: 700, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
         <span className="mono muted" style={{ fontSize: 11 }}>{f.roles.join(' ')}</span>
       </span>
-      <span className="px" style={{ fontSize: 18 }}>{f.overall}</span>
+      <span className="px" style={{ fontSize: 18, color: down ? '#a8700c' : undefined }} title={down ? `${f.overall} in his own position` : undefined}>{now}</span>
     </div>
   );
 }

@@ -71,6 +71,26 @@ export function roleFit(playerRoles: string[], role: string): number {
   return 0.7;
 }
 
+/**
+ * A player's rating as he plays in a slot. Out of position he reads the game
+ * worse (see eff() in spatial.ts: about half the familiarity loss reaches his
+ * play), so the number shown drops the same way.
+ */
+export function slotRating(overall: number, playerRoles: string[], role: string): number {
+  return Math.round(overall * (1 - (1 - roleFit(playerRoles, role)) * 0.5));
+}
+
+/** XI rating: the average slot rating of the eleven, in formation order. */
+export function xiRating(formation: string, xi: string[], get: (id: string) => { overall: number | null; roles: string[] } | undefined): number {
+  const slots = FORMATIONS[formation];
+  if (!slots || !xi.length) return 0;
+  const sum = xi.reduce((s, id, i) => {
+    const p = get(id);
+    return s + (p && slots[i] ? slotRating(p.overall ?? 0, p.roles, slots[i].role) : p?.overall ?? 0);
+  }, 0);
+  return Math.round(sum / xi.length);
+}
+
 const LINE_ORDER = { GK: 0, DEF: 1, MID: 2, ATT: 3 } as const;
 const LANE_ORDER = { L: 0, C: 1, R: 2 } as const;
 

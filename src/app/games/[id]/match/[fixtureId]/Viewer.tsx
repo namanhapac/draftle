@@ -101,16 +101,26 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
     supabase.from('profiles').select('display_name, manager_look').eq('id', userId).maybeSingle().then(({ data }) => { setMyName(shortName(data?.display_name ?? 'Manager')); setMyLook(asLook(data?.manager_look)); });
+    // Re-read the live row: Realtime leaves out big unchanged columns (the team sheets).
+    // Reads can come back out of order (a pause and a play a second apart), so only the
+    // newest one counts; an older answer would leave this screen paused or on an old anchor.
+    let asked = 0;
+    const reread = async () => {
+      const n = ++asked;
+      const { data } = await supabase.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', fixtureId).maybeSingle();
+      if (data && n === asked) setLive(data as LiveRow);
+    };
     const ch = supabase
       .channel(`match:${fixtureId}`)
-      // re-read the row: Realtime leaves out big unchanged columns (the team sheets)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'live_matches', filter: `fixture_id=eq.${fixtureId}` }, async () => {
-        const { data } = await supabase.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', fixtureId).maybeSingle();
-        if (data) setLive(data as LiveRow);
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'live_matches', filter: `fixture_id=eq.${fixtureId}` }, reread)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'fixtures', filter: `id=eq.${fixtureId}` }, load)
-      .subscribe();
-    return () => { supabase.removeChannel(ch); };
+      // after a dropped connection Realtime doesn't replay what was missed: catch up
+      .subscribe((status) => { if (status === 'SUBSCRIBED') reread(); });
+    // a hidden tab can miss updates too, and a slow safety net covers anything else
+    const onShow = () => { if (document.visibilityState === 'visible') reread(); };
+    document.addEventListener('visibilitychange', onShow);
+    const tick = setInterval(reread, 15_000);
+    return () => { supabase.removeChannel(ch); document.removeEventListener('visibilitychange', onShow); clearInterval(tick); };
   }, [supabase, fixtureId, userId, load, isDemo]);
 
   const mySide: 'home' | 'away' | null = clubs ? (clubs[0].owner_id === userId ? 'home' : clubs[1].owner_id === userId ? 'away' : null) : null;

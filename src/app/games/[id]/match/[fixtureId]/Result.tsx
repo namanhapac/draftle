@@ -134,6 +134,10 @@ function MovingTable({ before, after, title, played, myId }: { before: TableRow[
   }, []);
   const pos = (rows: TableRow[], id: string) => rows.findIndex((r) => r.club.id === id);
   const rows = moved ? after : before;
+  // Before anyone has played, the order is only alphabetical: no arrows on matchday 1,
+  // and none for a club playing its first match.
+  const anyPlayed = before.some((r) => r.p > 0);
+  const arrows = (id: string) => moved && anyPlayed && (before.find((r) => r.club.id === id)?.p ?? 0) > 0;
   return (
     <section className="panel res-table" aria-label={title}>
       <div className="res-tr res-th">
@@ -159,9 +163,9 @@ function MovingTable({ before, after, title, played, myId }: { before: TableRow[
               <span className="num">{gd > 0 ? '+' : ''}{gd}</span>
               <span className={`num${moved && played.includes(id) ? ' res-pop' : ''}`}>{r.pts}</span>
               <span className="res-move">
-                {moved && shift > 0 && <span style={{ color: 'var(--pitch)' }}>▲{shift}</span>}
-                {moved && shift < 0 && <span style={{ color: 'var(--red)' }}>▼{-shift}</span>}
-                {moved && shift === 0 && played.includes(id) && <span style={{ color: 'var(--ink-2)' }}>–</span>}
+                {arrows(id) && shift > 0 && <span style={{ color: 'var(--pitch)' }}>▲{shift}</span>}
+                {arrows(id) && shift < 0 && <span style={{ color: 'var(--red)' }}>▼{-shift}</span>}
+                {arrows(id) && shift === 0 && played.includes(id) && <span style={{ color: 'var(--ink-2)' }}>–</span>}
               </span>
             </div>
           );

@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { TopBar } from '@/components/shell';
 import { SiteFooter } from '@/components/legal';
 import { Figurine } from '@/components/Figurine';
@@ -83,6 +84,7 @@ function Headline({ r }: { r: Row }) {
 }
 
 export function HomeView({ name, look, philosophy, model, staff }: { name: string; look: Look | null; philosophy: string | null; model: HomeModel | null; staff?: boolean }) {
+  const router = useRouter();
   const [filter, setFilter] = useState<'all' | Row['kind']>('all');
   const rows = model?.rows ?? [];
   const shown = filter === 'all' ? rows : rows.filter((r) => r.kind === filter);
@@ -131,7 +133,8 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
                         const [modeName, modeBg] = MODE[r.mode] ?? [r.mode, 'var(--ink)'];
                         const [kName, kBg] = KIND[r.kind];
                         return (
-                          <tr key={r.club.id} style={{ background: r.kind === 'done' ? 'var(--ground)' : undefined }}>
+                          <tr key={r.club.id} className="home-row" style={{ background: r.kind === 'done' ? 'var(--ground)' : undefined }}
+                            onClick={(e) => { if (!(e.target as HTMLElement).closest('a, button')) router.push(`/games/${r.gameId}`); }}>
                             <td><Crest primary={r.club.primary_color} secondary={r.club.secondary_color} look={r.club.club_look} size={40} /></td>
                             <td>
                               <div className="stack" style={{ gap: 6 }}>

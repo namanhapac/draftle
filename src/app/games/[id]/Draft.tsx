@@ -26,8 +26,12 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
   const byPos = useMemo(() => new Map(clubs.map((c) => [c.draft_position, c])), [clubs]);
   const onClock = byPos.get(snake(game.pick_no, n));
   const myClub = clubs.find((c) => c.owner_id === userId);
-  const myTurn = onClock?.owner_id === userId;
+  // The draft opens with a short countdown; nobody can pick until it ends.
+  const startsIn = useClock(game.draft_starts_at ?? null);
+  const countingDown = startsIn !== null && startsIn > 0;
+  const myTurn = onClock?.owner_id === userId && !countingDown;
   const secondsLeft = useClock(game.pick_deadline);
+  const [introOpen, setIntroOpen] = useState(true);
 
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -65,12 +69,20 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
   // the timer whenever the room reloads (and it reloads after every pick).
   const callRef = useRef(call);
   useEffect(() => { callRef.current = call; });
-  const botOnClock = !!onClock?.is_bot;
+  const botOnClock = !!onClock?.is_bot && !countingDown;
   useEffect(() => {
     if (!botOnClock) return;
     const t = setTimeout(() => callRef.current('bot_pick', { p_game_id: game.id, p_pick_no: game.pick_no }, true), 900 + Math.random() * 600);
     return () => clearTimeout(t);
   }, [botOnClock, game.id, game.pick_no]);
+
+  // A tab in the background still tells you when it's your pick.
+  useEffect(() => {
+    if (!myTurn) return;
+    const before = document.title;
+    document.title = `Your pick · ${before}`;
+    return () => { document.title = before; };
+  }, [myTurn]);
 
   const needle = q.trim().toLowerCase();
   // Picked players stay in the list, shaded, with the club that took them.
@@ -142,6 +154,20 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                 <button aria-pressed={view === 'players'} onClick={() => setView('players')} style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="user" /> Players</button>
               </div>
             </div>
+            {view === 'board' && myTurn && (
+              <section className="panel shadow" aria-label="Your pick" aria-live="assertive" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>
+                <div className="row" style={{ padding: '14px 18px', gap: 14 }}>
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <div className="px" style={{ fontSize: 26, lineHeight: 1.1 }}>You&apos;re on the clock</div>
+                    <div style={{ fontSize: 14, marginTop: 2 }}>
+                      {secondsLeft ?? '–'}s left · £{myClub?.budget_left_m ?? 0}M to spend · if the clock runs out we pick for you
+                    </div>
+                  </div>
+                  <button className="btn dark" disabled={busy} onClick={() => setConfirmRandom(true)}><Icon name="dice" /> Random pick</button>
+                  <button className="btn" autoFocus onClick={() => setView('players')}><Icon name="plus" /> Pick a player</button>
+                </div>
+              </section>
+            )}
             {view === 'board' && <LiveBoard game={game} clubs={clubs} picks={picks} byId={byId} managers={managers} onClockId={onClock?.id} myClubId={myClub?.id} />}
             {view === 'players' && <>
             <LiveStrip picks={picks} byId={byId} clubs={clubs} onOpen={() => setView('board')} />
@@ -331,6 +357,9 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
           </aside>
         </div>
       </div>
+      {countingDown && introOpen && (
+        <StartCountdown secs={startsIn ?? 0} game={game} clubs={clubs} byPos={byPos} managers={managers} userId={userId} onClose={() => setIntroOpen(false)} />
+      )}
       {filterOpen && (
         <FilterModal pool={pool} value={filters} onApply={setFilters} onClose={() => setFilterOpen(false)}
           count={(f) => applyFilters(pool, f, ctx).length} />
@@ -352,6 +381,48 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
         </div>
       )}
     </>
+  );
+}
+
+/** "Draft starts in": the countdown before the first pick, with the pick order and how the snake works. */
+function StartCountdown({ secs, game, clubs, byPos, managers, userId, onClose }: {
+  secs: number; game: Game; clubs: Club[]; byPos: Map<number | null, Club>; managers: Map<string, Manager>; userId: string; onClose: () => void;
+}) {
+  const n = clubs.length;
+  const first = Array.from({ length: n }, (_, i) => byPos.get(i)).filter(Boolean) as Club[];
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+  return (
+    <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Draft starts soon" style={{ ['--modal-w' as string]: '480px' }}>
+        <div className="sheet-head" style={{ justifyContent: 'space-between' }}>
+          <span className="px" style={{ fontSize: 24 }}>Draft starts in</span>
+          <span className="px" aria-live="polite" style={{ fontSize: 44, lineHeight: 1, color: 'var(--red)' }}>{secs}</span>
+        </div>
+        <div className="stack" style={{ gap: 14, padding: 24 }}>
+          <ol aria-label="Round 1 pick order" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {first.map((c, i) => (
+              <li key={c.id} className="row" style={{ gap: 10, flexWrap: 'nowrap', border: '2px solid var(--ink)', borderRadius: 4, padding: '6px 10px', background: c.owner_id === userId ? 'var(--card)' : 'var(--ground)' }}>
+                <span className="mono" style={{ width: 16, fontSize: 12, textAlign: 'right' }}>{i + 1}</span>
+                <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={18} />
+                <span style={{ flex: 1, fontWeight: 700 }}>{c.name}</span>
+                <span className="muted" style={{ fontSize: 13 }}>{managers.get(c.id)?.name}{c.owner_id === userId ? ' (you)' : ''}</span>
+              </li>
+            ))}
+          </ol>
+          <div style={{ fontSize: 14 }}>
+            <b>Snake order:</b> the order flips every round, so whoever picks last in round 1 picks first in round 2.
+            {' '}You get {game.pick_seconds}s a pick, then we pick for you.
+          </div>
+        </div>
+        <div className="row" style={{ justifyContent: 'flex-end', padding: '14px 24px', borderTop: '2px solid var(--ink)', background: 'var(--card)' }}>
+          <button className="btn" autoFocus onClick={onClose}><Icon name="check" size={12} /> Got it</button>
+        </div>
+      </div>
+    </div>
   );
 }
 

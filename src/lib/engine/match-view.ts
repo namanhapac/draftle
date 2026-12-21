@@ -5,7 +5,7 @@
 // shape, so the same code reads either.
 import { gunzipSync, gzipSync } from 'fflate';
 import type { BallFlight, SetPiece } from './spatial.ts';
-import type { MatchEvent, Mentality, Player, TeamSheet } from './types.ts';
+import type { MatchEvent, Mentality, Player, Slot, TeamSheet } from './types.ts';
 
 /** Frame layout (see FRAME_HEAD in spatial.ts): t, ballX, ballY, ballZ, ownerIdx, state, poss, minute, then x,y per roster player (NaN off the pitch). */
 export const FRAME_HEAD = 8;
@@ -24,6 +24,10 @@ export interface MatchView {
   teamOf(id: string): 0 | 1;
   /** Formation at the end of the replay. */
   formationOf(team: 0 | 1): string;
+  /** Formation at match time t. */
+  formationAt(team: 0 | 1, t: number): string;
+  /** The slot a player stood in at match time t, or the last one he had if he has gone off. */
+  slotAt(id: string, t: number): { slot: Slot | null; last: Slot | null };
   /** Goalkeeper on the pitch at the end of the replay. */
   keeperOf(team: 0 | 1): string | null;
   score0At(e: MatchEvent): number;
@@ -59,6 +63,9 @@ export interface ReplayHeader {
   score: [number, number];
   formations: [string, string];
   keepers: [string | null, string | null];
+  /** Who stood where, and when (kick-off, shape changes, subs, injuries, red cards). */
+  slotLog: { t: number; id: string; slot: Slot | null }[];
+  formationLog: { t: number; team: 0 | 1; formation: string }[];
   /** Only in the replay that plays the first half of a live match. */
   ht?: HalftimeState | null;
   frameCount: number;
@@ -150,6 +157,8 @@ export class ReplayMatch implements MatchView {
   private side = new Map<string, 0 | 1>();
   private formations: [string, string];
   private keepers: [string | null, string | null];
+  private slotLog: ReplayHeader['slotLog'];
+  private formationLog: ReplayHeader['formationLog'];
 
   readonly frames: Float32Array[];
 
@@ -163,6 +172,8 @@ export class ReplayMatch implements MatchView {
     this.score = h.score;
     this.formations = h.formations;
     this.keepers = h.keepers;
+    this.slotLog = h.slotLog;
+    this.formationLog = h.formationLog;
     this.ht = h.ht ?? null;
     this.engine = h.engine;
     h.teams.forEach((t, i) => t.players.forEach((p) => { this.byId.set(p.id, p); this.side.set(p.id, i as 0 | 1); }));
@@ -170,6 +181,20 @@ export class ReplayMatch implements MatchView {
   teamOf(id: string) { return this.side.get(id) ?? 0; }
   formationOf(team: 0 | 1) { return this.formations[team]; }
   keeperOf(team: 0 | 1) { return this.keepers[team]; }
+  formationAt(team: 0 | 1, t: number) {
+    let f = this.formations[team];
+    for (const x of this.formationLog) if (x.team === team && x.t <= t) f = x.formation;
+    return f;
+  }
+  slotAt(id: string, t: number) {
+    let slot: Slot | null = null, last: Slot | null = null;
+    for (const x of this.slotLog) {
+      if (x.id !== id || x.t > t) continue;
+      slot = x.slot;
+      if (x.slot) last = x.slot;
+    }
+    return { slot, last };
+  }
   score0At(e: MatchEvent) { return goalsUpTo(this.events, e, 0); }
   score1At(e: MatchEvent) { return goalsUpTo(this.events, e, 1); }
   onPitchAt(e: MatchEvent) {

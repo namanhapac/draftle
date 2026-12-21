@@ -271,6 +271,9 @@ export class SpatialMatch {
   private rng: Rng;
   private tactics: [Tactics, Tactics];
   private formation: [string, string];
+  /** Who stood where, and when: kick-off, shape changes, subs, injuries and red cards. Read by the line-ups. */
+  readonly slotLog: { t: number; id: string; slot: Slot | null }[] = [];
+  readonly formationLog: { t: number; team: 0 | 1; formation: string }[] = [];
   private minute = 0;
   private half: 1 | 2 = 1;
   private stoppage: [number, number];
@@ -331,6 +334,8 @@ export class SpatialMatch {
       for (const id of sheet.bench) this.addState(id, t, null);
     }
     this.formation = [home.formation, away.formation];
+    this.formationLog.push({ t: 0, team: 0, formation: home.formation }, { t: 0, team: 1, formation: away.formation });
+    for (const st of this.states.values()) if (st.slot) this.slotLog.push({ t: 0, id: st.id, slot: st.slot });
     for (const st of this.states.values()) if (st.slot) this.spawn(st.id);
     this.refreshChemistry();
     this.push({ minute: 0, team: 0, kind: 'kickoff', players: [], importance: 2 });
@@ -407,6 +412,22 @@ export class SpatialMatch {
   formationOf(team: 0 | 1): string {
     return this.formation[team];
   }
+  /** The team's shape at match time t (seconds). */
+  formationAt(team: 0 | 1, t: number): string {
+    let f = this.formation[team];
+    for (const x of this.formationLog) if (x.team === team && x.t <= t) f = x.formation;
+    return f;
+  }
+  /** The slot a player stood in at match time t, or the last one he had if he has gone off. */
+  slotAt(id: string, t: number): { slot: Slot | null; last: Slot | null } {
+    let slot: Slot | null = null, last: Slot | null = null;
+    for (const x of this.slotLog) {
+      if (x.id !== id || x.t > t) continue;
+      slot = x.slot;
+      if (x.slot) last = x.slot;
+    }
+    return { slot, last };
+  }
 
   /** New formation (and optionally player roles, aligned with ids) for the players on the pitch. */
   setShape(team: 0 | 1, formation: string, ids: string[], duties?: (string | null | undefined)[]): boolean {
@@ -419,8 +440,10 @@ export class SpatialMatch {
       const st = this.states.get(id)!;
       st.slot = use[i];
       st.duty = validDuty(use[i], duties ? duties[i] : st.duty);
+      this.slotLog.push({ t: this.t, id, slot: use[i] });
     });
     this.formation[team] = formation;
+    this.formationLog.push({ t: this.t, team, formation });
     this.refreshChemistry();
     return true;
   }
@@ -436,6 +459,7 @@ export class SpatialMatch {
     inn.minutesOn = Math.floor(this.minute);
     out.slot = null;
     out.minutesOff = Math.floor(this.minute);
+    this.slotLog.push({ t: this.t, id: inId, slot: inn.slot }, { t: this.t, id: outId, slot: null });
     this.subsUsed[team]++;
     const ob = this.bodies.get(outId)!;
     const nb = this.spawn(inId, ob.x, ob.y);
@@ -839,6 +863,7 @@ export class SpatialMatch {
       if (!sub || !this.substitute(t, o.id, sub)) {
         o.st.slot = null;
         o.st.minutesOff = Math.floor(this.minute);
+        this.slotLog.push({ t: this.t, id: o.id, slot: null });
         this.removeBody(o);
         this.refreshChemistry();
       }
@@ -1772,6 +1797,7 @@ export class SpatialMatch {
   private sendOff(b: Body) {
     b.st.sentOff = true;
     b.st.slot = null;
+    this.slotLog.push({ t: this.t, id: b.id, slot: null });
     b.st.minutesOff = Math.floor(this.minute);
     this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team: b.team, kind: 'red', players: [b.id], importance: 3, t: this.t });
     this.removeBody(b);

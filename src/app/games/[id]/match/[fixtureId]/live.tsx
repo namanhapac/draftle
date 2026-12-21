@@ -3,6 +3,8 @@
 // pre-match ready-up, the half-time team talk and the two line-ups.
 import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '@/lib/supabase/client';
+import { roleFit, slotLabel } from '@/lib/engine/formations';
 import type { Pacing, Speed } from '@/lib/engine/pacing';
 import { liveRatings, unpackReplay, type HalftimeSide, type HalftimeState, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { HALFTIME_LIMIT, type HalftimeChange, type LiveRow } from '@/lib/live-shared';
@@ -59,15 +61,26 @@ export function useReplay(fixtureId: string, part: 'first' | 'final', key: strin
 export function useServerOffset() {
   const [offset, setOffset] = useState(0);
   useEffect(() => {
-    let best = Infinity;
-    (async () => {
+    // Measured again every minute and when the tab comes back: a device clock can be
+    // corrected or slept mid-match, and one bad first sample shouldn't set this screen
+    // apart from the other for the whole match. Each round keeps its quickest sample.
+    let gone = false;
+    const measure = async () => {
+      let best = Infinity, off: number | null = null;
       for (let i = 0; i < 3; i++) {
         const t0 = Date.now();
         const r = await fetch('/api/now', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
         const t1 = Date.now();
-        if (r?.now && t1 - t0 < best) { best = t1 - t0; setOffset(r.now - (t0 + t1) / 2); }
+        if (r?.now && t1 - t0 < best) { best = t1 - t0; off = r.now - (t0 + t1) / 2; }
       }
-    })();
+      // a sample that took over 2 s to come back says little about the clock
+      if (!gone && off !== null && best < 2000) setOffset((o) => (Math.abs(o - off!) < 40 ? o : off!));
+    };
+    measure();
+    const t = setInterval(measure, 60_000);
+    const onShow = () => { if (document.visibilityState === 'visible') measure(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => { gone = true; clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
   }, []);
   return offset;
 }
@@ -319,9 +332,20 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, err, bus
   const [plan, setPlan] = useState<LineupValue | null>(null);
   const [talk, setTalk] = useState<string | null>(null);
   const cur = plan ?? start;
+  // the engine's players carry no rating number: read it so XI rating and the list aren't 0
+  const [overalls, setOveralls] = useState<Map<string, number | null>>(new Map());
+  const squadIds = m.teams[team].players.map((p) => p.id).join(',');
+  useEffect(() => {
+    if (!squadIds) return;
+    let gone = false;
+    createClient().from('footballers').select('id, overall').in('id', squadIds.split(',')).then(({ data }) => {
+      if (!gone && data) setOveralls(new Map(data.map((r) => [r.id as string, r.overall as number | null])));
+    });
+    return () => { gone = true; };
+  }, [squadIds]);
   const squad = useMemo<SquadPlayer[]>(() => m.teams[team].players.map((p) => ({
-    id: p.id, name: p.name, short_name: p.shortName, nation: p.nation, roles: p.roles, attrs: p.attrs, overall: null, kit_number: p.number ?? null,
-  })), [m, team]);
+    id: p.id, name: p.name, short_name: p.shortName, nation: p.nation, roles: p.roles, attrs: p.attrs, overall: overalls.get(p.id) ?? null, kit_number: p.number ?? null,
+  })), [m, team, overalls]);
   const locked = useMemo(() => {
     if (!side || !start) return [];
     const free = new Set([...start.xi, ...side.available]);
@@ -410,10 +434,14 @@ export function Lineups({ m, vt, clubs, finalLines }: { m: MatchView; vt: number
           const sub = subOf(id);
           const off = sub?.subOut === id;
           const on = sub && !off;
+          // where he is playing (or last played), not his natural position
+          const where = m.slotAt(id, vt);
+          const at = where.slot ?? where.last;
           return (
             <div key={id} className="row" style={{ padding: '6px 14px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap', gap: 8, opacity: (benchRow && !on) || off ? 0.6 : 1 }}>
               <span className="mono" style={{ width: 22, fontSize: 12 }}>{p.number ?? ''}</span>
-              <span className="tag" style={{ width: 28, textAlign: 'center' }}>{p.roles[0]}</span>
+              <span className="tag" style={{ minWidth: 34, textAlign: 'center', ...(at && roleFit(p.roles, at.role) < 0.9 ? { background: 'var(--gold)', color: 'var(--ink)' } : {}) }}
+                title={at && at.role !== p.roles[0] ? `Playing ${slotLabel(at)}, natural ${p.roles[0]}` : undefined}>{at ? slotLabel(at) : p.roles[0]}</span>
               <span style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.shortName}</span>
               {marks(id).map((k, i) => <Icon key={i} name={k.icon} size={11} color={k.color} label={k.label} />)}
               {sub && <span className="mono" style={{ fontSize: 11, color: off ? 'var(--red)' : 'var(--pitch)' }}>{off ? '▼' : '▲'}{sub.minute}&apos;</span>}
@@ -425,7 +453,7 @@ export function Lineups({ m, vt, clubs, finalLines }: { m: MatchView; vt: number
           <div key={t} className="panel" style={{ overflow: 'hidden' }}>
             <div className="panel-head">
               <span className="row" style={{ gap: 8 }}><Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} /><span className="lbl" style={{ color: 'var(--ink)' }}>{c.name}</span></span>
-              <span className="lbl">{m.formationOf(t)} · Rating</span>
+              <span className="lbl">{m.formationAt(t, vt)} · Rating</span>
             </div>
             {sheet.startingXI.map((id) => row(id, false))}
             <div className="panel-head" style={{ padding: '8px 14px', borderTop: '2px solid var(--ink)' }}><span className="lbl">Bench</span></div>

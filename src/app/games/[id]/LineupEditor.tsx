@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { FORMATIONS, roleFit, roleOffset, slotBaseY, slotLabel } from '@/lib/engine/formations';
+import { FORMATIONS, roleFit, roleOffset, slotBaseY, slotLabel, slotRating, xiRating } from '@/lib/engine/formations';
 import { DUTY_BY_KEY, dutiesFor, dutySuit, validDuty } from '@/lib/engine/duties';
 import { autoXI, TACTIC_OPTIONS, toPlayer } from '@/lib/engine-server/sheet';
 import type { Slot } from '@/lib/engine/types';
@@ -63,6 +63,17 @@ function MiniFormation({ formation, size = 44 }: { formation: string; size?: num
     <svg viewBox="0 0 100 100" width={size} height={size} aria-hidden="true">
       {spots.map((p, i) => <rect key={i} x={p.x - 5} y={p.y - 5} width="10" height="10" fill="currentColor" />)}
     </svg>
+  );
+}
+
+/** The number beside a starter: what he plays at in this slot, in gold when that's below his own rating. */
+function Rating({ overall, now }: { overall: number | null; now: number }) {
+  const down = overall != null && now < overall;
+  return (
+    <span className="px" style={{ fontSize: 18, width: 26, textAlign: 'right', color: down ? '#a8700c' : undefined }}
+      title={down ? `${overall} in his own position` : undefined} aria-label={down ? `${now}, ${overall} in his own position` : undefined}>
+      {down ? now : overall}
+    </span>
   );
 }
 
@@ -184,7 +195,7 @@ export function LineupEditor({
           },
         };
 
-  const avg = Math.round(xi.reduce((s, id) => s + (byId.get(id)?.overall ?? 0), 0) / 11);
+  const avg = xiRating(formation, xi, (id) => byId.get(id));
   const xiRows = GROUPS.map((g) => ({ g, rows: slots.map((s, i) => ({ s, i })).filter(({ s }) => groupOfSlot(s) === g) }));
   const bench = squad.filter((p) => !onPitch.has(p.id));
   const benchGroups = GROUPS.map((g) => ({
@@ -353,7 +364,7 @@ export function LineupEditor({
                       >
                         {opts.map((d) => <option key={d.key} value={d.key}>{d.name}{d === best ? ' ★' : ''}</option>)}
                       </select>
-                      <span className="px" style={{ fontSize: 18, width: 26, textAlign: 'right' }}>{p.overall}</span>
+                      <Rating overall={p.overall} now={slotRating(p.overall ?? 0, p.roles, s.role)} />
                     </div>
                   );
                 })}
