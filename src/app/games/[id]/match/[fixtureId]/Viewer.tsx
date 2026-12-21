@@ -308,6 +308,8 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   const [ownVt, setVt] = useState(m && !startAtEnd ? 0 : lastT);
   const [playing, setPlaying] = useState(false);
   const [ownSpeed, setSpeed] = useState<Speed>('normal');
+  const [tab, setTab] = useState<'stats' | 'lineups' | 'watching'>('stats');
+  const [lineupTeam, setLineupTeam] = useState<0 | 1>(0);
   const vtRef = useRef(ownVt);
   const vt = live ? live.vt : ownVt;
   const speed = live ? live.speed : ownSpeed;
@@ -461,6 +463,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
   const big = (playing || (!!live && !live.halftime && !live.paused && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 4;
   const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
+  const keyMoments = events.filter((e) => ['goal', 'yellow', 'red', 'sub', 'injury'].includes(e.kind) && seen(e)).reverse();
   const moment = started && !done ? moments.find((sm) => vt >= sm.from && vt <= sm.to) ?? null : null;
   const shown = done && row.home_pens != null;
 
@@ -591,6 +594,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
           {m && <Caption line={rp ? null : feed[0] ?? null} vt={vt} replay={rp} m={m} clubs={clubs} />}
           </div>
         </div>
+        {live?.panel}
 
         <div className="match-below">
           <section className="panel match-feed" aria-label="Commentary">
@@ -613,51 +617,92 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
               </ol>
             ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>}
           </section>
-          <aside className="match-stats stack" style={{ gap: 16 }}>
-            <section className="panel" aria-label="Match stats">
-              <div className="panel-head"><span className="lbl">Stats</span><span className="row" style={{ gap: 6 }}><Crest primary={home.primary_color} secondary={home.secondary_color} look={home.club_look} size={14} /><Crest primary={away.primary_color} secondary={away.secondary_color} look={away.club_look} size={14} /></span></div>
-              <div className="pad stack" style={{ gap: 14 }}>
-                {([
-                  ['Possession', 'possession', '%'], ['Shots', 'shots', ''], ['On target', 'onTarget', ''], ['xG', 'xg', ''], ['Corners', 'corners', ''], ['Fouls', 'fouls', ''],
-                ] as const).map(([label, k, unit]) => {
-                  const a = Number(stats[0][k] ?? 0), b = Number(stats[1][k] ?? 0);
-                  const share = a + b ? a / (a + b) : 0.5;
-                  return (
-                    <div key={k}>
-                      <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-                        <span className="px" style={{ fontSize: 17 }}>{k === 'xg' ? a.toFixed(2) : a}{unit}</span>
-                        <span className="lbl">{label}</span>
-                        <span className="px" style={{ fontSize: 17 }}>{k === 'xg' ? b.toFixed(2) : b}{unit}</span>
+          <section className="panel match-side" aria-label="Match details">
+            <div className="deck-tabs" role="tablist">
+              {([['stats', 'Stats'], ['lineups', 'Line-ups'], ['watching', `Watching · ${watchers.length}`]] as const).map(([k, label]) => (
+                <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
+              ))}
+            </div>
+            {tab === 'stats' && (
+              <div className="deck-body">
+                <div className="row deck-teams">
+                  <span className="row" style={{ gap: 8 }}><Crest primary={home.primary_color} secondary={home.secondary_color} look={home.club_look} size={16} /><span className="lbl" style={{ color: 'var(--ink)' }}>{home.short_code}</span></span>
+                  <span className="row" style={{ gap: 8 }}><span className="lbl" style={{ color: 'var(--ink)' }}>{away.short_code}</span><Crest primary={away.primary_color} secondary={away.secondary_color} look={away.club_look} size={16} /></span>
+                </div>
+                <div className="pad stack" style={{ gap: 14 }}>
+                  {([
+                    ['Possession', 'possession', '%'], ['Shots', 'shots', ''], ['On target', 'onTarget', ''], ['xG', 'xg', ''], ['Corners', 'corners', ''], ['Fouls', 'fouls', ''],
+                  ] as const).map(([label, k, unit]) => {
+                    const a = Number(stats[0][k] ?? 0), b = Number(stats[1][k] ?? 0);
+                    const share = a + b ? a / (a + b) : 0.5;
+                    return (
+                      <div key={k}>
+                        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+                          <span className="px" style={{ fontSize: 17 }}>{k === 'xg' ? a.toFixed(2) : a}{unit}</span>
+                          <span className="lbl">{label}</span>
+                          <span className="px" style={{ fontSize: 17 }}>{k === 'xg' ? b.toFixed(2) : b}{unit}</span>
+                        </div>
+                        <div style={{ display: 'flex', height: 8, border: '2px solid var(--ink)', borderRadius: 2, overflow: 'hidden', marginTop: 4 }}>
+                          <span style={{ width: `${share * 100}%`, background: colours[0] }} />
+                          <span style={{ flex: 1, background: colours[1] }} />
+                        </div>
                       </div>
-                      <div style={{ display: 'flex', height: 8, border: '2px solid var(--ink)', borderRadius: 2, overflow: 'hidden', marginTop: 4 }}>
-                        <span style={{ width: `${share * 100}%`, background: colours[0] }} />
-                        <span style={{ flex: 1, background: colours[1] }} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-            {done && (
-              <section className="panel" aria-label="Player ratings">
-                <div className="panel-head"><span className="lbl">Top ratings</span><Icon name="star" /></div>
-                {[...row.player_lines].filter((l) => l.rating != null).sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 6).map((l) => {
-                  const c = l.team === 0 ? home : away;
+                    );
+                  })}
+                </div>
+                <div className="panel-head" style={{ padding: '8px 16px', borderTop: '2px solid var(--ink)' }}><span className="lbl">Key moments</span></div>
+                {keyMoments.length ? keyMoments.map((e, i) => {
+                  const c = clubs[e.team];
+                  const who = (id?: string) => (id ? m?.byId.get(id)?.shortName ?? '' : '');
+                  const red = e.kind === 'red' || (e.kind === 'yellow' && e.importance >= 3);
+                  const [icon, colour, text] = e.kind === 'goal' ? ['ball', undefined, `${who(e.players[0])}${e.shot?.assist ? `, from ${who(e.shot.assist)}` : ''}`]
+                    : e.kind === 'sub' ? ['swap', 'var(--pitch)', `${who(e.players[0])} on for ${who(e.subOut)}`]
+                    : e.kind === 'injury' ? ['flag', 'var(--muted)', `${who(e.players[0])} injured`]
+                    : ['flag', red ? 'var(--red)' : 'var(--gold)', `${who(e.players[0])} ${red ? 'sent off' : 'booked'}`];
                   return (
-                    <div key={l.id} className="row" style={{ padding: '8px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
+                    <div key={i} className={`moment${e.kind === 'goal' ? ' goal' : ''}`}>
+                      <span className="m">{clock(e)}</span>
                       <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} />
-                      <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{l.name}</span>
-                      <span className="px" style={{ fontSize: 18, color: (l.rating ?? 0) >= 8 ? 'var(--pitch)' : 'var(--ink)' }}>{l.rating?.toFixed(1)}</span>
+                      <Icon name={icon as 'ball'} size={12} color={colour} />
+                      <span>{text}</span>
                     </div>
                   );
-                })}
-              </section>
+                }) : <div className="pad"><div className="empty">No goals or cards yet</div></div>}
+                {done && row.player_lines.some((l) => l.rating != null) && (
+                  <>
+                    <div className="panel-head" style={{ padding: '8px 16px', borderTop: '2px solid var(--ink)' }}><span className="lbl">Top ratings</span><Icon name="star" /></div>
+                    {[...row.player_lines].filter((l) => l.rating != null).sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 6).map((l) => {
+                      const c = l.team === 0 ? home : away;
+                      return (
+                        <div key={l.id} className="row" style={{ padding: '8px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
+                          <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} />
+                          <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{l.name}</span>
+                          <span className="px" style={{ fontSize: 18, color: (l.rating ?? 0) >= 8 ? 'var(--pitch)' : 'var(--ink)' }}>{l.rating?.toFixed(1)}</span>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
             )}
-            <Watchers list={watchers} clubs={clubs} />
-          </aside>
+            {tab === 'lineups' && m && (
+              <div className="deck-body">
+                <div className="row deck-teams">
+                  <div className="seg" role="group" aria-label="Team">
+                    {([0, 1] as const).map((t) => (
+                      <button key={t} aria-pressed={lineupTeam === t} onClick={() => setLineupTeam(t)}>
+                        <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}><Crest primary={clubs[t].primary_color} secondary={clubs[t].secondary_color} look={clubs[t].club_look} size={16} />{clubs[t].short_code}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <span className="lbl">{m.formationAt(lineupTeam, vt)} · Rating</span>
+                </div>
+                <Lineups m={m} vt={vt} clubs={clubs} team={lineupTeam} finalLines={done && !live ? row.player_lines : undefined} />
+              </div>
+            )}
+            {tab === 'watching' && <div className="deck-body"><Watchers list={watchers} clubs={clubs} bare /></div>}
+          </section>
         </div>
-        {live?.panel}
-        {m && <Lineups m={m} vt={vt} clubs={clubs} finalLines={done && !live ? row.player_lines : undefined} />}
       </div>
     </>
   );
