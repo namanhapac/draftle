@@ -7,7 +7,7 @@ import { talkOptions } from '../engine/talks.ts';
 import { packReplay, type HalftimeSide, type HalftimeState } from '../engine/match-view.ts';
 import type { TeamSheet } from '../engine/types.ts';
 import type { TimedChange } from '../live-shared.ts';
-import { availableSubs, currentXI, runLive, runMatch } from './live.ts';
+import { availableSubs, currentXI, runMatch } from './live.ts';
 
 /** Bump when the replay file changes shape, so stored files are rebuilt. */
 export const REPLAY_FORMAT = 2;
@@ -30,22 +30,26 @@ export function replayKey(r: ReplayInput): string {
   return h.slice(0, 20);
 }
 
-/** The match a replay shows, simulated from its inputs. */
-export function simulateReplay(r: ReplayInput): SpatialMatch {
-  return runMatch(r.home, r.away, r.seed, r.changes, r.version);
+/** A simulated replay: the match, and the half-time state when the replay carries it. */
+export interface Simulated { m: SpatialMatch; ht: HalftimeState | null }
+
+/**
+ * The match a replay shows, simulated from its inputs in one run (the half-time
+ * state is read at the whistle on the way). results gets each change's outcome.
+ */
+export function simulateReplay(r: ReplayInput, results?: (string | null)[]): Simulated {
+  let ht: HalftimeState | null = null;
+  const m = runMatch(r.home, r.away, r.seed, r.changes, r.version, {
+    results,
+    onHalftime: r.withHalftime ? (at) => { ht = halftimeState(at, r.seed); } : undefined,
+  });
+  return { m, ht };
 }
 
-/** Simulates (unless the match is given) and packs the replay file. */
-export function buildReplay(r: ReplayInput, match?: SpatialMatch): Uint8Array {
-  if (r.withHalftime && !match && !r.changes.length) {
-    // one run: stop at the whistle to read the half-time state, then play on
-    const m = runLive(r.home, r.away, r.seed, null, true, r.version);
-    const ht = halftimeState(m, r.seed);
-    return replayFile(m.run(), r.version, ht);
-  }
-  const m = match ?? simulateReplay(r);
-  const ht = r.withHalftime ? halftimeState(runLive(r.home, r.away, r.seed, null, true, r.version), r.seed) : null;
-  return replayFile(m, r.version, ht);
+/** Simulates (unless already done) and packs the replay file. */
+export function buildReplay(r: ReplayInput, sim?: Simulated): Uint8Array {
+  const s = sim ?? simulateReplay(r);
+  return replayFile(s.m, r.version, r.withHalftime ? s.ht : null);
 }
 
 /** Packs a simulated match. */
@@ -68,23 +72,26 @@ export function replayFile(m: SpatialMatch, version: string, ht: HalftimeState |
 
 /** What the half-time screen needs, read from a match stopped at the whistle. */
 export function halftimeState(ht: SpatialMatch, seed: number): HalftimeState {
-  const side = (team: 0 | 1): HalftimeSide => {
-    const tac = ht.tacticsOf(team);
-    const xi = currentXI(ht, team);
-    const talks = talkOptions(ht.teams[team].philosophy, seed, team).map((o) => {
-      const fx = ht.talkEffect(team, o.id);
-      return { id: o.id, text: o.text, own: o.own, lift: fx?.lift ?? 0, players: Object.fromEntries(fx?.players ?? []) };
-    });
-    return {
-      formation: ht.formationOf(team),
-      xi,
-      duties: xi.map((id) => ht.states.get(id)?.duty ?? ''),
-      mentality: ht.mentalityOf(team),
-      tactics: { pressing: tac.pressing, tempo: tac.tempo, width: tac.width, line: tac.line },
-      available: availableSubs(ht, team),
-      subsUsed: Math.min(SPATIAL.maxSubs, ht.events.filter((e) => e.kind === 'sub' && e.team === team).length),
-      talks,
-    };
-  };
+  const side = (team: 0 | 1) => sideState(ht, team, seed, true);
   return { score: [ht.score[0], ht.score[1]], sides: [side(0), side(1)] };
+}
+
+/** One side's team as it stands (shape, XI, roles, plan, who can come on), with team talk lines at half-time. */
+export function sideState(ht: SpatialMatch, team: 0 | 1, seed: number, withTalks: boolean): HalftimeSide {
+  const tac = ht.tacticsOf(team);
+  const xi = currentXI(ht, team);
+  const talks = !withTalks ? [] : talkOptions(ht.teams[team].philosophy, seed, team).map((o) => {
+    const fx = ht.talkEffect(team, o.id);
+    return { id: o.id, text: o.text, own: o.own, lift: fx?.lift ?? 0, players: Object.fromEntries(fx?.players ?? []) };
+  });
+  return {
+    formation: ht.formationOf(team),
+    xi,
+    duties: xi.map((id) => ht.states.get(id)?.duty ?? ''),
+    mentality: ht.mentalityOf(team),
+    tactics: { pressing: tac.pressing, tempo: tac.tempo, width: tac.width, line: tac.line },
+    available: availableSubs(ht, team),
+    subsUsed: Math.min(SPATIAL.maxSubs, ht.events.filter((e) => e.kind === 'sub' && e.team === team).length),
+    talks,
+  };
 }

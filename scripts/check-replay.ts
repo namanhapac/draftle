@@ -3,8 +3,9 @@
 // Usage: node --experimental-strip-types --no-warnings scripts/check-replay.ts
 import { readFileSync } from 'node:fs';
 import { buildSheet, type FootballerRow } from '../src/lib/engine-server/sheet.ts';
-import { currentXI, availableSubs, runLive, runMatch } from '../src/lib/engine-server/live.ts';
-import { buildReplay, replayFile, halftimeState } from '../src/lib/engine-server/replay.ts';
+import { currentXI, availableSubs, runLive, runMatch, runToHalftime } from '../src/lib/engine-server/live.ts';
+import { buildReplay, replayFile, halftimeState, sideState, simulateReplay } from '../src/lib/engine-server/replay.ts';
+import { allChanges, type TimedChange } from '../src/lib/live-shared.ts';
 import { unpackReplay, liveRatings } from '../src/lib/engine/match-view.ts';
 import { buildPacing } from '../src/lib/engine/pacing.ts';
 import { ENGINE_VERSION } from '../src/lib/engine-server/run.ts';
@@ -83,5 +84,40 @@ const built = buildReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, 
 check(unpackReplay(built).score.join() === base.score.join(), 'buildReplay simulates the same match');
 const one = unpackReplay(buildReplay({ home: h, away: a, seed, version: ENGINE_VERSION, changes: [], withHalftime: true }));
 check(one.score.join() === m.score.join() && JSON.stringify(one.ht) === JSON.stringify(r.ht), 'one-run first-half replay matches');
+
+// 4. team management button: changes in either half, at any minute
+const at20 = 20 * 60;
+const st20 = runMatch(h, a, 7, [], undefined, { stopAt: at20 });
+const s20 = sideState(st20, 0, 7, false);
+check(st20.currentMinute >= 20 && s20.xi.length === 11 && s20.available.length > 0 && s20.subsUsed === 0, `team at the next stoppage after 20' (${Math.ceil(st20.currentMinute)}')`);
+const first: TimedChange = { at: at20, half: 1, side: 'home', change: { formation: '4-4-2', xi: [...s20.xi.slice(0, 10), s20.available[0]], mentality: 'defensive', tactics: { line: 'deep' } } };
+const res1: (string | null)[] = [];
+const sim1 = simulateReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: [first], withHalftime: true }, res1);
+check(res1[0] === null, 'first-half change goes in');
+check(!!sim1.ht && sim1.ht.sides[0].subsUsed === 1 && sim1.ht.sides[0].formation === '4-4-2' && sim1.ht.sides[0].mentality === 'defensive', 'half-time state shows the first-half change');
+const ht1 = runToHalftime(h, a, 7, [first]);
+check(JSON.stringify(halftimeState(ht1, 7)) === JSON.stringify(sim1.ht), 'half-time check run matches the replay');
+// a second-half change after half-time changes, all from one list
+const htCh = { home: { talk: null, xi: sim1.ht!.sides[0].xi, formation: '4-4-2', mentality: 'balanced', tactics: {} } };
+const at70 = 70 * 60;
+const pre70 = runMatch(h, a, 7, allChanges([first], htCh), undefined, { stopAt: at70 });
+const s70 = sideState(pre70, 0, 7, false);
+check(s70.subsUsed === 1 && s70.mentality === 'balanced', 'team at 70\' carries the first-half and half-time changes');
+const second: TimedChange = { at: at70, half: 2, side: 'home', change: { formation: s70.formation, xi: [...s70.xi.slice(0, 10), s70.available[0]], mentality: 'attacking', tactics: {} } };
+const res2: (string | null)[] = [];
+const full = simulateReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: allChanges([first, second], htCh) }, res2);
+check(res2.every((x) => x === null), 'every change goes in');
+check(full.m.events.filter((e) => e.kind === 'sub' && e.team === 0).length === 2 && full.m.mentalityOf(0) === 'attacking', 'two subs and the late game plan');
+// a stoppage-time first-half change still goes in before the half-time ones
+const late1: TimedChange = { at: 45 * 60 + 30, half: 1, side: 'away', change: { formation: '4-3-3', xi: currentXI(runToHalftime(h, a, 7, []), 1), mentality: 'attacking', tactics: {} } };
+const res3: (string | null)[] = [];
+runMatch(h, a, 7, allChanges([late1], { away: { xi: currentXI(runToHalftime(h, a, 7, []), 1), formation: '4-3-3', mentality: 'defensive', tactics: {} } }), undefined, { results: res3 });
+check(res3.every((x) => x === null), 'first-half stoppage-time change orders before half-time');
+// too many subs is refused
+const greedy: TimedChange = { at: at20, half: 1, side: 'home', change: { formation: '4-3-3', xi: [...s20.xi.slice(0, 5), ...s20.available.slice(0, 6)], mentality: 'balanced', tactics: {} } };
+const res4: (string | null)[] = [];
+runMatch(h, a, 7, [greedy], undefined, { results: res4 });
+check(!!res4[0], `six subs at once refused (${res4[0]})`);
+
 if (fails) { console.log(`${fails} check(s) failed`); process.exit(1); }
 console.log('all checks passed');

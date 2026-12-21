@@ -29,6 +29,7 @@ function matchDemo(o: Opts, s: Sample, me: Me): DemoMatch {
     fixture_id: s.fixture.id, game_id: 'demo-game', phase: 'pregame', home_ready: false, away_ready: true, seed: Number(s.row.seed),
     home_sheet: s.row.home_sheet, away_sheet: s.row.away_sheet, ht_changes: {}, ht_home_ready: false, ht_away_ready: true,
     speed: 'normal', anchor_vt: 0, anchor_at: null, phase_at: new Date(now).toISOString(), paused: false, paused_by: null,
+    changes: [], managing: null,
   };
   const at = (ms: number) => new Date(now + ms).toISOString();
   const watchers: DemoMatch['watchers'] = [

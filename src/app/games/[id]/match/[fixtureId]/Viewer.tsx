@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
-import { FRAME_HEAD, type MatchView } from '@/lib/engine/match-view';
+import { FRAME_HEAD, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { clock, describe } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { flightAt, flightPos, hasTrail } from '@/lib/engine/flight';
@@ -10,7 +10,8 @@ import { buildPacing, goalReplays, HALFTIME_HOLD, MATCH_MINUTES, replayClock, se
 import { LIVE_COLUMNS, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { Result } from './Result';
-import { Halftime, Lineups, makeTimeline, Pregame, useLiveVt, useReplay, useServerOffset, useWatchers, Watchers, type Watcher } from './live';
+import { Halftime, Lineups, makeTimeline, Pregame, TeamManagement, useLiveVt, useReplay, useServerOffset, useWatchers, Watchers, type ManageState, type Watcher } from './live';
+import type { HalftimeChange } from '@/lib/live-shared';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
 import { Loader, Crest, Icon, Wordmark } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, type Club, type Fixture } from '../../types';
@@ -193,11 +194,15 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
   act: (a: string, extra?: Record<string, unknown>, quiet?: boolean) => Promise<boolean>; busy: boolean; actionErr: string | null;
 }) {
   const second = live.phase === 'second_half';
-  const changesKey = second ? JSON.stringify(live.ht_changes ?? {}) : '';
-  // first half and half-time: the match as if nobody changes anything (it paces the half), with the
-  // half-time state; second half: the match with the changes. The server simulates both.
+  const changesKey = JSON.stringify([live.changes ?? [], second ? live.ht_changes ?? {} : {}]);
+  // first half and half-time: the match with the changes made so far (it paces the half), with the
+  // half-time state; second half: the match with every change. The server simulates both.
   const { m: sim } = useReplay(live.fixture_id, second ? 'final' : 'first', `${live.seed}:${second}:${changesKey}`);
-  const m = sim;
+  // A change during play only alters the match from the next stoppage, and the match is held
+  // meanwhile: keep showing the current replay while the new one loads (a new half reloads).
+  const [kept, setKept] = useState<{ phase: string; m: ReplayMatch } | null>(null);
+  if (sim && (kept?.m !== sim || kept.phase !== live.phase)) setKept({ phase: live.phase, m: sim });
+  const m = sim ?? (kept && kept.phase === live.phase ? kept.m : null);
   const frames = useMemo(() => m?.frames ?? [], [m]);
   const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces) : null), [m, frames]);
   const htT = m?.events.find((e) => e.kind === 'halftime')?.t ?? 0;
@@ -222,7 +227,34 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
     }
   }, [m, vt, htT, lastT, live.phase, live.fixture_id, act]);
 
+  // team management: the match holds for everyone while a manager has it open
+  const [manageRaw, setManage] = useState<{ open: boolean; phase?: string; state: ManageState | null; busy: boolean; err: string | null }>({ open: false, state: null, busy: false, err: null });
+  // a new half (or full time) closes it
+  const manage = manageRaw.open && manageRaw.phase !== live.phase ? { ...manageRaw, open: false } : manageRaw;
+  const manageable = !!mySide && (live.phase === 'first_half' || live.phase === 'second_half') && !!m && (second ? vt < lastT : vt < htT);
+  const post = useCallback(async (action: string, extra: Record<string, unknown>) => {
+    const res = await fetch(`/api/fixtures/${live.fixture_id}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) });
+    return { ok: res.ok, body: await res.json().catch(() => ({})) };
+  }, [live.fixture_id]);
+  const openManage = useCallback(async () => {
+    setManage({ open: true, phase: live.phase, state: null, busy: true, err: null });
+    requestAnimationFrame(() => document.getElementById('team-management')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    const { ok, body } = await post('manage', { vt });
+    setManage((p) => (p.open ? { ...p, busy: false, state: ok ? { at: body.at, minute: body.minute, team: body.team } : null, err: ok ? null : body.error ?? 'Could not open team management' } : p));
+  }, [post, vt, live.phase]);
+  const closeManage = useCallback(() => {
+    setManage({ open: false, state: null, busy: false, err: null });
+    post('cancel', {});
+  }, [post]);
+  const confirmManage = useCallback(async (change: HalftimeChange) => {
+    setManage((p) => ({ ...p, busy: true, err: null }));
+    const { ok, body } = await post('change', { change, vt });
+    if (ok) { setManage({ open: false, state: null, busy: false, err: null }); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    else setManage((p) => ({ ...p, busy: false, err: body.error ?? 'The change could not go in' }));
+  }, [post, vt]);
+
   if (!m) return <Loader label="Loading match" />;
+  const managingName = live.managing ? clubs[live.managing === 'home' ? 0 : 1].name : null;
   const row: MatchRow = {
     seed: Number(live.seed), engine_version: m.engine, home_sheet: live.home_sheet!, away_sheet: live.away_sheet!,
     home_score: 0, away_score: 0, home_pens: null, away_pens: null, stats: [{}, {}] as unknown as MatchRow['stats'], player_lines: [],
@@ -236,9 +268,13 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
         onSpeed: mySide ? (s) => act('speed', { speed: s, vt }, true) : undefined,
         onPlay: mySide ? () => act('play', {}, true) : undefined,
         onPause: mySide ? () => act('pause', { vt }, true) : undefined,
+        onManage: manageable && !manage.open ? openManage : undefined,
+        managing: live.paused ? (live.managing && live.managing === mySide ? 'you' : managingName) : null,
         panel: live.phase === 'halftime'
           ? <Halftime m={m} ht={m.ht} live={live} talksOn={talksOn} look={look} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
-          : null,
+          : manage.open && mySide
+            ? <TeamManagement key={manage.state?.at ?? 'loading'} m={m} state={manage.state} clubs={clubs} mySide={mySide} busy={manage.busy} err={manage.err} onConfirm={confirmManage} onCancel={closeManage} />
+            : null,
       }} />
   );
 }
@@ -253,6 +289,10 @@ export interface LiveControl {
   onSpeed?: (s: Speed) => void;
   onPlay?: () => void;
   onPause?: () => void;
+  /** Opens team management (managers, while the match is being played). */
+  onManage?: () => void;
+  /** Who has team management open while the match is held: 'you', a club name, or null. */
+  managing?: string | null;
   panel: React.ReactNode;
 }
 
@@ -471,13 +511,16 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
                   <button className="btn" onClick={live.onPause}><Icon name="pause" /> Pause</button>
                 )
               )}
+              {live.onManage && (
+                <button className="btn dark" onClick={live.onManage} title="Subs, shape, roles and game plan. The match is held while you decide."><Icon name="shirt" /> Team management</button>
+              )}
               <div className="seg" role="group" aria-label="Speed">
                 {(['slow', 'normal', 'fast'] as const).map((s) => (
                   <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
                 ))}
               </div>
               </div>
-              <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can pause or change the speed' : 'Live: the managers control the match'}</span>
+              <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can pause, change the speed or make changes' : 'Live: the managers control the match'}</span>
             </div>
           )}
           {m && !live && (
@@ -526,12 +569,14 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
             )}
             {live?.paused && live.countdown == null && !live.halftime && (
               <div className="stack" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', gap: 14, background: '#22201CAA', textAlign: 'center', padding: 16 }}>
-                <span className="px" style={{ fontSize: kickoffWait ? 'clamp(26px, 6vw, 44px)' : 'clamp(32px, 8vw, 56px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{kickoffWait ? 'Ready for kick-off' : 'Paused'}</span>
-                {live.onPlay ? (
+                <span className="px" style={{ fontSize: kickoffWait || live.managing ? 'clamp(26px, 6vw, 44px)' : 'clamp(32px, 8vw, 56px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{live.managing ? 'Team changes' : kickoffWait ? 'Ready for kick-off' : 'Paused'}</span>
+                {live.managing === 'you' ? null : live.onPlay ? (
                   <button className="btn primary large" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
                 ) : null}
                 <span style={{ color: 'var(--ground)', fontWeight: 700, fontSize: 14 }}>
-                  {kickoffWait
+                  {live.managing === 'you' ? 'The match is held for everyone while you make your changes below.'
+                    : live.managing ? `${live.managing} is making changes. The match is held until they are done.`
+                    : kickoffWait
                     ? live.onPlay ? 'Either manager can press play. It starts on every screen at once.' : 'Waiting for a manager to press play'
                     : `${live.pausedBy ?? 'A manager'} paused the match${live.onPlay ? '' : '. Waiting for a manager to resume.'}`}
                 </span>

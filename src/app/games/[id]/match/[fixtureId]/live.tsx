@@ -327,6 +327,24 @@ function TeamTalk({ m, side, team, value, onChange, look, ready }: {
   );
 }
 
+/** A side's squad for the lineup editor, with each player's rating read from the database. */
+function useSquad(m: MatchView, team: 0 | 1) {
+  // the engine's players carry no rating number: read it so XI rating and the list aren't 0
+  const [overalls, setOveralls] = useState<Map<string, number | null>>(new Map());
+  const squadIds = m.teams[team].players.map((p) => p.id).join(',');
+  useEffect(() => {
+    if (!squadIds) return;
+    let gone = false;
+    createClient().from('footballers').select('id, overall').in('id', squadIds.split(',')).then(({ data }) => {
+      if (!gone && data) setOveralls(new Map(data.map((r) => [r.id as string, r.overall as number | null])));
+    });
+    return () => { gone = true; };
+  }, [squadIds]);
+  return useMemo<SquadPlayer[]>(() => m.teams[team].players.map((p) => ({
+    id: p.id, name: p.name, short_name: p.shortName, nation: p.nation, roles: p.roles, attrs: p.attrs, overall: overalls.get(p.id) ?? null, kit_number: p.number ?? null,
+  })), [m, team, overalls]);
+}
+
 /** Half-time: both managers can make subs and change shape and plan, then ready up. */
 export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, err, busy, talksOn = true, look = null }: {
   talksOn?: boolean; look?: Look | null; m: MatchView; ht: HalftimeState | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
@@ -348,20 +366,7 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, err, bus
   const [plan, setPlan] = useState<LineupValue | null>(null);
   const [talk, setTalk] = useState<string | null>(null);
   const cur = plan ?? start;
-  // the engine's players carry no rating number: read it so XI rating and the list aren't 0
-  const [overalls, setOveralls] = useState<Map<string, number | null>>(new Map());
-  const squadIds = m.teams[team].players.map((p) => p.id).join(',');
-  useEffect(() => {
-    if (!squadIds) return;
-    let gone = false;
-    createClient().from('footballers').select('id, overall').in('id', squadIds.split(',')).then(({ data }) => {
-      if (!gone && data) setOveralls(new Map(data.map((r) => [r.id as string, r.overall as number | null])));
-    });
-    return () => { gone = true; };
-  }, [squadIds]);
-  const squad = useMemo<SquadPlayer[]>(() => m.teams[team].players.map((p) => ({
-    id: p.id, name: p.name, short_name: p.shortName, nation: p.nation, roles: p.roles, attrs: p.attrs, overall: overalls.get(p.id) ?? null, kit_number: p.number ?? null,
-  })), [m, team, overalls]);
+  const squad = useSquad(m, team);
   const locked = useMemo(() => {
     if (!side || !start) return [];
     const free = new Set([...start.xi, ...side.available]);
@@ -417,6 +422,75 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, err, bus
         </div>
       )}
       {err && <p className="err" style={{ padding: '0 16px 12px' }}>{err}</p>}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- team management
+
+/** What the server says the manager's team will be at the next stoppage. */
+export interface ManageState { at: number; minute: number; team: HalftimeSide }
+
+/**
+ * Team management during play: subs, shape, roles and game plan. The match is
+ * held for everyone while it is open; the change goes in at the next stoppage.
+ */
+export function TeamManagement({ m, state, clubs, mySide, onConfirm, onCancel, busy, err }: {
+  m: MatchView; state: ManageState | null; clubs: [Club, Club]; mySide: 'home' | 'away';
+  onConfirm: (change: HalftimeChange) => void; onCancel: () => void; busy: boolean; err: string | null;
+}) {
+  const team = mySide === 'away' ? 1 : 0;
+  const side = state?.team ?? null;
+  const start = useMemo<LineupValue | null>(() => (side ? { formation: side.formation, xi: side.xi, roles: side.duties, mentality: side.mentality, tactics: side.tactics } : null), [side]);
+  const [plan, setPlan] = useState<LineupValue | null>(null);
+  const cur = plan ?? start;
+  const squad = useSquad(m, team);
+  const locked = useMemo(() => {
+    if (!side) return [];
+    const free = new Set([...side.xi, ...side.available]);
+    return squad.map((p) => p.id).filter((id) => !free.has(id));
+  }, [side, squad]);
+  const subsLeft = Math.max(0, MAX_SUBS - (side?.subsUsed ?? 0));
+  const incoming = cur && start ? cur.xi.filter((id) => !start.xi.includes(id)).length : 0;
+  const full = start?.xi.length === 11;
+
+  return (
+    <section className="panel" aria-label="Team management" id="team-management" style={{ marginTop: 4 }}>
+      <div className="panel-head">
+        <span className="row" style={{ gap: 8 }}>
+          <Crest primary={clubs[team].primary_color} secondary={clubs[team].secondary_color} look={clubs[team].club_look} size={16} />
+          <span className="lbl" style={{ color: 'var(--ink)' }}>Team management</span>
+        </span>
+        {state && <span className="lbl">Goes in at the next stoppage, around {state.minute}&apos;</span>}
+      </div>
+      {!state || !cur ? (
+        <div className="pad"><span className="muted">{err ?? 'Reading your team…'}</span></div>
+      ) : (
+        <div className="pad stack" style={{ gap: 16 }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="muted" style={{ fontSize: 14 }}>{full
+              ? 'The match is held for everyone while you decide. Drag a sub onto a player to bring him on, or change shape, roles and game plan.'
+              : 'Down to ten: you can change the game plan and roles, not the shape.'}</span>
+            <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {MAX_SUBS}</span>
+          </div>
+          {full ? (
+            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} />
+          ) : (
+            <div className="seg" role="group" aria-label="Mentality">
+              {MENTALITIES.map((x) => <button key={x} aria-pressed={cur.mentality === x} onClick={() => setPlan({ ...cur, mentality: x })}>{cap(x)}</button>)}
+            </div>
+          )}
+          <div className="row" style={{ gap: 12 }}>
+            <button className="btn primary" disabled={busy || !plan || incoming > subsLeft}
+              onClick={() => plan && onConfirm({ formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics })}>
+              <Icon name="check" /> {busy ? 'Making the changes…' : 'Confirm and play on'}
+            </button>
+            <button className="btn" disabled={busy} onClick={onCancel}><Icon name="x" size={12} /> Close without changes</button>
+            {plan && <button className="btn ghost small" disabled={busy} onClick={() => setPlan(null)}>Undo changes</button>}
+          </div>
+        </div>
+      )}
+      {err && state && <p className="err" style={{ padding: '0 16px 12px' }}>{err}</p>}
     </section>
   );
 }
