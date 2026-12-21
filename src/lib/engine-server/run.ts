@@ -9,10 +9,16 @@ import type { TeamSheet } from '../engine/types.ts';
 /** Bump when engine changes would change results for the same seed. */
 export const ENGINE_VERSION = 'spatial-0.13';
 
-/** Engine options that recreate a stored match: 0.11 lined up set pieces the old way; 0.11 and 0.12 had no tactic trade-offs. */
-export function versionOpts(version: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2 } {
+/**
+ * Engine options that recreate a stored match: 0.11 lined up set pieces the old way; 0.11 and 0.12 had
+ * no tactic trade-offs; up to 0.13 the ball's outcome was drawn at the kick (0.14 has a physical ball).
+ * No version means the live one.
+ */
+export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2 } {
+  const version = v ?? ENGINE_VERSION;
   const old = version === 'spatial-0.11' || version === 'spatial-0.12';
-  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2 };
+  const drawnBall = old || version === 'spatial-0.13';
+  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2 };
 }
 
 /**
@@ -23,7 +29,7 @@ export function versionOpts(version: string | undefined): { setPieces: 1 | 2; ta
  */
 export function replayable(version: string, formations: string[]): boolean {
   void formations;
-  return version === ENGINE_VERSION || version === 'spatial-0.12' || version === 'spatial-0.11';
+  return version === ENGINE_VERSION || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
 }
 
 export function newSeed(): number {
@@ -35,8 +41,8 @@ export function simulate(home: TeamSheet, away: TeamSheet, seed: number) {
 }
 
 /** simulate(), plus the engine's match object (frames, ball flights) for measuring. */
-export function simulateWithMatch(home: TeamSheet, away: TeamSheet, seed: number) {
-  const m = new SpatialMatch(structuredClone(home), structuredClone(away), { seed, homeAdvantage: true, autoSubs: true }).run();
+export function simulateWithMatch(home: TeamSheet, away: TeamSheet, seed: number, version = ENGINE_VERSION) {
+  const m = new SpatialMatch(structuredClone(home), structuredClone(away), { seed, homeAdvantage: true, autoSubs: true, ...versionOpts(version) }).run();
   return { match: m, result: resultOfRun(m) };
 }
 

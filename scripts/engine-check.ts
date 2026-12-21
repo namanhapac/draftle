@@ -19,7 +19,11 @@
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { simulateWithMatch, ENGINE_VERSION } from '../src/lib/engine-server/run.ts';
+import { simulateWithMatch, ENGINE_VERSION as LIVE_VERSION } from '../src/lib/engine-server/run.ts';
+// --version spatial-x.y measures another engine version than the live one (e.g. before it ships).
+// Workers don't see the command line, so the parent hands the version over.
+const vArg = process.argv.indexOf('--version');
+const ENGINE_VERSION: string = isMainThread ? (vArg > 0 ? process.argv[vArg + 1] : LIVE_VERSION) : workerData.version;
 import { FORMATIONS } from '../src/lib/engine/formations.ts';
 import { writeFileSync } from 'node:fs';
 import { buildSheet, type ClubRow, type FootballerRow } from '../src/lib/engine-server/sheet.ts';
@@ -118,7 +122,7 @@ interface Row {
 
 function runJob(j: Job): Row {
   const t0 = performance.now();
-  const { match: m, result: r } = simulateWithMatch(j.home, j.away, j.seed);
+  const { match: m, result: r } = simulateWithMatch(j.home, j.away, j.seed, ENGINE_VERSION);
   const cpuMs = performance.now() - t0;
   // Passes = every ball played to a team-mate (ground, through, lofted and crosses); long = lofted 30 m or more.
   const played = m.flights.filter((f) => f.kind === 'pass' || f.kind === 'through' || f.kind === 'long' || f.kind === 'cross');
@@ -163,7 +167,8 @@ if (!isMainThread) {
   const args = process.argv.slice(2);
   const outAt = args.indexOf('--out');
   const outFile = outAt >= 0 ? args[outAt + 1] : null;
-  const nums = args.filter((a, i) => !a.startsWith('--') && (outAt < 0 || i !== outAt + 1));
+  const vAt = args.indexOf('--version');
+  const nums = args.filter((a, i) => !a.startsWith('--') && (outAt < 0 || i !== outAt + 1) && (vAt < 0 || i !== vAt + 1));
   const perMatchup = Number(nums[0] ?? 24);
   const rounds = Number(nums[1] ?? 2);
   const pool = loadPool();
@@ -224,7 +229,7 @@ if (!isMainThread) {
   await Promise.all(
     Array.from({ length: n }, (_, k) =>
       new Promise<void>((resolve, reject) => {
-        const w = new Worker(new URL(import.meta.url), { workerData: { jobs: jobs.filter((_, i) => i % n === k) } });
+        const w = new Worker(new URL(import.meta.url), { workerData: { jobs: jobs.filter((_, i) => i % n === k), version: ENGINE_VERSION } });
         w.on('message', (r: Row) => rows.push(r));
         w.on('error', reject);
         w.on('exit', () => resolve());

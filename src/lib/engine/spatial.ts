@@ -22,6 +22,7 @@ import { slotScore } from './selection.ts';
 import { dutyMods, lean, validDuty, type DutyMods } from './duties.ts';
 import { chemistryMultiplier, teamLinks, type LinkInfo } from './chemistry.ts';
 import type { Counters } from './engine.ts';
+import { BALL, airTime, dipFor, groundSpeedFor, groundTime, loftFor, predict, speedOf, stepBall, type BallState, type PathPoint } from './ball.ts';
 
 export const W = 105;
 export const H = 68;
@@ -135,6 +136,49 @@ export const SPATIAL = {
   // Dead-ball time (seconds) before a restart is taken.
   /** Most a wall blocks of direct free kicks (spatial-0.12 set pieces). */
   wallBlock: 0.26,
+  /** Physical ball (spatial-0.14): strike error, touches and keepers. */
+  ball: {
+    /** Pass direction error (radians) at skill 7, no pressure; less for better passers. */
+    passYaw: 0.06,
+    /** Pass pace error (share of speed). */
+    passPace: 0.07,
+    maxPass: 27,
+    /** Ground pass speed on arrival (m/s) is this plus 0.4 per metre: firm to feet. */
+    arrive: 6,
+    /** A passer's read of an interception: most a defender who gets there first cuts out, how sharply that falls with time behind the receiver (per s), and the even point. */
+    cutMax: 0.85,
+    cutSharp: 5,
+    cutBias: -0.5,
+    /** Shot direction error (radians) at skill 7. */
+    shotErr: 0.35,
+    /** Shots are aimed this far inside a post, plus up to aimSpread more (m). */
+    aimInset: 0.35,
+    aimSpread: 1.0,
+    /** Keeper's time to read a shot (s) at 12 goalkeeping; dive speed (m/s). */
+    gkReact: 0.2,
+    gkDive: 4.2,
+    /** Chance an unready player gets a leg to a ball passing through his reach, before its speed. */
+    reflex: 0.8,
+    /** Extra reach (m) of a player going for a ball he expects. */
+    prepReach: 0.4,
+    /** Share of his normal reach a player has for a ball he wasn't expecting. */
+    reflexReach: 0.7,
+    /** Time (s) to read a ball played by someone else, at 10 anticipation. */
+    read: 0.38,
+    /** Share of that time a defender in his own box needs for a cross. */
+    boxRead: 0.5,
+    /** How far a defender stretches to block a shot he has seen coming (m). */
+    lunge: 0.9,
+    /** Chance a defender stretching for a shot within that reach gets something on it. */
+    blockReach: 0.6,
+    /** Distance (m) at which a nearby opponent contests a ball in the air / on the ground. */
+    contestAir: 2.0,
+    /** Edge (attribute points) a defender facing an aerial ball has over the man in front of him. */
+    defAir: 1.5,
+    contestGround: 1.1,
+    /** Control: added to the touch score (higher = cleaner first touches). */
+    control: 0.8,
+  },
   restartDelay: { kickoff: 4, goal: 45, throw: [10, 20], goalkick: [18, 30], corner: [22, 34], freekick: [16, 32], penalty: [35, 50] } as Record<string, number | [number, number]>,
 };
 
@@ -164,6 +208,42 @@ export interface Body {
   stumble: number;
   /** Caught facing the wrong way (ball played in behind, or lost upfield): turning, not yet sprinting back. */
   turn: number;
+  /** Physical ball: can't play it again until then (just struck it, or it came off him). */
+  nt: number;
+}
+
+/** The ball as last struck, deflected or knocked loose (physical ball). */
+interface Kick {
+  kind: FlightKind;
+  from: Body;
+  team: 0 | 1;
+  t0: number;
+  /** Who it is meant for, if anyone. */
+  to: Body | null;
+  /** Played to a team-mate (counts as a pass). */
+  pass: boolean;
+  /** Team-mates beyond the line when it was played. */
+  offside: Body[];
+  shot: {
+    s: Body; xg: number; chance: ChanceType; creator?: Body; minute: number; extra?: number; t0: number;
+    pos: { x: number; y: number }; keeper: Body | null; penalty: boolean;
+    /** A defender got a touch on it: blocked, unless it still goes in. */
+    blocker?: Body;
+  } | null;
+  log: BallFlight | null;
+  corner: boolean;
+  /** An opponent has touched it since it was played. */
+  oppTouched: boolean;
+}
+
+interface Chase {
+  b: Body;
+  /** Seconds from now to where he meets it. */
+  t: number;
+  x: number;
+  y: number;
+  /** Time to spare: he can time his run. */
+  slack: number;
 }
 
 interface OnPitch {
@@ -240,6 +320,23 @@ export interface BallFlight {
 /** One recorded tick for the viewer. Layout: see FRAME_HEAD. */
 export const FRAME_HEAD = 8; // t, ballX, ballY, ballZ, ownerIdx, state(0 owned 1 flight 2 pending 3 dead), poss, minute
 
+const boxes = new WeakMap<PathPoint[], [number, number, number, number]>();
+/** The rectangle a predicted path stays inside. */
+function boxOf(path: PathPoint[]): [number, number, number, number] {
+  let bb = boxes.get(path);
+  if (!bb) {
+    bb = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of path) {
+      if (p.x < bb[0]) bb[0] = p.x;
+      if (p.y < bb[1]) bb[1] = p.y;
+      if (p.x > bb[2]) bb[2] = p.x;
+      if (p.y > bb[3]) bb[3] = p.y;
+    }
+    boxes.set(path, bb);
+  }
+  return bb;
+}
+
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const sig = (z: number) => 1 / (1 + Math.exp(-z));
 const hyp = Math.hypot;
@@ -279,6 +376,8 @@ export class SpatialMatch {
   readonly opts: MatchOptions;
   /** Tactic trade-offs on (spatial-0.13 and later). */
   private readonly v2: boolean;
+  /** Physical ball (spatial-0.14 and later). */
+  private readonly pb: boolean;
   readonly events: MatchEvent[] = [];
   readonly score: [number, number] = [0, 0];
   readonly states = new Map<string, PlayerMatchState>();
@@ -317,7 +416,7 @@ export class SpatialMatch {
 
   // Ball
   private ball = { x: W / 2, y: H / 2, z: 0 };
-  private bs: 'owned' | 'flight' | 'pending' | 'dead' = 'dead';
+  private bs: 'owned' | 'flight' | 'pending' | 'dead' | 'free' = 'dead';
   private owner: Body | null = null;
   private flight: Flight | null = null;
   private pending: { by: Body; since: number } | null = null;
@@ -343,6 +442,7 @@ export class SpatialMatch {
     this.teams = [home, away];
     this.opts = { homeAdvantage: true, autoSubs: true, ...opts };
     this.v2 = this.opts.tactics !== 1;
+    this.pb = this.opts.ball !== 1;
     this.rng = new Rng(opts.seed);
     this.stoppage = [this.rng.int(1, 4), this.rng.int(2, 6)];
     // separate stream so the day factor doesn't shift every later draw
@@ -663,13 +763,16 @@ export class SpatialMatch {
       cooldown: 0,
       stumble: 0,
       turn: 0,
+      nt: 0,
     };
     this.bodies.set(id, b);
+    this.tfCache = null;
     return b;
   }
 
   private replaceBody(old: Body, nb: Body) {
     this.bodies.delete(old.id);
+    this.tfCache = null;
     nb.x = old.x;
     nb.y = old.y;
     if (this.owner === old) this.owner = nb;
@@ -681,12 +784,45 @@ export class SpatialMatch {
       if (this.flight.from === old) this.flight.from = nb;
     }
     if (this.lastPass?.to === old || this.lastPass?.from === old) this.lastPass = null;
+    this.forgetBody(old, nb);
+  }
+
+  /** Physical ball: a player leaves the pitch while it is loose. */
+  private forgetBody(old: Body, nb: Body | null) {
+    const k = this.kick;
+    if (k) {
+      if (k.to === old) k.to = nb;
+      if (k.from === old && nb) k.from = nb;
+      k.offside = k.offside.filter((b) => b !== old);
+      if (k.shot) {
+        if (k.shot.s === old && nb) k.shot.s = nb;
+        if (k.shot.creator === old) k.shot.creator = undefined;
+        if (k.shot.keeper === old) k.shot.keeper = null;
+      }
+    }
+    if (this.lastTouch === old) this.lastTouch = nb;
+    for (const t of [0, 1] as const) if (this.lastOf[t] === old) this.lastOf[t] = nb;
+    if (this.chase[0]?.b === old) this.chase[0] = null;
+    if (this.chase[1]?.b === old) this.chase[1] = null;
+    if (this.gkPlan?.gk === old) this.gkPlan = null;
   }
 
   /** Remove a player from the pitch (red card, injury with no subs). */
   private removeBody(b: Body) {
     this.bodies.delete(b.id);
-    if (this.owner === b || this.pending?.by === b) {
+    this.tfCache = null;
+    if (this.pb) {
+      this.forgetBody(b, null);
+      if (this.kick?.from === b) {
+        const nb = this.nearest([...this.bodies.values()], this.ball.x, this.ball.y);
+        if (nb) this.kick.from = nb;
+      }
+      if (this.owner === b) {
+        // Down with the ball: it is loose where he fell.
+        const nb = this.nearest([...this.bodies.values()], this.ball.x, this.ball.y);
+        if (nb) this.spill(nb, this.ball.x, this.ball.y, 0.5);
+      }
+    } else if (this.owner === b || this.pending?.by === b) {
       this.owner = null;
       this.bs = 'pending';
       const nb = this.nearest([...this.bodies.values()], this.ball.x, this.ball.y);
@@ -700,6 +836,7 @@ export class SpatialMatch {
   }
 
   private refreshChemistry() {
+    this.tfCache = null;
     for (const t of [0, 1] as const) {
       const on = this.onPitch(t).map((o) => ({ player: o.player, slot: o.slot }));
       this.links[t] = teamLinks(on);
@@ -743,7 +880,13 @@ export class SpatialMatch {
     return 1;
   }
 
+  /** teamFactor() per side, kept until the chemistry or the men on the pitch change. */
+  private tfCache: [number, number] | null = null;
   private teamFactor(t: 0 | 1): number {
+    if (!this.tfCache) this.tfCache = [this.teamFactorNow(0), this.teamFactorNow(1)];
+    return this.tfCache[t];
+  }
+  private teamFactorNow(t: 0 | 1): number {
     let n = 0;
     for (const b of this.bodies.values()) if (b.team === t) n++;
     const missing = Math.max(0, 11 - n);
@@ -858,7 +1001,7 @@ export class SpatialMatch {
     f[2] = this.ball.y;
     f[3] = this.ball.z;
     f[4] = this.owner && this.bs === 'owned' ? this.owner.idx : -1;
-    f[5] = { owned: 0, flight: 1, pending: 2, dead: 3 }[this.bs];
+    f[5] = { owned: 0, flight: 1, pending: 2, dead: 3, free: 4 }[this.bs];
     f[6] = this.poss;
     f[7] = this.minute;
     for (let i = 0; i < this.roster.length; i++) {
@@ -910,7 +1053,7 @@ export class SpatialMatch {
   }
 
   private checkPeriodEnd(): boolean {
-    const shotInAir = this.bs === 'flight' && this.flight?.kind === 'shot';
+    const shotInAir = (this.bs === 'flight' && this.flight?.kind === 'shot') || (this.bs === 'free' && !!this.kick?.shot);
     const settingUp = this.bs === 'dead' && (this.restart?.kind === 'penalty' || this.restart?.kind === 'corner');
     if (shotInAir || settingUp) return false;
     if (this.half === 1 && this.minute >= 45 + this.stoppage[0]) {
@@ -921,6 +1064,8 @@ export class SpatialMatch {
       this.owner = null;
       this.flight = null;
       this.pending = null;
+      this.kick = null;
+      this.gkPlan = null;
       this.setRestart('kickoff', 1, W / 2, H / 2, SPATIAL.restartDelay.kickoff as number);
       this.teleportToTargets();
       return true;
@@ -952,6 +1097,7 @@ export class SpatialMatch {
       }
       return;
     }
+    if (this.bs === 'free') return this.updateFree();
     if (this.bs === 'flight') {
       const f = this.flight!;
       const u = clamp((this.t - f.t0) / f.dur, 0, 1);
@@ -1000,6 +1146,13 @@ export class SpatialMatch {
     this.ball.x = b.x;
     this.ball.y = b.y;
     this.ball.z = 0;
+    if (this.pb) {
+      this.kick = null;
+      this.gkPlan = null;
+      this.chase = [null, null];
+      this.lastTouch = b;
+      this.lastOf[b.team] = b;
+    }
     this.poss = b.team;
     this.gkHold = !!opts.held;
     this.carried = 0;
@@ -1075,6 +1228,7 @@ export class SpatialMatch {
   }
 
   private looseBall(x: number, y: number, attackerShare = 1) {
+    if (this.pb) return this.spill(this.lastTouch, x, y);
     const list = [...this.bodies.values()].filter((b) => hyp(b.x - x, b.y - y) < 12);
     const pool = list.length ? list : [this.nearest([...this.bodies.values()], x, y)!];
     const winner = this.rng.weighted(pool, (b) => (1 / (1 + hyp(b.x - x, b.y - y)) ** 2) * (b.team === this.poss ? attackerShare : 1) * (0.6 + (this.e(b, 'anticipation') + this.e(b, 'acceleration')) / 50));
@@ -1085,6 +1239,7 @@ export class SpatialMatch {
   }
 
   private clearance(by: Body, x: number, y: number, header: false | 'header' | 'cross' = false) {
+    if (this.pb) return this.clearPhys(by, x, y, header);
     const t = by.team;
     // A clearance goes as far as it can be hit: against a high line that can be
     // over the top, into the space behind for someone to chase.
@@ -1156,6 +1311,8 @@ export class SpatialMatch {
       // A runner can also be found with a ball over the top of the defence.
       const variants: [FlightKind, boolean][] = [[kind, false]];
       if (running && mx > cx + 4 && dist0 > 15 && kind !== 'cross') variants.push(['long', true]);
+      // With a real ball, a long pass can go along the ground too.
+      if (this.pb && kind === 'long' && dist0 < 45) variants.push(['pass', false]);
       for (const [vk, overTop] of variants) {
       const kind = vk;
       const plan = this.planPass(c, m, kind, overTop);
@@ -1180,7 +1337,7 @@ export class SpatialMatch {
       if (kind === 'through' || kind === 'long') U = lean(U, cdm.through);
       else if (kind === 'cross') U = lean(U, cdm.cross * (0.85 + 0.15 * this.dm(m).box));
       else if (dist0 < 16) U = lean(U, cdm.safe);
-      opts.push({ U, go: () => this.executePass(c, m, kind, plan), k: (overTop ? 'over' : kind) + ':' + plan.p.toFixed(2) + '@' + Math.round(tx) });
+      opts.push({ U, go: () => this.executePass(c, m, kind, plan, overTop), k: (overTop ? 'over' : kind) + ':' + plan.p.toFixed(2) + '@' + Math.round(tx) });
       }
     }
 
@@ -1291,6 +1448,10 @@ export class SpatialMatch {
     y = clamp(y, 1, H - 1);
     dist = hyp(x - c.x, y - c.y);
     dur = dist / speed + (lofted ? 0.35 : 0.05);
+    if (this.pb) {
+      const o = this.passOdds(c, m, kind, overTop, x, y);
+      return { x, y, p: o.p, dur: o.dur, speed, peak: lofted ? 3 + dist * 0.12 : kind === 'through' ? 0.3 : 0 };
+    }
     let p = 1 - dist * SPATIAL.passErrPerM * (1.35 - crea / 20) * (kind === 'through' ? 1.4 : 1);
     if (lofted) {
       // Contest where it lands.
@@ -1341,7 +1502,8 @@ export class SpatialMatch {
     return (SPATIAL.interceptMax / (1 + Math.exp(margin * SPATIAL.interceptSharp))) * skill;
   }
 
-  private executePass(c: Body, m: Body, kind: FlightKind, plan: { x: number; y: number; p: number; dur: number; speed: number; peak: number }) {
+  private executePass(c: Body, m: Body, kind: FlightKind, plan: { x: number; y: number; p: number; dur: number; speed: number; peak: number }, overTop = false) {
+    if (this.pb) return this.passPhys(c, m, kind, plan, overTop);
     const t = c.team;
     const d: 0 | 1 = t === 0 ? 1 : 0;
     this.counters.get(c.id)!.passes++;
@@ -1632,6 +1794,7 @@ export class SpatialMatch {
 
   private gainT = 0;
   private shoot(s: Body, opts: { header?: boolean; corner?: boolean; freekick?: boolean; penalty?: boolean }) {
+    if (this.pb) return this.shootPhys(s, opts);
     const t = s.team;
     const d: 0 | 1 = t === 0 ? 1 : 0;
     const chance = this.chanceType(s, opts);
@@ -1915,6 +2078,12 @@ export class SpatialMatch {
     this.carry = null;
     this.gkHold = false;
     if (this.flight && this.flight.res.type !== 'offside') this.flight = null;
+    if (this.pb) {
+      this.kick = null;
+      this.gkPlan = null;
+      this.chase = [null, null];
+      this.bst.vx = this.bst.vy = this.bst.vz = 0;
+    }
     x = clamp(x, kind === 'corner' ? 0.5 : 1, kind === 'corner' ? W - 0.5 : W - 1);
     const direct = kind === 'freekick' && fx(team, x) > 76 && Math.abs(y - H / 2) < 18 && !inBox(fx(team, x), fy(team, y));
     this.restart = { kind, team, x, y, at: this.t + wait, taker: this.pickTaker(kind, team, x, y), direct };
@@ -1972,6 +2141,7 @@ export class SpatialMatch {
       case 'penalty':
         return this.shoot(tk, { penalty: true });
       case 'corner': {
+        if (this.pb) return this.cornerPhys(tk, r);
         const targets = this.teamBodies(t).filter((b) => b !== tk && inBox(fx(t, b.x), fy(t, b.y)));
         const m = targets.length ? this.rng.weighted(targets, (b) => (0.6 * this.e(b, 'heading') + 0.4 * this.e(b, 'strength')) ** 2) : null;
         const lx = m ? m.x : fx(t, W - 8);
@@ -2007,6 +2177,10 @@ export class SpatialMatch {
 
   private refPoint(): { x: number; y: number } {
     if (this.bs === 'flight' && this.flight) return { x: this.flight.x1, y: this.flight.y1 };
+    if (this.bs === 'free') {
+      const c = [this.chase[0], this.chase[1]].filter((c): c is Chase => !!c).sort((a, b) => a.t - b.t)[0];
+      if (c) return { x: c.x, y: c.y };
+    }
     if (this.bs === 'dead' && this.restart) return { x: this.restart.x, y: this.restart.y };
     return { x: this.ball.x, y: this.ball.y };
   }
@@ -2121,6 +2295,21 @@ export class SpatialMatch {
         b.urgent = true;
       }
     }
+    if (this.bs === 'free') {
+      this.assignChasers();
+      for (const c of this.chase) {
+        if (!c) continue;
+        c.b.tx = c.x;
+        c.b.ty = c.y;
+        c.b.urgent = true;
+      }
+      const gp = this.gkPlan;
+      if (gp && gp.kick === this.kick && this.bodies.has(gp.gk.id)) {
+        gp.gk.tx = gp.x;
+        gp.gk.ty = gp.y;
+        gp.gk.urgent = true;
+      }
+    }
     if (this.bs === 'pending' && this.pending) {
       const pb = this.pending.by;
       pb.tx = this.ball.x;
@@ -2139,7 +2328,8 @@ export class SpatialMatch {
       carrier.task = null;
     }
     // Tasks are consumed once the ball has arrived.
-    if (this.bs !== 'flight') for (const b of this.bodies.values()) b.task = null;
+    if (this.bs !== 'flight' && this.bs !== 'free') for (const b of this.bodies.values()) b.task = null;
+    if (this.bs === 'free') for (const b of this.bodies.values()) if (b !== this.gkPlan?.gk) b.task = null;
   }
 
   private attackingMovement(t: 0 | 1, c: Body | null, ref: { x: number; y: number }) {
@@ -2575,6 +2765,11 @@ export class SpatialMatch {
           const left = fl.t0 + fl.dur - this.t;
           if (left > 0.1) want = Math.min(top, Math.max(d / left, 2.5));
         }
+        // Physical ball: a man with time to spare times his run to meet it on the move.
+        if (this.bs === 'free') {
+          const c = this.chase[b.team];
+          if (c && c.b === b && c.slack > 0.4 && c.t > 0.2) want = Math.min(top, Math.max(d / c.t, 3));
+        }
         if (this.bs === 'dead') want = Math.min(want, b.urgent ? top : top * 0.5);
       }
       if (b.stumble > this.t) want = Math.min(want, 1.2);
@@ -2589,6 +2784,9 @@ export class SpatialMatch {
           if (od < 1.6 && (ox * dx + oy * dy) / (od * d) > 0.5) want = Math.min(want, 1.6);
         }
       }
+      // Physical ball: a man going to a spot brakes in time to stop on it,
+      // rather than running through it at full pace.
+      if (this.bs === 'free' && this.chase[b.team]?.b === b && d > 0) want = Math.min(want, Math.sqrt(2 * (3.2 + 0.12 * raw(b.player, 'acceleration')) * d));
       const wvx = d > 0 ? (dx / d) * want : 0;
       const wvy = d > 0 ? (dy / d) * want : 0;
       const acc = (3.2 + 0.12 * raw(b.player, 'acceleration')) * DT;
@@ -2701,5 +2899,737 @@ export class SpatialMatch {
     }
     this.events.push(e);
     this.feelEvent(e);
+  }
+
+  // ======================= physical ball (spatial-0.14) =======================
+  //
+  // From 0.14 nothing is decided when the ball is struck. The kicker picks a
+  // target and how to hit it; his own error is added; then the ball flies,
+  // bounces and rolls (ball.ts). Every quarter second each side sends the
+  // player who can get to it soonest; whoever's reach it passes through gets
+  // a touch, and how clean that touch is depends on how fast and high it is
+  // coming, whether he was expecting it, and who is on him. Interceptions,
+  // blocks, saves, knock-downs and second balls all come out of that.
+
+  /** Under 0.14 the ball is free: struck, deflected or loose, and nobody has it. */
+  private kick: Kick | null = null;
+  private bst: BallState = { x: W / 2, y: H / 2, z: 0, vx: 0, vy: 0, vz: 0, g: BALL.g };
+  private lastTouch: Body | null = null;
+  /** The last player of each side to touch it (own goals go to the other side's last). */
+  private lastOf: [Body | null, Body | null] = [null, null];
+  private chase: [Chase | null, Chase | null] = [null, null];
+  private gkPlan: { gk: Body; at: number; x: number; y: number; z: number; p: number; kick: Kick } | null = null;
+  private path: PathPoint[] = [];
+
+  private pressure01(b: Body): number {
+    const d = this.minDist(b.team === 0 ? 1 : 0, b.x, b.y);
+    return clamp((3 - d) / 3, 0, 1);
+  }
+
+  /** Highest a player can play the ball: a jumping header, or a keeper's hands in his area. */
+  private reachZ(b: Body, hands: boolean): number {
+    if (hands) return 2.75;
+    return 2.2 + 0.025 * (this.e(b, 'heading') - 12);
+  }
+
+  /** May this keeper use his hands here (his own area, not from a team-mate's pass)? */
+  private handsOk(b: Body, x: number, y: number, k: Kick | null): boolean {
+    if (!this.isGk(b)) return false;
+    if (fx(b.team, x) > 16.5 || Math.abs(y - H / 2) > 20.16) return false;
+    return !(k && k.pass && k.team === b.team);
+  }
+
+  /** Put the ball in play from the current spot with this velocity. */
+  private strikeBall(k: Kick, vx: number, vy: number, vz: number, g = BALL.g) {
+    this.bs = 'free';
+    this.owner = null;
+    this.carry = null;
+    this.flight = null;
+    this.pending = null;
+    this.duelPending = null;
+    this.gkHold = false;
+    this.bst = { x: this.ball.x, y: this.ball.y, z: this.ball.z, vx, vy, vz, g };
+    this.kick = k;
+    this.lastTouch = k.from;
+    this.lastOf[k.from.team] = k.from;
+    k.from.nt = this.t + 0.3;
+    this.gkPlan = null;
+    this.planKeeper();
+  }
+
+  private logFlight(kind: FlightKind, x1: number, y1: number, dur: number, peak: number): BallFlight {
+    const f: BallFlight = { kind, t0: this.t, dur: Math.max(0.15, dur), x0: this.ball.x, y0: this.ball.y, x1, y1, peak };
+    this.flights.push(f);
+    return f;
+  }
+
+  /** Angle error (radians) and speed error (share) of a strike by this player. */
+  private strikeError(c: Body, skill: number, lofted: boolean, extra = 1): { yaw: number; pace: number } {
+    const p = this.pressure01(c);
+    const s = (1.35 - skill / 20) * (1 + 0.6 * p) * extra;
+    return { yaw: this.rng.normal() * SPATIAL.ball.passYaw * s * (lofted ? 1.5 : 1), pace: this.rng.normal() * SPATIAL.ball.passPace * s * (lofted ? 1.3 : 1) };
+  }
+
+  private passPhys(c: Body, m: Body, kind: FlightKind, plan: { x: number; y: number; p: number; dur: number; speed: number; peak: number }, overTop = false) {
+    const t = c.team;
+    this.counters.get(c.id)!.passes++;
+    const offLine = this.offsideLine(t);
+    const offside: Body[] = [];
+    for (const b of this.teamBodies(t)) {
+      if (b === c || this.isGk(b)) continue;
+      const bx = fx(t, b.x + b.vx * 0.1);
+      if (bx > offLine + 0.4 && bx > fx(t, c.x)) offside.push(b);
+    }
+    const lofted = kind === 'long' || kind === 'cross' || overTop;
+    const skill = this.passSkill(c, kind);
+    const L = this.launchFor(c.x, c.y, kind, overTop, plan.x, plan.y, skill);
+    const err = this.strikeError(c, skill, lofted, kind === 'through' ? 1.2 : 1);
+    const yaw = L.yaw + err.yaw;
+    const vh = L.vh * (1 + err.pace);
+    const vz = L.vz * (1 + err.pace * 0.5);
+    const dur = L.dur;
+    const peak = (vz * vz) / (2 * BALL.g);
+    this.lastPass = { from: c, to: m, kind, t: this.t, fromX: fx(t, c.x), fromY: fy(t, c.y), toX: fx(t, plan.x) };
+    if (this.v2 && (kind === 'through' || kind === 'long') && m.run?.phase === 'go') this.caughtTurning(t, plan.x, plan.y);
+    const log = this.logFlight(kind, plan.x, plan.y, dur, peak);
+    this.strikeBall({ kind, from: c, team: t, t0: this.t, to: m, pass: true, offside, shot: null, log, corner: false, oppTouched: false }, Math.cos(yaw) * vh, Math.sin(yaw) * vh, vz);
+  }
+
+  private passSkill(c: Body, kind: FlightKind): number {
+    return this.e(c, kind === 'through' ? 'vision' : kind === 'cross' ? 'crossing' : 'passing');
+  }
+
+  /** How a pass from (x0, y0) to (x1, y1) is struck, before the passer's error. */
+  private launchFor(x0: number, y0: number, kind: FlightKind, overTop: boolean, x1: number, y1: number, skill: number): { vh: number; vz: number; yaw: number; dur: number } {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dist = Math.max(1, hyp(dx, dy));
+    const yaw = Math.atan2(dy, dx);
+    if (kind === 'long' || kind === 'cross' || overTop) {
+      // A cross is aimed at head height; a long ball to drop at his feet.
+      const h = kind === 'cross' ? 1.7 : 0.4;
+      const td = dist / (kind === 'cross' ? 22 : 19) + 0.45;
+      const l = loftFor(dist, td, h);
+      return { vh: l.vh, vz: l.vz, yaw, dur: td };
+    }
+    // Firm to feet; a ball into space is weighted for the runner to meet.
+    const arrive = kind === 'through' ? 6 + 0.15 * dist : clamp(SPATIAL.ball.arrive + 0.4 * dist + 0.15 * (skill - 12), 8, 16);
+    const vh = Math.min(SPATIAL.ball.maxPass, groundSpeedFor(dist, arrive));
+    let dur = groundTime(vh, dist);
+    if (!Number.isFinite(dur)) dur = dist / Math.max(1, vh);
+    return { vh, vz: 0, yaw, dur };
+  }
+
+  /**
+   * The passer's read of a pass with a real ball: where it would go if struck
+   * true, who gets there first, and how likely the man it is for is to bring
+   * it down. Used to pick passes; the strike itself then has its error.
+   */
+  private passOdds(c: Body, m: Body, kind: FlightKind, overTop: boolean, x: number, y: number): { p: number; dur: number } {
+    const t = c.team;
+    const d: 0 | 1 = t === 0 ? 1 : 0;
+    const skill = this.passSkill(c, kind);
+    const L = this.launchFor(c.x, c.y, kind, overTop, x, y, skill);
+    const path = predict({ x: c.x, y: c.y, z: 0.05, vx: Math.cos(L.yaw) * L.vh, vy: Math.sin(L.yaw) * L.vh, vz: L.vz, g: BALL.g }, 4, 0.1);
+    const k = { kind, from: c, team: t, t0: this.t, to: m, pass: true, offside: [], shot: null, log: null, corner: false, oppTouched: false } as Kick;
+    const r = this.interceptOf(m, path, k);
+    // Each defender who can get there before him, or at the same moment, may cut it out.
+    let p = 1;
+    for (const o of this.teamBodies(d)) {
+      const oc = this.interceptOf(o, path, k, r.t + 1.2 + 1e-9);
+      if (oc.t > r.t + 1.2) continue;
+      p *= 1 - SPATIAL.ball.cutMax * sig((r.t - oc.t) * SPATIAL.ball.cutSharp + SPATIAL.ball.cutBias);
+    }
+    // The ball when he meets it: how fast and high, and who is on him.
+    const pt = path.find((q) => q.t >= r.t - 1e-6) ?? path[path.length - 1];
+    if (pt) {
+      const dr = this.minDist(d, r.x, r.y);
+      const press = clamp((3 - dr) / 3, 0, 1);
+      const D = (pt.z > 0.6 ? (0.8 * pt.v) / 12 + 0.5 : (0.85 * pt.v) / 16) + press * 0.4;
+      p *= sig(3 * ((this.e(m, 'firstTouch') / 20) * 2.2 - D) + SPATIAL.ball.control);
+      // Out of play before he gets there.
+      if (r.x <= 0.5 || r.x >= W - 0.5 || r.y <= 0.5 || r.y >= H - 0.5) p *= 0.3;
+    }
+    // How true he can strike it over that distance.
+    const dist = hyp(x - c.x, y - c.y);
+    p *= 1 - dist * SPATIAL.passErrPerM * (1.35 - skill / 20) * (kind === 'through' ? 1.4 : 1) * (kind === 'long' || kind === 'cross' || overTop ? 1.5 : 1);
+    return { p: clamp(p, 0.01, 0.995), dur: r.t };
+  }
+
+  private clearPhys(by: Body, x: number, y: number, header: false | 'header' | 'cross' = false) {
+    const t = by.team;
+    const tx = fx(t, clamp(fx(t, x) + 35 + this.rng.next() * 30 * (0.6 + this.e(by, 'strength') / 50), 38, 85));
+    const ty = clamp(y + (this.rng.next() - 0.5) * 40, 2, H - 2);
+    const dist = hyp(tx - this.ball.x, ty - this.ball.y);
+    const err = this.strikeError(by, this.e(by, header ? 'heading' : 'passing'), true, header ? 1.6 : 1.3);
+    const yaw = Math.atan2(ty - this.ball.y, tx - this.ball.x) + err.yaw;
+    const td = dist / 20 + 0.9;
+    const l = loftFor(dist, td, 0);
+    const log = this.logFlight('clear', tx, ty, td, (l.vz * l.vz) / (2 * BALL.g));
+    this.poss = t;
+    this.strikeBall({ kind: 'clear', from: by, team: t, t0: this.t, to: null, pass: false, offside: [], shot: null, log, corner: false, oppTouched: false }, Math.cos(yaw) * l.vh * (1 + err.pace), Math.sin(yaw) * l.vh * (1 + err.pace), l.vz);
+  }
+
+  private cornerPhys(tk: Body, r: Restart) {
+    const t = r.team;
+    const targets = this.teamBodies(t).filter((b) => b !== tk && inBox(fx(t, b.x), fy(t, b.y)));
+    const m = targets.length ? this.rng.weighted(targets, (b) => (0.6 * this.e(b, 'heading') + 0.4 * this.e(b, 'strength')) ** 2) : null;
+    const lx = m ? m.x : fx(t, W - 8);
+    const ly = m ? m.y : H / 2;
+    this.lastPass = m ? { from: tk, to: m, kind: 'cross', t: this.t, fromX: fx(t, r.x), fromY: fy(t, r.y), toX: fx(t, lx) } : null;
+    this.counters.get(tk.id)!.passes++;
+    const dist = hyp(lx - this.ball.x, ly - this.ball.y);
+    const err = this.strikeError(tk, this.e(tk, 'crossing'), true, 1.1);
+    const yaw = Math.atan2(ly - this.ball.y, lx - this.ball.x) + err.yaw;
+    const td = dist / 21 + 0.5;
+    const l = loftFor(dist, td, 1.8);
+    const log = this.logFlight('cross', lx, ly, td, (l.vz * l.vz) / (2 * BALL.g));
+    this.strikeBall({ kind: 'cross', from: tk, team: t, t0: this.t, to: m, pass: true, offside: [], shot: null, log, corner: true, oppTouched: false }, Math.cos(yaw) * l.vh * (1 + err.pace), Math.sin(yaw) * l.vh * (1 + err.pace), l.vz * (1 + err.pace * 0.5));
+  }
+
+  /** The ball comes loose (a tackle, a scramble): it squirts off at a few m/s. */
+  private spill(by: Body | null, x: number, y: number, speed = 3 + this.rng.next() * 4) {
+    this.ball.x = clamp(x, 0.5, W - 0.5);
+    this.ball.y = clamp(y, 0.5, H - 0.5);
+    this.ball.z = 0;
+    const a = this.rng.next() * Math.PI * 2;
+    const from = by ?? this.nearest([...this.bodies.values()], x, y)!;
+    this.strikeBall({ kind: 'pass', from, team: from.team, t0: this.t, to: null, pass: false, offside: [], shot: null, log: null, corner: false, oppTouched: false }, Math.cos(a) * speed, Math.sin(a) * speed, this.rng.next() * 1.5);
+    from.nt = this.t + 0.5;
+  }
+
+  private shootPhys(s: Body, opts: { header?: boolean; corner?: boolean; freekick?: boolean; penalty?: boolean }) {
+    const t = s.team;
+    const d: 0 | 1 = t === 0 ? 1 : 0;
+    const chance = this.chanceType(s, opts);
+    let xg = opts.penalty ? 0.78 : this.shotXg(s, !!opts.header) * (opts.freekick ? 0.95 : 1);
+    xg = Math.round(clamp(xg, 0.01, 0.85) * 100) / 100;
+    const gk = this.gkOf(d);
+    const far = hyp(fx(t, s.x) - W, fy(t, s.y) - H / 2) > 18;
+    const skillAttr = opts.header ? 'heading' : far && !opts.penalty ? 'longShots' : 'finishing';
+    const skill = 0.75 * this.e(s, skillAttr) + 0.25 * this.e(s, 'composure');
+    this.counters.get(s.id)!.shots++;
+    const lp = this.lastPass;
+    const creator = lp && lp.to === s && lp.from !== s && this.t - lp.t < 7 && lp.from.team === t ? lp.from : undefined;
+    if (creator) this.counters.get(creator.id)!.keyPasses++;
+    // Where he aims: inside a post, usually the side the keeper has left open.
+    const gx = fx(t, W + 0.6);
+    const gkY = gk ? gk.y : H / 2;
+    const open = gkY > H / 2 ? -1 : 1;
+    const side = opts.penalty ? (this.rng.chance(0.5) ? 1 : -1) : this.rng.chance(0.68) ? open : -open;
+    const inset = SPATIAL.ball.aimInset + this.rng.next() * SPATIAL.ball.aimSpread;
+    const aimY = H / 2 + side * (GOAL_HALF - inset);
+    const aimZ = opts.header ? 0.2 + this.rng.next() * 1.6 : this.rng.chance(0.45) ? 0.15 + this.rng.next() * 0.5 : 0.6 + this.rng.next() * 1.6;
+    const z0 = opts.header ? Math.max(1.5, this.ball.z) : 0.1;
+    this.ball.z = z0;
+    const dist = hyp(gx - this.ball.x, aimY - this.ball.y);
+    const power = opts.header ? 10 + 0.3 * this.e(s, 'heading') : opts.penalty ? 23 : 20 + 0.4 * this.e(s, far ? 'longShots' : 'finishing');
+    const p = this.pressure01(s);
+    const sd = SPATIAL.ball.shotErr * (1.35 - skill / 20) * (1 + 0.5 * p) * (opts.header ? 1.5 : 1) * (opts.penalty ? 0.55 : 1) * (1 + Math.max(0, dist - 12) * 0.01);
+    const yaw = Math.atan2(aimY - this.ball.y, gx - this.ball.x) + this.rng.normal() * sd;
+    const vh = Math.min(BALL.maxKick, power * (1 + this.rng.normal() * 0.05));
+    let vz: number;
+    let g = BALL.g;
+    const tg = airTime(vh, dist);
+    if (opts.freekick && dist > 14) {
+      // Up and over the wall at 9.15 m, then dipping under the bar.
+      const dip = dipFor(vh, 9.15, 2.35 + this.rng.normal() * 0.25 * (1.35 - skill / 20), dist, aimZ);
+      vz = dip.vz;
+      g = dip.g;
+    } else vz = (aimZ - z0 + 0.5 * g * tg * tg) / tg;
+    vz += this.rng.normal() * sd * vh * 0.35;
+    const log = this.logFlight('shot', gx, aimY, tg, Math.max(0.8, (vz * vz) / (2 * g)));
+    this.lastPass = null;
+    const k: Kick = {
+      kind: 'shot', from: s, team: t, t0: this.t, to: null, pass: false, offside: [], log, corner: !!opts.corner, oppTouched: false,
+      shot: { s, xg, chance, creator, minute: this.clockMinute(), extra: this.clockExtra(), t0: this.t, pos: this.evPos(s.x, s.y), keeper: null, penalty: !!opts.penalty },
+    };
+    this.strikeBall(k, Math.cos(yaw) * vh, Math.sin(yaw) * vh, vz, g);
+  }
+
+  /** A shot is over: write it to the ledger. */
+  private resolveShot(outcome: ShotOutcome, by?: Body) {
+    const k = this.kick;
+    const sh = k?.shot;
+    if (!k || !sh) return;
+    k.shot = null;
+    if (outcome !== 'goal' && sh.keeper) outcome = 'saved';
+    else if (outcome !== 'goal' && sh.blocker) {
+      outcome = 'blocked';
+      by = sh.blocker;
+    }
+    const s = sh.s;
+    const t = s.team;
+    const onTarget = outcome === 'goal' || outcome === 'saved';
+    const sc = this.counters.get(s.id);
+    if (sc && onTarget) sc.onTarget++;
+    const gk = sh.keeper ?? (outcome === 'saved' ? by : undefined);
+    if (outcome === 'saved' && gk) this.counters.get(gk.id)!.saves++;
+    if (outcome === 'blocked' && by) this.counters.get(by.id)!.tackles++;
+    const players = [s.id];
+    if (sh.creator) players.push(sh.creator.id);
+    if (outcome === 'saved' && gk) players.push(gk.id);
+    if (outcome === 'blocked' && by) players.push(by.id);
+    const importance = outcome === 'goal' ? 3 : sh.xg >= 0.2 || sh.chance === 'penalty' ? 3 : onTarget ? 2 : 1;
+    const assist = outcome === 'goal' && sh.creator ? sh.creator.id : undefined;
+    this.push({ minute: sh.minute, extra: sh.extra, team: t, kind: outcome === 'goal' ? 'goal' : 'shot', players, importance, pos: sh.pos, shot: { xg: sh.xg, outcome, chance: sh.chance, assist, onTarget }, t: sh.t0, tEnd: this.t });
+    if (k.log) {
+      k.log.outcome = outcome;
+      k.log.dur = Math.max(0.15, this.t - k.log.t0);
+      k.log.x1 = this.bst.x;
+      k.log.y1 = this.bst.y;
+    }
+  }
+
+  /**
+   * Work out the keeper's save for the ball's new path, if it is heading in:
+   * where it passes him, how long he has once he has read it, and how far he
+   * can dive in that time.
+   */
+  private planKeeper() {
+    this.gkPlan = null;
+    const k = this.kick;
+    if (!k) return;
+    const path = predict(this.bst, 2.6, 0.05);
+    let prev = { t: 0, x: this.bst.x, y: this.bst.y, z: this.bst.z, v: 0 };
+    let cross: PathPoint | null = null;
+    let def: 0 | 1 = 0;
+    for (const p of path) {
+      if (p.x > W || p.x < 0) {
+        def = p.x > W ? 1 : 0;
+        const u = (def === 1 ? W - prev.x : prev.x) / Math.max(1e-6, Math.abs(p.x - prev.x));
+        const y = prev.y + (p.y - prev.y) * u;
+        const z = prev.z + (p.z - prev.z) * u;
+        if (Math.abs(y - H / 2) < GOAL_HALF + 0.11 && z < 2.44) cross = { t: prev.t + (p.t - prev.t) * u, x: def === 1 ? W : 0, y, z, v: p.v };
+        break;
+      }
+      if (p.y < 0 || p.y > H) break;
+      prev = p;
+    }
+    if (!cross) return;
+    const gk = this.gkOf(def);
+    if (!gk || gk.st.sentOff) return;
+    if (k.team === def && k.kind !== 'shot' && !k.shot) {
+      // Our own ball rolling back toward goal: the keeper just goes and gets it.
+    }
+    // Where the ball passes level with him (or the line, if he is behind it).
+    const gkD = Math.max(0.2, fx(def, gk.x));
+    let P: PathPoint = cross;
+    for (const p of path) {
+      if (fx(def, p.x) <= gkD) {
+        P = p;
+        break;
+      }
+    }
+    const g = this.e(gk, 'goalkeeping');
+    // Bodies in the way of his view make him slower to pick it up.
+    let screened = false;
+    for (const o of this.bodies.values()) {
+      if (o === gk || o === k.from) continue;
+      if (this.segDist(this.bst.x, this.bst.y, P.x, P.y, o) < 1.2) screened = true;
+    }
+    let react = SPATIAL.ball.gkReact - 0.008 * (g - 12) + (screened ? 0.1 : 0);
+    let gy = gk.y;
+    if (k.shot?.penalty) {
+      // He picks a side and goes early.
+      const r = this.rng.next();
+      const guess = r < 0.44 ? -1 : r < 0.88 ? 1 : 0;
+      gy = H / 2 + guess * 2.2;
+      react = 0.05;
+    }
+    let L = Math.abs(P.y - gy);
+    if (P.z > 2.0) L += (P.z - 2.0) * 1.2;
+    if (P.z < 0.45 && L > 1.2) L += 0.25;
+    const ta = P.t - react;
+    const dive = SPATIAL.ball.gkDive + 0.1 * (g - 12);
+    const covered = 1.05 + (ta > 0 ? Math.min(2.1, dive * ta) : 0) + Math.max(0, ta - 0.55) * 3.5;
+    const margin = covered - L;
+    const pTouch = sig(margin * 4 + 0.5);
+    this.gkPlan = { gk, at: this.t + P.t, x: P.x, y: P.y, z: P.z, p: pTouch, kick: k };
+    gk.task = { x: P.x, y: P.y };
+  }
+
+  private updateFree() {
+    const n = Math.round(DT / BALL.sub);
+    for (let i = 0; i < n; i++) {
+      const s = (i + 1) * BALL.sub;
+      const now = this.t - DT + s;
+      stepBall(this.bst, BALL.sub);
+      this.ball.x = this.bst.x;
+      this.ball.y = this.bst.y;
+      this.ball.z = this.bst.z;
+      if (this.ballOut()) return;
+      const gp = this.gkPlan;
+      if (gp && gp.kick === this.kick && now >= gp.at - 1e-6) {
+        this.gkPlan = null;
+        if (this.bodies.has(gp.gk.id) && this.rng.chance(gp.p)) {
+          gp.gk.x = this.bst.x - (gp.gk.team === 0 ? -0.3 : 0.3);
+          gp.gk.y = this.bst.y;
+          return this.keeperHands(gp.gk, now);
+        }
+      }
+      if (this.touches(now, s)) return;
+    }
+  }
+
+  /** The ball has gone out of play, or in: true if so. */
+  private ballOut(): boolean {
+    const b = this.bst;
+    const last = this.lastTouch;
+    const lt = last ? last.team : this.poss;
+    if (b.x > W + 0.11 || b.x < -0.11) {
+      const def: 0 | 1 = b.x > W ? 1 : 0;
+      const att: 0 | 1 = def === 0 ? 1 : 0;
+      if (Math.abs(b.y - H / 2) < GOAL_HALF && b.z < 2.44) {
+        this.goalIn(att);
+        return true;
+      }
+      this.resolveShot('off_target');
+      if (lt === def) this.cornerFor(att, b.y);
+      else this.setRestart('goalkick', def, fx(def, 5.5), H / 2 + (this.rng.chance(0.5) ? -9 : 9));
+      return true;
+    }
+    if (b.y < -0.11 || b.y > H + 0.11) {
+      this.resolveShot('off_target');
+      const tm: 0 | 1 = lt === 0 ? 1 : 0;
+      this.poss = tm;
+      this.setRestart('throw', tm, clamp(b.x, 1, W - 1), b.y < 0 ? 0 : H);
+      return true;
+    }
+    return false;
+  }
+
+  private goalIn(att: 0 | 1) {
+    const def: 0 | 1 = att === 0 ? 1 : 0;
+    const k = this.kick;
+    if (k?.shot && k.shot.s.team === att) {
+      this.resolveShot('goal');
+    } else {
+      // In off someone, or a cross that drifts in: the goal goes to the scoring side's last man on it.
+      if (k?.shot) this.resolveShot('blocked', this.lastOf[def] ?? undefined);
+      const s = this.lastOf[att] ?? this.nearest(this.teamBodies(att), this.bst.x, this.bst.y);
+      if (!s) return this.setRestart('kickoff', def, W / 2, H / 2, SPATIAL.restartDelay.goal as number);
+      this.counters.get(s.id)!.shots++;
+      this.counters.get(s.id)!.onTarget++;
+      this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team: att, kind: 'goal', players: [s.id], importance: 3, pos: this.evPos(this.bst.x, this.bst.y), shot: { xg: 0.05, outcome: 'goal', chance: 'open_play', onTarget: true }, t: this.t, tEnd: this.t });
+      this.flights.push({ kind: 'shot', t0: this.t - 0.2, dur: 0.2, x0: this.bst.x, y0: this.bst.y, x1: this.bst.x, y1: this.bst.y, peak: 0.5, outcome: 'goal' });
+    }
+    this.score[att]++;
+    this.setRestart('kickoff', def, W / 2, H / 2, SPATIAL.restartDelay.goal as number);
+  }
+
+  /** The keeper gets his hands to it: held, or pushed away. */
+  private keeperHands(gk: Body, now: number) {
+    const v = speedOf(this.bst);
+    const k = this.kick;
+    if (k?.shot && k.shot.s.team !== gk.team) k.shot.keeper = gk;
+    let crowd = 0;
+    for (const o of this.teamBodies(gk.team === 0 ? 1 : 0)) if (hyp(o.x - gk.x, o.y - gk.y) < 2) crowd++;
+    const g = this.e(gk, 'goalkeeping');
+    const pHold = clamp(0.95 - 0.025 * Math.max(0, v - 9) + 0.02 * (g - 12) - 0.1 * crowd, 0.12, 0.96);
+    this.lastTouch = gk;
+    this.lastOf[gk.team] = gk;
+    if (this.rng.chance(pHold)) {
+      this.resolveShot('saved', gk);
+      this.ball.z = 0;
+      return this.gain(gk, { held: true });
+    }
+    // Parried: away from goal, wide if he can.
+    // Pushed round the post or out to the side, rarely back into the middle.
+    const out = gk.team === 0 ? 0 : Math.PI;
+    const toSide = this.bst.y > H / 2 ? 1 : -1;
+    const a = out + (gk.team === 0 ? 1 : -1) * toSide * (0.5 + this.rng.next() * 1.3) * (this.rng.chance(0.8) ? 1 : -1);
+    const sp = v * (0.25 + this.rng.next() * 0.25);
+    this.bst.vx = Math.cos(a) * sp;
+    this.bst.vy = Math.sin(a) * sp;
+    this.bst.vz = 1 + this.rng.next() * 3;
+    this.bst.g = BALL.g;
+    gk.nt = now + 0.6;
+    gk.stumble = this.t + 0.8;
+    if (k) k.oppTouched = true;
+    this.planKeeperAfterTouch();
+  }
+
+  private planKeeperAfterTouch() {
+    this.gkPlan = null;
+    this.planKeeper();
+  }
+
+  /** Who is near enough to the ball to play it this sub-step, and what they do with it. True if the ball is no longer free. */
+  private touches(now: number, s: number): boolean {
+    const b = this.bst;
+    const k = this.kick;
+    const v = speedOf(b);
+    const slow = v < 4.5;
+    let best: [{ o: Body; d: number; prep: boolean } | null, { o: Body; d: number; prep: boolean } | null] = [null, null];
+    // Closest the ball came to each player during this sub-step, so a ball and
+    // a man running at each other can't pass through one another between checks.
+    const sub = BALL.sub;
+    for (const o of this.bodies.values()) {
+      if (o.nt > now) continue;
+      const ox = o.x + o.vx * s;
+      const oy = o.y + o.vy * s;
+      const rx = b.x - ox;
+      const ry = b.y - oy;
+      const dvx = (b.vx - o.vx) * sub;
+      const dvy = (b.vy - o.vy) * sub;
+      const dd = dvx * dvx + dvy * dvy;
+      const u = dd > 1e-9 ? clamp((rx * dvx + ry * dvy) / dd, 0, 1) : 0;
+      const d = hyp(rx - dvx * u, ry - dvy * u);
+      if (d > 2.4) continue;
+      const hands = this.handsOk(o, b.x, b.y, k);
+      if (b.z > this.reachZ(o, hands)) continue;
+      const chaser = this.chase[o.team]?.b === o;
+      const prep = chaser || (k?.to === o);
+      let r = hands ? 1.25 : b.z < 0.6 ? 0.9 : b.z < 1.8 ? 0.7 : 0.6;
+      // Ready for it, he adjusts his feet and stretches.
+      if (prep) r += SPATIAL.ball.prepReach;
+      // A ball he wasn't ready for: only what comes right at him.
+      else if (!slow) r *= SPATIAL.ball.reflexReach;
+      // Defenders throw themselves at a shot if they have a moment to see it.
+      if (k?.shot && o.team !== k.team && !hands) r += Math.min(SPATIAL.ball.lunge, 3 * Math.max(0, now - k.t0 - 0.05));
+      if (d > r) continue;
+      if (k && !slow && o.team === k.team) {
+        // Team-mates leave a pass meant for someone else, and never stop a shot.
+        if (k.shot) continue;
+        if (k.pass && !prep) continue;
+        // With nobody on him he lets a high ball drop rather than head it
+        // (in the box, a cross is there to be headed).
+        if (b.z > 1.7 && !hands && !(k.kind === 'cross' && inBox(fx(o.team, b.x), fy(o.team, b.y))) && this.minDist(o.team === 0 ? 1 : 0, b.x, b.y) > 3) continue;
+      }
+      if (!prep && o.team !== k?.team && !slow) {
+        // Sticking a leg out at a ball he wasn't ready for. A shot that hits
+        // him hits him; one he has to stretch for, he gets to some of the time.
+        const rel = hyp(b.vx - o.vx, b.vy - o.vy);
+        const pReflex = k?.shot ? (d < 0.5 ? 1 : SPATIAL.ball.blockReach) : clamp(SPATIAL.ball.reflex - rel * 0.03, 0.2, 0.9) * (0.75 + this.e(o, 'anticipation') / 80);
+        if (!this.rng.chance(pReflex)) {
+          o.nt = now + 0.5;
+          continue;
+        }
+      }
+      const cur = best[o.team];
+      if (!cur || d < cur.d) best[o.team] = { o, d, prep };
+    }
+    let [a0, a1] = best;
+    if (!a0 && !a1) return false;
+    // A man right on him contests it even if he isn't the one who'd get there
+    // first: a marker goes up with the attacker, a defender gets a foot in.
+    if (!a0 || !a1) {
+      const only = (a0 ?? a1)!;
+      const ot: 0 | 1 = only.o.team === 0 ? 1 : 0;
+      const close = b.z > 1.2 ? SPATIAL.ball.contestAir : SPATIAL.ball.contestGround;
+      let c: Body | null = null;
+      let cd = close;
+      for (const o of this.teamBodies(ot)) {
+        if (o.nt > now || o.stumble > this.t) continue;
+        if (b.z > this.reachZ(o, this.handsOk(o, b.x, b.y, k)) + 0.2) continue;
+        const d = hyp(o.x + o.vx * s - b.x, o.y + o.vy * s - b.y);
+        if (d < cd) {
+          cd = d;
+          c = o;
+        }
+      }
+      if (c && !(k?.shot && c.team === k.team)) {
+        const e = { o: c, d: cd, prep: true };
+        if (ot === 0) a0 = e;
+        else a1 = e;
+      }
+    }
+    let w = (a0 ?? a1)!;
+    if (a0 && a1) {
+      // Both sides get there together: a duel for it.
+      const air = b.z > 1.2;
+      const score = (c: { o: Body; d: number }) => {
+        const o = c.o;
+        if (this.handsOk(o, b.x, b.y, k)) return 6 + this.e(o, 'goalkeeping');
+        // In the air the defender facing the ball has the edge; on the ground the nearer man does.
+        if (air) return 0.6 * this.e(o, 'heading') + 0.4 * this.e(o, 'strength') - c.d * 1 + (o.team !== this.kick?.team ? SPATIAL.ball.defAir : 0);
+        const base = air ? 0.6 * this.e(o, 'heading') + 0.4 * this.e(o, 'strength') : 0.35 * this.e(o, 'acceleration') + 0.35 * this.e(o, 'strength') + 0.3 * this.e(o, o.team === this.poss ? 'firstTouch' : 'tackling');
+        return base - c.d * 3;
+      };
+      const pA = sig((score(a0) - score(a1)) * 0.25);
+      w = this.rng.chance(pA) ? a0 : a1;
+      const l = w === a0 ? a1 : a0;
+      l.o.nt = now + 0.5;
+      this.counters.get(w.o.id)!.tackles += 0; // a won 50-50 is not a tackle
+    }
+    return this.touchBall(w.o, w.prep, now);
+  }
+
+  private touchBall(o: Body, prep: boolean, now: number): boolean {
+    const b = this.bst;
+    const k = this.kick;
+    // Offside: he was beyond the line when it was played, and he is first to it.
+    if (k && k.offside.includes(o) && !k.oppTouched) {
+      this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team: o.team, kind: 'offside', players: [o.id], importance: 0, pos: this.evPos(o.x, o.y), t: this.t });
+      this.setRestart('freekick', o.team === 0 ? 1 : 0, o.x, o.y);
+      return true;
+    }
+    const opp = !!k && o.team !== k.team;
+    if (opp && k) k.oppTouched = true;
+    const hands = this.handsOk(o, b.x, b.y, k);
+    if (hands) {
+      this.keeperHands(o, now);
+      return this.bs !== 'free';
+    }
+    if (k?.shot) {
+      // A defender gets something on it: blocked if it stops there or goes
+      // elsewhere, still a goal if it goes in off him.
+      if (o.team !== k.team) {
+        k.shot.blocker = o;
+      } else this.resolveShot('off_target');
+    }
+    this.lastTouch = o;
+    this.lastOf[o.team] = o;
+    if (b.z > 1.7 && k?.shot) this.resolveShot('blocked', o);
+    if (b.z > 1.7) return this.header(o, now);
+    // Bringing it under control.
+    const v = speedOf(b);
+    const rel = Math.hypot(b.vx - o.vx, b.vy - o.vy, b.vz);
+    const D = (b.z > 0.6 ? (0.8 * v) / 12 + 0.5 : (0.7 * v + 0.3 * rel) / 16) + this.pressure01(o) * 0.4 + (prep ? 0 : 0.8) + (opp && k?.shot ? 0.8 : 0);
+    const S = this.e(o, 'firstTouch') / 20;
+    const pc = sig(3 * (S * 2.2 - D) + SPATIAL.ball.control);
+    if (this.rng.chance(pc)) {
+      if (k?.shot) this.resolveShot('blocked', o);
+      if (k?.pass) {
+        if (o.team === k.team && !k.oppTouched) {
+          this.counters.get(k.from.id)!.passesDone++;
+          if (this.lastPass && this.lastPass.from === k.from) this.lastPass.to = o;
+        } else if (o.team !== k.team) {
+          this.counters.get(o.id)!.interceptions++;
+          const ax = fx(k.team, o.x);
+          const imp = ax > 70 ? 1 : this.rng.chance(0.06) ? 1 : 0;
+          this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team: o.team, kind: 'interception', players: ax > 60 ? [o.id, k.from.id] : [o.id], importance: imp, pos: this.evPos(o.x, o.y), t: this.t });
+        }
+      }
+      o.x = clamp(b.x - (o.team === 0 ? 0.3 : -0.3), -1, W + 1);
+      o.y = b.y;
+      this.gain(o);
+      return true;
+    }
+    // It comes off him: slowed, and in a new direction.
+    const keep = 0.25 + this.rng.next() * 0.35;
+    const a = Math.atan2(b.vy, b.vx) + (this.rng.next() - 0.5) * 2.4;
+    const sp = hyp(b.vx, b.vy) * keep + 1 + this.rng.next() * 2;
+    b.vx = Math.cos(a) * sp;
+    b.vy = Math.sin(a) * sp;
+    b.vz = this.rng.next() * 2.5;
+    b.g = BALL.g;
+    o.nt = now + 0.5;
+    this.kick = { kind: 'pass', from: o, team: k?.shot ? k.team : o.team, t0: this.t, to: null, pass: false, offside: [], shot: k?.shot ?? null, log: k?.shot ? k.log : null, corner: false, oppTouched: false };
+    this.planKeeperAfterTouch();
+    return false;
+  }
+
+  /** A header: at goal in the box, away in his own half, or on to a team-mate. */
+  private header(o: Body, now: number): boolean {
+    const t = o.team;
+    const k = this.kick;
+    const ax = fx(t, this.bst.x);
+    const ay = fy(t, this.bst.y);
+    this.ball.x = this.bst.x;
+    this.ball.y = this.bst.y;
+    this.ball.z = this.bst.z;
+    if (inBox(ax, ay) && ax > W - 14 && k && k.team === t) {
+      this.owner = o;
+      this.poss = t;
+      this.shootPhys(o, { header: true, corner: k.corner });
+      return false;
+    }
+    if (ax < 45) {
+      this.clearPhys(o, this.bst.x, this.bst.y, 'header');
+      return false;
+    }
+    // Knocked down or flicked on toward a team-mate ahead.
+    const mates = this.teamBodies(t).filter((m) => m !== o && !this.isGk(m) && hyp(m.x - o.x, m.y - o.y) < 18 && fx(t, m.x) > ax - 6);
+    const m = mates.length ? this.rng.weighted(mates, (m) => 1 / (1 + hyp(m.x - o.x, m.y - o.y))) : null;
+    const tx = m ? m.x : fx(t, ax + 12);
+    const ty = m ? m.y : this.bst.y;
+    const dist = Math.max(3, hyp(tx - this.bst.x, ty - this.bst.y));
+    const err = this.strikeError(o, this.e(o, 'heading'), true, 1.8);
+    const yaw = Math.atan2(ty - this.bst.y, tx - this.bst.x) + err.yaw;
+    const td = dist / 12 + 0.3;
+    const l = loftFor(dist, td, 0.3);
+    this.poss = t;
+    this.strikeBall({ kind: 'pass', from: o, team: t, t0: this.t, to: m, pass: !!m, offside: [], shot: null, log: null, corner: false, oppTouched: false }, Math.cos(yaw) * l.vh, Math.sin(yaw) * l.vh, l.vz - (this.bst.z - 0.3) / td);
+    void now;
+    return false;
+  }
+
+  /** Where and when this player can first get to the ball on its path. */
+  /** Stops looking past `limit` (a time nobody cares about any more); the answer is then at least `limit`. */
+  private readonly icache = new WeakMap<Body, { t: number; poss: number | null; top: number; acc: number; read: number; zFeet: number }>();
+
+  private interceptOf(b: Body, path: PathPoint[], k: Kick | null, limit = Infinity): Chase {
+    // What he brings to the chase changes only between moments: work it out once a moment.
+    let ic = this.icache.get(b);
+    if (!ic || ic.t !== this.t || ic.poss !== this.poss) {
+      ic = { t: this.t, poss: this.poss, top: this.topSpeed(b), acc: 3.2 + 0.12 * raw(b.player, 'acceleration'), read: SPATIAL.ball.read - 0.012 * (this.e(b, 'anticipation') - 10), zFeet: this.reachZ(b, false) };
+      this.icache.set(b, ic);
+    }
+    const { top, acc, zFeet } = ic;
+    // The man it is meant for knows it is coming; anyone else has to read it first.
+    let react = k?.to === b ? 0.1 : ic.read;
+    // Defenders in their own box are waiting for the cross: they read it early.
+    if (k && k.team !== b.team && fx(b.team, b.x) < 22) react *= SPATIAL.ball.boxRead;
+    // Reading it takes that long from when it was struck, not again every moment.
+    if (k) react = Math.max(0.05, react - (this.t - k.t0));
+    if (b.turn > this.t) react += b.turn - this.t;
+    if (b.stumble > this.t) react += b.stumble - this.t;
+    if (b.nt > this.t) react = Math.max(react, b.nt - this.t);
+    // Too far from anywhere the ball goes to matter before `limit`: skip the walk along it.
+    if (limit !== Infinity && path.length) {
+      const bb = boxOf(path);
+      const gx = Math.max(0, bb[0] - b.x, b.x - bb[2]);
+      const gy = Math.max(0, bb[1] - b.y, b.y - bb[3]);
+      if (react + Math.max(0, hyp(gx, gy) - 0.8) / top >= limit) return { b, t: limit, x: b.x, y: b.y, slack: 0 };
+    }
+    const sp = hyp(b.vx, b.vy);
+    // A team-mate it was played to wants it at his feet or chest, not his head:
+    // look for that first, and go up for it only if he can't get under it.
+    const own = !!k && k.team === b.team && k.pass && k.kind !== 'cross';
+    const gk = this.isGk(b) && !(k && k.pass && k.team === b.team);
+    for (const pass of own ? [1.6, 0] : [0]) {
+    for (const p of path) {
+      if (p.t >= limit) { if (pass) break; return { b, t: limit, x: p.x, y: p.y, slack: 0 }; }
+      if (p.x < 0 || p.x > W || p.y < 0 || p.y > H) break;
+      if (pass && p.z > pass) continue;
+      if (p.z > zFeet && !(gk && p.z <= 2.75 && fx(b.team, p.x) <= 16.5 && Math.abs(p.y - H / 2) <= 20.16)) continue;
+      const dx = p.x - b.x;
+      const dy = p.y - b.y;
+      const d = hyp(dx, dy);
+      const tr0 = react + Math.max(0, d - 0.8) / top;
+      if (tr0 > p.t) continue;
+      // Turning costs a moment when he is running another way.
+      const cos = sp > 0.5 && d > 0.1 ? (dx * b.vx + dy * b.vy) / (d * sp) : 1;
+      // Getting up to speed from what he is doing now costs time too.
+      const along = Math.max(0, sp * cos);
+      const tr = tr0 + ((top - Math.min(top, along)) ** 2) / (2 * acc * top) * Math.min(1, d / 6) + 0.25 * (sp / top) * (1 - cos);
+      if (tr <= p.t) return { b, t: p.t, x: p.x, y: p.y, slack: p.t - tr };
+    }
+    }
+    const last = path.length ? path[path.length - 1] : { t: 0, x: this.bst.x, y: this.bst.y };
+    const lx = clamp(last.x, 0.5, W - 0.5);
+    const ly = clamp(last.y, 0.5, H - 0.5);
+    const d = hyp(lx - b.x, ly - b.y);
+    return { b, t: Math.max(last.t, react + Math.max(0, d - 0.8) / top), x: lx, y: ly, slack: 0 };
+  }
+
+  /** Each side sends the man who gets there first (the one it was meant for, if he is close). */
+  private assignChasers() {
+    const k = this.kick;
+    this.path = predict(this.bst, 4, 0.1);
+    for (const t of [0, 1] as const) {
+      let best: Chase | null = null;
+      let meant: Chase | null = null;
+      for (const b of this.teamBodies(t)) {
+        if (k && k.team === t && k.offside.includes(b) && k.to !== b) continue;
+        const c = this.interceptOf(b, this.path, k, best ? best.t + (k?.to === b ? 0.6 : 0) : Infinity);
+        if (!best || c.t < best.t) best = c;
+        if (k?.to === b) meant = c;
+      }
+      if (meant && best && meant.t < best.t + 0.6) best = meant;
+      this.chase[t] = best;
+    }
   }
 }
