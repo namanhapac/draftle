@@ -180,10 +180,10 @@ export function useWatchers(supabase: SupabaseClient, fixtureId: string, me: Wat
   return list;
 }
 
-export function Watchers({ list, clubs }: { list: Watcher[]; clubs: [Club, Club] }) {
+export function Watchers({ list, clubs, bare }: { list: Watcher[]; clubs: [Club, Club]; bare?: boolean }) {
   return (
-    <section className="panel" aria-label="Watching">
-      <div className="panel-head"><span className="lbl">Watching now</span><span className="px" style={{ fontSize: 18 }}>{list.length}</span></div>
+    <section className={bare ? undefined : 'panel'} aria-label="Watching">
+      {!bare && <div className="panel-head"><span className="lbl">Watching now</span><span className="px" style={{ fontSize: 18 }}>{list.length}</span></div>}
       {list.length ? list.map((w) => {
         const c = w.role === 'home' ? clubs[0] : w.role === 'away' ? clubs[1] : null;
         return (
@@ -498,7 +498,8 @@ export function TeamManagement({ m, state, clubs, mySide, onConfirm, onCancel, b
 // ---------------------------------------------------------------- line-ups
 
 /** Both XIs and benches with ratings so far, goals, cards and subs. */
-export function Lineups({ m, vt, clubs, finalLines }: { m: MatchView; vt: number; clubs: [Club, Club]; finalLines?: { id: string; rating: number | null }[] }) {
+/** Both line-ups side by side, or one team's alone (`team`) without its own panel, for the match screen's side panel. */
+export function Lineups({ m, vt, clubs, finalLines, team }: { m: MatchView; vt: number; clubs: [Club, Club]; finalLines?: { id: string; rating: number | null }[]; team?: 0 | 1 }) {
   // ratings move every few match seconds, not every frame
   const bucket = Math.floor(vt / 4);
   const ratings = useMemo(() => liveRatings(m, bucket * 4 + 4, finalLines), [m, bucket, finalLines]);
@@ -513,9 +514,8 @@ export function Lineups({ m, vt, clubs, finalLines }: { m: MatchView; vt: number
     return out;
   };
   const subOf = (id: string) => seen.find((e: MatchEvent) => e.kind === 'sub' && (e.players[0] === id || e.subOut === id));
-  return (
-    <section className="lineups" aria-label="Line-ups">
-      {([0, 1] as const).map((t) => {
+  const teams = team == null ? ([0, 1] as const) : [team];
+  const body = teams.map((t) => {
         const sheet = m.teams[t];
         const c = clubs[t];
         const row = (id: string, benchRow: boolean) => {
@@ -539,18 +539,23 @@ export function Lineups({ m, vt, clubs, finalLines }: { m: MatchView; vt: number
             </div>
           );
         };
+        const rows = (
+          <>
+            {sheet.startingXI.map((id) => row(id, false))}
+            <div className="panel-head" style={{ padding: '8px 14px', borderTop: '2px solid var(--ink)' }}><span className="lbl">Bench</span></div>
+            {sheet.bench.map((id) => row(id, true))}
+          </>
+        );
+        if (team != null) return <div key={t}>{rows}</div>;
         return (
           <div key={t} className="panel" style={{ overflow: 'hidden' }}>
             <div className="panel-head">
               <span className="row" style={{ gap: 8 }}><Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} /><span className="lbl" style={{ color: 'var(--ink)' }}>{c.name}</span></span>
               <span className="lbl">{m.formationAt(t, vt)} · Rating</span>
             </div>
-            {sheet.startingXI.map((id) => row(id, false))}
-            <div className="panel-head" style={{ padding: '8px 14px', borderTop: '2px solid var(--ink)' }}><span className="lbl">Bench</span></div>
-            {sheet.bench.map((id) => row(id, true))}
+            {rows}
           </div>
         );
-      })}
-    </section>
-  );
+      });
+  return team == null ? <section className="lineups" aria-label="Line-ups">{body}</section> : <>{body}</>;
 }
