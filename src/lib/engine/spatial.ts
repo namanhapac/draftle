@@ -187,6 +187,36 @@ export const SPATIAL = {
    * tactics pick which of them a side leans on. Nothing here targets a stat.
    */
   brain: {
+    /**
+     * What having the ball is worth, and what losing it costs: our xG minus theirs over the next minute, measured in the
+     * engine's own matches (60 of them) from every time a player had it or lost it, by how far up the pitch (share of its
+     * length, squared) and the chance from there; after: the same for having just shot (rebounds and corners against their
+     * break). Measured again with players using these numbers, they come out much the same (0 to 0.003, 0.016 to 0.026, 0.75 to 0.78).
+     */
+    worth: { base: 0.003, up: 0.02, chance: 0.75, loss: 0.035, lossBase: -0.001, after: 0.005 },
+    /**
+     * Facing the play: he can play what is within free (radians) of the way he faces; past that he turns first, at rate[0]
+     * plus rate[1] times his touch and quickness (rad/s). open: how far he can open his body to the pitch as it arrives with
+     * nobody near. A man closing in at close (m/s) can get to him while he turns, and then takes it off him this often (lose).
+     */
+    turn: { free: 1.3, rate: [1.5, 2] as [number, number], open: 1, close: 4, lose: 0.5 },
+    /** Ways (radians from straight ahead) he can take the ball. */
+    ways: [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.7, -2.7],
+    /** Holding on to it: for how long (s), and the risk of losing it with a man right on him. */
+    hold: { time: 0.6, lose: 0.35 },
+    /**
+     * How fast (m/s) a keeper covers the last of his reach in a dive. Measured in the lab, goalkeepers took about 1.0 s from
+     * the signal to the ball in a full-length dive, reaction included (Ibrahim et al. 2019, PMC7739625).
+     */
+    gkDive: 2.65,
+    /**
+     * Strike error (radians, times 1.35 minus skill out of 20). Players shooting a dead ball at a cross 11 m away missed it by 0.93 m
+     * on average (PeerJ 20806), about 0.067 rad each way, as much up and down as sideways. `open` is how much worse it is with
+     * a moving ball in play. No lab figure exists for that, so it is inferred from how many unblocked shots miss in the Premier League.
+     */
+    strike: { err: 0.09, open: 5 },
+    /** A keeper facing a penalty commits to a side this long (s) before the kick. */
+    penaltyEarly: 0.15,
     /** How long (s) the ball is out of play. Averages measured in the Premier League (Opta, 2025-26 and 2026-27): throw-ins 17.8, goal kicks 30.4, corners 36, free kicks 33, a stoppage with a substitution 73.6. */
     restart: { throw: [12, 23.5], goalkick: [23, 38], corner: [28, 44], freekick: [22, 44], sub: [55, 80] } as Record<string, [number, number]>,
     /** How high the back line wants to hold (m from own goal), by line instruction. */
@@ -314,6 +344,8 @@ export interface Body {
   /** Decision model: the job he is doing off the ball, and when he next re-reads the play. */
   job: string | null;
   think: number;
+  /** Decision model: which way he faces with the ball (radians), or null when it doesn't matter (dead ball, keeper holding it). */
+  face: number | null;
 }
 
 /** The ball as last struck, deflected or knocked loose (physical ball). */
@@ -471,6 +503,16 @@ function value(x: number, y: number, header = false, open = 1): number {
   return 0.004 + 0.02 * p * p + 0.04 * p ** 6 + (x > 60 ? 0.7 * xgAt(x, y) * (header ? 0.4 : 1) * open : 0);
 }
 
+/** value() as measured in the decision model's own matches (brain.worth). */
+function worth(x: number, y: number, header = false, open = 1): number {
+  const w = SPATIAL.brain.worth;
+  const p = x / W;
+  return w.base + w.up * p * p + (x > 60 ? w.chance * xgAt(x, y) * (header ? 0.4 : 1) * open : 0);
+}
+
+/** Signed angle from a to b, -pi to pi. */
+const angleTo = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+
 function inBox(x: number, y: number) {
   return x > W - 16.5 && Math.abs(y - H / 2) < 20.16;
 }
@@ -529,6 +571,8 @@ export class SpatialMatch {
   private restart: Restart | null = null;
   private poss: 0 | 1 = 0;
   private decideAt = 0;
+  /** The carrier is turning with the ball: where to, and when he is round. */
+  private turning: { dir: number; until: number } | null = null;
   private carry: { x: number; y: number; until: number; pace?: number } | null = null;
   private gkHold = false;
   private lastPass: { from: Body; to: Body; kind: FlightKind; t: number; fromX: number; fromY: number; toX: number } | null = null;
@@ -882,6 +926,7 @@ export class SpatialMatch {
       nt: 0,
       job: null,
       think: 0,
+      face: null,
     };
     this.bodies.set(id, b);
     this.tfCache = null;
@@ -1241,6 +1286,11 @@ export class SpatialMatch {
     // owned: decision time?
     const o = this.owner!;
     if (this.carry && this.t >= this.carry.until) this.carry = null;
+    if (this.turning) {
+      if (this.t < this.turning.until) return;
+      o.face = this.turning.dir;
+      this.turning = null;
+    }
     if (!this.gkHold && this.decideAt > this.t + 0.35) {
       const press = this.minDist(o.team === 0 ? 1 : 0, o.x, o.y);
       if (press < 2.6) {
@@ -1281,6 +1331,8 @@ export class SpatialMatch {
       this.lostAt[prev] = this.t;
       if (this.v2) this.caughtUpfield(prev, b);
     }
+    this.turning = null;
+    if (this.br) b.face = opts.held ? null : this.facing(b);
     const [lo, hi] = SPATIAL.reaction;
     let react = (lo + this.rng.next() * (hi - lo)) * SPATIAL.tempo[this.tactics[b.team].tempo];
     if (this.teams[b.team].philosophy === 'cool') react *= 1.06; // composed, a touch slower
@@ -1309,6 +1361,25 @@ export class SpatialMatch {
       }
     }
     this.decideAt = this.t + react;
+  }
+
+  /** Which way he faces as he takes the ball: on the run, where he is going; otherwise to where it came from, opened up toward goal if nobody is near. */
+  private facing(b: Body): number {
+    if (hyp(b.vx, b.vy) > 3.5) return Math.atan2(b.vy, b.vx);
+    const goal = Math.atan2(H / 2 - b.y, fx(b.team, W) - b.x);
+    if (speedOf(this.bst) < 2) return goal;
+    const from = Math.atan2(-this.bst.vy, -this.bst.vx);
+    const open = SPATIAL.brain.turn.open * clamp((this.minDist(b.team === 0 ? 1 : 0, b.x, b.y) - 2) / 4, 0, 1);
+    const off = angleTo(from, goal);
+    return from + Math.sign(off) * Math.min(Math.abs(off), open);
+  }
+
+  /** How long (s) he needs to turn before he can play it that way. */
+  private turnTime(b: Body, dir: number): number {
+    if (b.face === null) return 0;
+    const T = SPATIAL.brain.turn;
+    const over = Math.abs(angleTo(b.face, dir)) - T.free;
+    return over <= 0 ? 0 : over / (T.rate[0] + (T.rate[1] * (this.e(b, 'firstTouch') + this.e(b, 'acceleration'))) / 40);
   }
 
   /** How many of the other side's outfield players are between the ball (attacking frame x) and their goal. */
@@ -1409,21 +1480,16 @@ export class SpatialMatch {
     const tac = this.tactics[t];
     const ment = this.ment(t);
     const crea = this.e(c, 'creativity');
+    // What the ball is worth at a spot: under the decision model, what it really leads to (brain.worth).
+    const val = this.br ? worth : value;
     const press = this.minDist(d, c.x, c.y);
-    const opts: { U: number; go: () => void; k?: string }[] = [];
+    const opts: { U: number; go: () => void; k?: string; dir?: number }[] = [];
     // Losing the ball costs more when few of us are behind it to stop a counter.
     let behind = 0;
     for (const m of this.teamBodies(t)) if (!this.isGk(m) && fx(t, m.x) < cx - 4) behind++;
     // Mentality is appetite for risk: attacking teams accept more ball losses for progress.
     const turnover = (SPATIAL.turnoverCost * (1 + 2 * Math.max(0, 5 - behind) / 5)) / ment.risk;
-    // Where the ball is lost decides the counter: count the men behind that spot, not behind the passer.
     const mineX = this.br ? this.teamBodies(t).filter((m) => !this.isGk(m)).map((m) => fx(t, m.x)) : [];
-    const turnoverAt = (x: number) => {
-      if (!this.br) return turnover;
-      let n = 0;
-      for (const mx of mineX) if (mx < x - 4) n++;
-      return (SPATIAL.turnoverCost * (1 + 2 * Math.max(0, 5 - n) / 5)) / ment.risk;
-    };
     // Getting it upfield is worth what we can do with it there: how many of us can be round the ball by then,
     // against how many of them are still between it and their goal. Alone against a set defence it is worth
     // waiting for help; with them caught upfield it is worth going at once.
@@ -1449,9 +1515,11 @@ export class SpatialMatch {
       for (const mx of mineX) if (mx > x - 10) us++;
       return jog + 4 * clamp((us / Math.max(1, them) - 0.5) / 0.4, 0, 1);
     };
-    // A side set up to defend fears losing it near its own goal more, and will give it away further up instead.
-    const lossW = this.br ? SPATIAL.lossWeight / ment.risk : SPATIAL.lossWeight;
-    const lossHere = value(W - cx, H - cy) * lossW + turnover;
+    // What losing it at a spot costs. A side set up to defend fears it more, and will give it away further up instead.
+    const lossAt = (x: number, y: number) => this.br
+      ? (SPATIAL.brain.worth.loss * (1 - x / W) ** 2 + SPATIAL.brain.worth.lossBase) / ment.risk
+      : val(W - x, H - y) * SPATIAL.lossWeight + turnover;
+    const lossHere = lossAt(cx, cy);
     const offLine = this.offsideLine(t);
     const cdm = this.dm(c);
 
@@ -1463,7 +1531,7 @@ export class SpatialMatch {
       const far = hyp(W - cx, cy - H / 2) > 20 ? 0.75 : 1;
       // Players see the bodies in the way: shooting into a wall is a poor option.
       const open = this.br ? 1 : 1 - this.blockOdds(c).pBlock;
-      opts.push({ U: (xg * open * SPATIAL.shotBias * ment.shot * tendency * far + 0.003) * cdm.shot, go: () => this.shoot(c, {}) });
+      opts.push({ U: (xg * open * (this.br ? 1 : SPATIAL.shotBias) * ment.shot * tendency * far + (this.br ? SPATIAL.brain.worth.after : 0.003)) * cdm.shot, go: () => this.shoot(c, {}), dir: Math.atan2(H / 2 - c.y, fx(t, W) - c.x) });
     }
 
     // 2. Passes (ground, through, long, cross)
@@ -1499,7 +1567,7 @@ export class SpatialMatch {
       // and that matters most deep in our own half.
       const dRecv = this.minDist(d, plan.x, plan.y);
       const recvRisk = kind === 'cross' ? 0 : 0.3 * Math.exp(-dRecv / 3.5);
-      let U = plan.p * (value(vx, ty, kind === 'cross') * (kind === 'cross' ? 1 : numbers(tx, plan.dur + 0.5)) - recvRisk * (value(W - tx, H - ty) * lossW + turnoverAt(tx))) - (1 - plan.p) * (value(W - (cx + tx) / 2, H - (cy + ty) / 2) * lossW + turnoverAt((cx + tx) / 2));
+      let U = plan.p * (val(vx, ty, kind === 'cross') * (kind === 'cross' ? 1 : numbers(tx, plan.dur + 0.5)) - recvRisk * lossAt(tx, ty)) - (1 - plan.p) * lossAt((cx + tx) / 2, (cy + ty) / 2);
       // Tempo: slow = favour safe, fast = favour forward.
       if (tac.tempo === 'slow') U += 0.004 * (plan.p - 0.8);
       if (tac.tempo === 'fast') U += 0.00008 * (tx - cx);
@@ -1510,7 +1578,7 @@ export class SpatialMatch {
       if (kind === 'through' || kind === 'long') U = lean(U, cdm.through);
       else if (kind === 'cross') U = lean(U, cdm.cross * (0.85 + 0.15 * this.dm(m).box));
       else if (dist0 < 16) U = lean(U, cdm.safe);
-      opts.push({ U, go: () => this.executePass(c, m, kind, plan, overTop), k: (overTop ? 'over' : kind) + ':' + plan.p.toFixed(2) + '@' + Math.round(tx) });
+      opts.push({ U, go: () => this.executePass(c, m, kind, plan, overTop), k: (overTop ? 'over' : kind) + ':' + plan.p.toFixed(2) + '@' + Math.round(tx), dir: Math.atan2(plan.y - c.y, plan.x - c.x) });
       }
     }
 
@@ -1518,7 +1586,8 @@ export class SpatialMatch {
     if (!this.isGk(c) || press > 12) {
       const goalAng = Math.atan2(H / 2 - cy, W - cx);
       const runLen = this.br && cx > 25 && theirX.filter((ox) => ox > cx - 1).length <= SPATIAL.brain.breakAt ? Math.min(18, this.roomAhead(t, cx, cy) * 0.7) : 0;
-      for (const da of [0, 0.6, -0.6, 1.2, -1.2]) {
+      // He can also take it sideways or back, away from trouble.
+      for (const da of this.br ? SPATIAL.brain.ways : [0, 0.6, -0.6, 1.2, -1.2]) {
         const a = (cx < 70 ? 0 : goalAng * 0.7) + da;
         // In the crowded last 20 m a dribble gains a few metres, not seven.
         const len = cx > W - 20 ? 4 : 7;
@@ -1543,22 +1612,29 @@ export class SpatialMatch {
         if (!blocker) {
           const space = (px > W - 32 ? 0.7 : 1) * Math.min(this.minDist(d, ax, ay), this.minDist(d, (ax + c.x) / 2, (ay + c.y) / 2) + 1);
           const pLose = clamp(0.04 + 0.35 * Math.exp(-space / 3), 0.04, 0.4);
-          const U = (1 - pLose) * value(px, py, false, px > 60 ? this.openAt(t, ax, ay) : 1) * numbers(px, len / 6) - pLose * lossHere;
-          opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay, this.br ? carryPace(px) : undefined), k: 'carry' });
+          const U = (1 - pLose) * val(px, py, false, px > 60 ? this.openAt(t, ax, ay) : 1) * numbers(px, len / 6) - pLose * lossHere;
+          opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay, this.br ? carryPace(px) : undefined), k: 'carry', dir: Math.atan2(ay - c.y, ax - c.x) });
           // A clear run ahead of him: he can keep going for as long as nobody comes across.
           if (runLen > len + 3 && da === 0) {
             const qx = clamp(cx + Math.cos(a) * runLen, 2, W - 1.5);
             const qy = clamp(cy + Math.sin(a) * runLen, 1.5, H - 1.5);
-            const Uq = (1 - pLose) * value(qx, qy, false, qx > 60 ? this.openAt(t, fx(t, qx), fy(t, qy)) : 1) * numbers(qx, runLen / 6) - pLose * lossHere;
-            opts.push({ U: lean(Uq, cdm.carry), go: () => this.startCarry(c, fx(t, qx), fy(t, qy), carryPace(qx), runLen / 6), k: 'run' });
+            const Uq = (1 - pLose) * val(qx, qy, false, qx > 60 ? this.openAt(t, fx(t, qx), fy(t, qy)) : 1) * numbers(qx, runLen / 6) - pLose * lossHere;
+            opts.push({ U: lean(Uq, cdm.carry), go: () => this.startCarry(c, fx(t, qx), fy(t, qy), carryPace(qx), runLen / 6), k: 'run', dir: Math.atan2(fy(t, qy) - c.y, fx(t, qx) - c.x) });
           }
         } else {
           const o = blocker;
           const { pBeat, pFoul } = this.takeOnOdds(o, c);
-          const U = pBeat * value(px, py, false, px > 60 ? this.openAt(t, ax, ay, o) : 1) * numbers(px, len / 5) + pFoul * value(cx, cy) * 1.15 - (1 - pBeat - pFoul) * lossHere * 1.2;
-          opts.push({ U: lean(U, cdm.carry), go: () => this.takeOn(c, o, ax, ay), k: 'takeon:' + pBeat.toFixed(2) });
+          const U = pBeat * val(px, py, false, px > 60 ? this.openAt(t, ax, ay, o) : 1) * numbers(px, len / 5) + pFoul * val(cx, cy) * 1.15 - (1 - pBeat - pFoul) * lossHere * 1.2;
+          opts.push({ U: lean(U, cdm.carry), go: () => this.takeOn(c, o, ax, ay), k: 'takeon:' + pBeat.toFixed(2), dir: Math.atan2(ay - c.y, ax - c.x) });
         }
       }
+    }
+
+    // Or keep it where he is for a moment, his body between the ball and whoever is near, while the others move.
+    if (this.br && !this.isGk(c)) {
+      const pLose = clamp(0.04 + SPATIAL.brain.hold.lose * Math.exp(-press / 3), 0.04, 0.4);
+      const U = (1 - pLose) * val(cx, cy, false, cx > 60 ? this.openAt(t, c.x, c.y) : 1) - pLose * lossHere;
+      opts.push({ U, go: () => { this.carry = null; this.decideAt = this.t + SPATIAL.brain.hold.time; }, k: 'hold' });
     }
 
     // 4. Clear / long ball out of trouble
@@ -1568,13 +1644,25 @@ export class SpatialMatch {
     if (cx < 28 + 40 * safety && press < 5 + 15 * safety) {
       // A clearance lands around halfway as a 50-50: worth it only when keeping
       // the ball here is riskier than giving it up up there.
-      const U = 0.45 * value(50, H / 2) - 0.55 * (value(W - 50, H / 2) + SPATIAL.turnoverCost * 0.5) + SPATIAL.safetyFirst * safety;
+      const U = 0.45 * val(50, H / 2) - 0.55 * (this.br ? lossAt(50, H / 2) : val(W - 50, H / 2) + SPATIAL.turnoverCost * 0.5) + SPATIAL.safetyFirst * safety;
       opts.push({ U, go: () => this.clearance(c, c.x, c.y) });
     }
 
     if (!opts.length) {
       this.decideAt = this.t + 0.5;
       return;
+    }
+    // Playing it behind him means turning first, with whoever is near closing in on him.
+    if (this.br) for (const o of opts) {
+      const turn = o.dir === undefined ? 0 : this.turnTime(c, o.dir);
+      if (!turn) continue;
+      const T = SPATIAL.brain.turn;
+      const lose = T.lose * clamp(1 - (press - 1.2) / (T.close * turn), 0, 1);
+      o.U = (1 - lose) * o.U - lose * lossHere;
+      const go = o.go;
+      const dir = o.dir!;
+      if (turn > DT / 2) o.go = () => { this.turning = { dir, until: this.t + turn }; this.decideAt = this.t + turn; };
+      else o.go = go;
     }
     const tau = SPATIAL.noise * (1.4 - this.e(c, 'decisions') / 20) * (0.3 + 0.7 * value(cx, cy) / 0.05);
     let best = opts[0];
@@ -1592,6 +1680,7 @@ export class SpatialMatch {
   }
 
   private startCarry(c: Body, x: number, y: number, pace?: number, dur?: number) {
+    if (this.br) c.face = Math.atan2(y - c.y, x - c.x);
     this.carry = { x, y, until: this.t + (dur ?? 0.9 + this.rng.next() * 1.0), pace };
     this.decideAt = this.carry.until;
   }
@@ -2165,6 +2254,7 @@ export class SpatialMatch {
     const r = this.rng.next();
     const outcome = r < pFoul ? 'foul' : r < pFoul + pBeat ? 'beat' : 'tackle';
     const meet = Math.max(0.3, (hyp(def.x - c.x, def.y - c.y) - 1) / (this.topSpeed(c) * 0.84));
+    if (this.br) c.face = Math.atan2(y - c.y, x - c.x);
     this.carry = { x, y, until: this.t + meet + 0.9 };
     this.decideAt = this.carry.until;
     this.duelPending = { def, att: c, at: this.t + Math.min(meet, 1.2), outcome };
@@ -2210,7 +2300,7 @@ export class SpatialMatch {
       }
     }
     // A presser who gets touch-tight to a player dwelling on the ball tries to win it.
-    if (this.t - this.gainT < 0.7) return;
+    if (this.t - this.gainT < (this.turning ? 0.25 : 0.7)) return;
     const d: 0 | 1 = c.team === 0 ? 1 : 0;
     const rate = (this.v2 ? SPATIAL.challengeRate2 : SPATIAL.challengeRate)[this.tactics[d].pressing];
     for (const o of this.teamBodies(d)) {
@@ -2401,6 +2491,7 @@ export class SpatialMatch {
     }
     this.gkHold = r.kind === 'goalkick';
     this.decideAt = this.t + 0.1;
+    tk.face = null;
     this.decide(tk);
     this.gkHold = false;
   }
@@ -3938,20 +4029,25 @@ export class SpatialMatch {
     const lp = this.lastPass;
     const creator = lp && lp.to === s && lp.from !== s && this.t - lp.t < 7 && lp.from.team === t ? lp.from : undefined;
     if (creator) this.counters.get(creator.id)!.keyPasses++;
+    const p = this.pressure01(s);
+    const st = SPATIAL.brain.strike;
+    const base = this.br ? st.err * (opts.penalty || opts.freekick ? 1 : st.open) : SPATIAL.ball.shotErr * (opts.penalty ? 0.55 : 1);
+    const sd0 = base * (1.35 - skill / 20) * (1 + 0.5 * p) * (opts.header ? 1.5 : 1);
     // Where he aims: inside a post, usually the side the keeper has left open.
     const gx = fx(t, W + 0.6);
     const gkY = gk ? gk.y : H / 2;
     const open = gkY > H / 2 ? -1 : 1;
     const side = opts.penalty ? (this.rng.chance(0.5) ? 1 : -1) : this.rng.chance(0.68) ? open : -open;
-    const inset = SPATIAL.ball.aimInset + this.rng.next() * SPATIAL.ball.aimSpread;
+    // He knows how wild he can be, and leaves himself that much margin.
+    const margin = this.br ? Math.min(1.5, sd0 * hyp(gx - this.ball.x, H / 2 - this.ball.y)) : 0;
+    const inset = SPATIAL.ball.aimInset + this.rng.next() * SPATIAL.ball.aimSpread + margin * 0.5;
     const aimY = H / 2 + side * (GOAL_HALF - inset);
-    const aimZ = opts.header ? 0.2 + this.rng.next() * 1.6 : this.rng.chance(0.45) ? 0.15 + this.rng.next() * 0.5 : 0.6 + this.rng.next() * 1.6;
+    const aimZ = opts.header ? 0.2 + this.rng.next() * 1.6 : this.rng.chance(0.45) ? 0.15 + this.rng.next() * 0.5 : 0.6 + this.rng.next() * (1.6 - margin * 0.6);
     const z0 = opts.header ? Math.max(1.5, this.ball.z) : 0.1;
     this.ball.z = z0;
     const dist = hyp(gx - this.ball.x, aimY - this.ball.y);
     const power = opts.header ? 10 + 0.3 * this.e(s, 'heading') : opts.penalty ? 23 : 20 + 0.4 * this.e(s, far ? 'longShots' : 'finishing');
-    const p = this.pressure01(s);
-    const sd = SPATIAL.ball.shotErr * (1.35 - skill / 20) * (1 + 0.5 * p) * (opts.header ? 1.5 : 1) * (opts.penalty ? 0.55 : 1) * (1 + Math.max(0, dist - 12) * 0.01);
+    const sd = sd0 * (1 + Math.max(0, dist - 12) * 0.01);
     const yaw = Math.atan2(aimY - this.ball.y, gx - this.ball.x) + this.rng.normal() * sd;
     const vh = Math.min(BALL.maxKick, power * (1 + this.rng.normal() * 0.05));
     let vz: number;
@@ -3963,7 +4059,7 @@ export class SpatialMatch {
       vz = dip.vz;
       g = dip.g;
     } else vz = (aimZ - z0 + 0.5 * g * tg * tg) / tg;
-    vz += this.rng.normal() * sd * vh * 0.35;
+    vz += this.rng.normal() * sd * vh * (this.br ? 1 : 0.35);
     const log = this.logFlight('shot', gx, aimY, tg, Math.max(0.8, (vz * vz) / (2 * g)));
     this.lastPass = null;
     const k: Kick = {
@@ -4056,23 +4152,34 @@ export class SpatialMatch {
     }
     let react = SPATIAL.ball.gkReact - 0.008 * (g - 12) + (screened ? 0.1 : 0);
     let gy = gk.y;
+    let wrong = false;
+    let side = 0;
     if (k.shot?.penalty) {
       // He picks a side and goes early.
       const r = this.rng.next();
       const guess = r < 0.44 ? -1 : r < 0.88 ? 1 : 0;
       gy = H / 2 + guess * 2.2;
       react = 0.05;
+      if (this.br) {
+        // One dive from the middle of the goal, started just before the kick. Gone the wrong way, he only has a trailing leg.
+        gy = H / 2;
+        react = guess === 0 ? react : -SPATIAL.brain.penaltyEarly;
+        wrong = guess !== 0 && (P.y - gy) * guess < 0;
+        side = guess * 2.2;
+      }
     }
     let L = Math.abs(P.y - gy);
     if (P.z > 2.0) L += (P.z - 2.0) * 1.2;
     if (P.z < 0.45 && L > 1.2) L += 0.25;
     const ta = P.t - react;
-    const dive = SPATIAL.ball.gkDive + 0.1 * (g - 12);
-    const covered = 1.05 + (ta > 0 ? Math.min(2.1, dive * ta) : 0) + Math.max(0, ta - 0.55) * 3.5;
+    const dive = (this.br ? SPATIAL.brain.gkDive : SPATIAL.ball.gkDive) + 0.1 * (g - 12);
+    const covered = 1.05 + (ta > 0 ? Math.min(2.1, dive * ta) : 0) + Math.max(0, ta - (this.br ? 2.1 / dive : 0.55)) * 3.5;
     const margin = covered - L;
-    const pTouch = sig(margin * 4 + 0.5);
+    const pTouch = wrong ? (Math.abs(P.y - gy) < 0.5 ? 0.5 : 0) : sig(margin * 4 + 0.5);
     this.gkPlan = { gk, at: this.t + P.t, x: P.x, y: P.y, z: P.z, p: pTouch, kick: k };
-    gk.task = { x: P.x, y: P.y };
+    // On a penalty he goes where he guessed, right or wrong.
+    if (this.br && k.shot?.penalty) this.gkPlan.y = side ? H / 2 + side : P.y;
+    gk.task = { x: P.x, y: this.gkPlan.y };
   }
 
   private updateFree() {
@@ -4093,6 +4200,8 @@ export class SpatialMatch {
           gp.gk.y = this.bst.y;
           return this.keeperHands(gp.gk, now);
         }
+        // Beaten: it is past him, so his body gets no second go at it.
+        if (this.br && gp.kick.shot) gp.gk.nt = now + 0.5;
       }
       if (this.touches(now, s)) return;
     }
@@ -4223,6 +4332,8 @@ export class SpatialMatch {
         // (in the box, a cross is there to be headed).
         if (b.z > 1.7 && !hands && !(k.kind === 'cross' && inBox(fx(o.team, b.x), fy(o.team, b.y))) && this.minDist(o.team === 0 ? 1 : 0, b.x, b.y) > 3) continue;
       }
+      // The save is worked out in planKeeper: the dive decides it, not where he happens to be standing.
+      if (this.br && k?.shot && this.gkPlan?.gk === o && this.gkPlan.kick === k) continue;
       if (!prep && o.team !== k?.team && !slow) {
         // Sticking a leg out at a ball he wasn't ready for. A shot that hits
         // him hits him; one he has to stretch for, he gets to some of the time.
