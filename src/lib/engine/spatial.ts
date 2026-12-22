@@ -226,6 +226,8 @@ export const SPATIAL = {
     readPass: 0.35,
     /** The screen in front of the back line: what holding a spot in it is worth (share of what the ball there would be), how far ahead of the line and apart (m) the spots are, and how near the ball has to be. */
     screen: { worth: 1, ahead: 9, apart: 9, from: 60 },
+    /** How much running (m, both men together) a swap of jobs has to save for two defenders to make it. */
+    swap: 3,
     /** How much nearer (m) to the carrier another man has to be for the one closing him to hand him over. */
     handOver: 2,
     /** How far a marker leans into the passing lane instead of goal-side, by pressing (aggressive sides look to intercept). */
@@ -2165,6 +2167,12 @@ export class SpatialMatch {
       if (dp.att !== c || !this.bodies.has(dp.def.id)) this.duelPending = null;
       else if (this.t >= dp.at) {
         this.duelPending = null;
+        // He set off outside the box and they meet inside it: the defender is careful where they meet, not where the run began.
+        if (this.br && inBox(fx(c.team, c.x), fy(c.team, c.y))) {
+          const { pBeat, pFoul } = this.takeOnOdds(dp.def, c);
+          const r = this.rng.next();
+          return this.resolveDuel(dp.def, c, r < pFoul ? 'foul' : r < pFoul + pBeat ? 'beat' : 'tackle');
+        }
         return this.resolveDuel(dp.def, c, dp.outcome);
       }
       return;
@@ -3056,6 +3064,28 @@ export class SpatialMatch {
       if (jobOf.has(b) || taken.has(j.key)) continue;
       jobOf.set(b, j);
       taken.add(j.key);
+    }
+    // Two men each nearer the other's job swap: a marker hands his man on rather than chase him across a team-mate.
+    if (B.swap < 50) {
+      const held = [...jobOf.keys()];
+      const far = (b: Body, j: DJob) => hyp(b.x - j.x, b.y - j.y);
+      for (let pass = 0; pass < 2; pass++) {
+        let moved = false;
+        for (let i = 0; i < held.length; i++) {
+          for (let k = i + 1; k < held.length; k++) {
+            const a = held[i];
+            const b = held[k];
+            const ja = jobOf.get(a)!;
+            const jb = jobOf.get(b)!;
+            if (far(a, ja) + far(b, jb) < far(a, jb) + far(b, ja) + B.swap) continue;
+            if (util(a, jb) <= 0 || util(b, ja) <= 0) continue;
+            jobOf.set(a, jb);
+            jobOf.set(b, ja);
+            moved = true;
+          }
+        }
+        if (!moved) break;
+      }
     }
     // 5. Go and do it.
     for (const b of defs) {
