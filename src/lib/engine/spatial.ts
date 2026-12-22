@@ -187,6 +187,8 @@ export const SPATIAL = {
    * tactics pick which of them a side leans on. Nothing here targets a stat.
    */
   brain: {
+    /** How long (s) the ball is out of play. Averages measured in the Premier League (Opta, 2025-26 and 2026-27): throw-ins 17.8, goal kicks 30.4, corners 36, free kicks 33, a stoppage with a substitution 73.6. */
+    restart: { throw: [12, 23.5], goalkick: [23, 38], corner: [28, 44], freekick: [22, 44], sub: [55, 80] } as Record<string, [number, number]>,
     /** How high the back line wants to hold (m from own goal), by line instruction. */
     line: { deep: 19, normal: 27, high: 35 } as Record<string, number>,
     /** Lowest it drops: just outside the six-yard box. */
@@ -701,6 +703,15 @@ export class SpatialMatch {
     const ob = this.bodies.get(outId)!;
     const nb = this.spawn(inId, ob.x, ob.y);
     this.replaceBody(ob, nb);
+    // The change takes time: play waits for it (several made at the same stoppage share it).
+    const r = this.restart;
+    if (this.br && this.bs === 'dead' && r && r.kind !== 'kickoff') {
+      const [lo, hi] = SPATIAL.brain.restart.sub;
+      const at = Math.max(r.at, this.t + lo + this.rng.next() * (hi - lo));
+      const sp = this.setPieces[this.setPieces.length - 1];
+      if (sp && sp.at === r.at) sp.at = at;
+      r.at = at;
+    }
     this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team, kind: 'sub', players: [inId], subOut: outId, importance: 1 });
     this.refreshChemistry();
     return true;
@@ -2291,7 +2302,7 @@ export class SpatialMatch {
   // ======================= restarts =======================
 
   private setRestart(kind: RestartKind, team: 0 | 1, x: number, y: number, delay?: number) {
-    const dl = SPATIAL.restartDelay[kind];
+    const dl = (this.br && SPATIAL.brain.restart[kind]) || SPATIAL.restartDelay[kind];
     const wait = delay ?? (Array.isArray(dl) ? dl[0] + this.rng.next() * (dl[1] - dl[0]) : dl);
     this.bs = 'dead';
     this.owner = null;
