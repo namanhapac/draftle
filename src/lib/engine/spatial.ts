@@ -215,6 +215,10 @@ export const SPATIAL = {
      * a moving ball in play. No lab figure exists for that, so it is inferred from how many unblocked shots miss in the Premier League.
      */
     strike: { err: 0.09, open: 5 },
+    /** Carrying it, he reads this far ahead (s) whether a defender will be in his way, and decides again if so. */
+    lookUp: 0.5,
+    /** Which way to carry it counts as one choice against each pass, so nine ways to dribble don't make a dribble nine times as likely. */
+    oneCarry: true,
     /** A keeper facing a penalty commits to a side this long (s) before the kick. */
     penaltyEarly: 0.15,
     /** How long (s) the ball is out of play. Averages measured in the Premier League (Opta, 2025-26 and 2026-27): throw-ins 17.8, goal kicks 30.4, corners 36, free kicks 33, a stoppage with a substitution 73.6. */
@@ -229,6 +233,11 @@ export const SPATIAL = {
     lineEvery: 0.5,
     /** Distance (m) from back line to front line of the block, by pressing. */
     depth: { low: 22, mid: 28, high: 36 } as Record<string, number>,
+    /**
+     * How long the whole block is (m), deepest man to striker. Measured at the 2022 World Cup: 27 m in a mid block (FIFA Training
+     * Centre), and 28 m in a low one (Kinesiology 2024, article 26954).
+     */
+    blockLength: 28,
     /** How far the block slides toward the ball's side, and how wide it spreads. */
     shift: 0.5,
     width: 0.66,
@@ -255,15 +264,17 @@ export const SPATIAL = {
     /** Share of a man's threat that picking him up takes away. */
     mark: 0.7,
     /** How long (s) after a pass is struck the other side sees where it is going and somebody sets off to close the receiver. */
-    readPass: 0.35,
+    readPass: 0.2,
     /** The screen in front of the back line: what holding a spot in it is worth (share of what the ball there would be), how far ahead of the line and apart (m) the spots are, and how near the ball has to be. */
-    screen: { worth: 1, ahead: 9, apart: 9, from: 60 },
+    screen: { worth: 1, ahead: 5, apart: 7, from: 60 },
+    /** A man holding a spot takes whoever comes within this many metres of it with nobody on him, once he is this close (m) to our goal. */
+    pickUp: { within: 9, from: 40 },
     /** How much running (m, both men together) a swap of jobs has to save for two defenders to make it. */
     swap: 3,
     /** How much nearer (m) to the carrier another man has to be for the one closing him to hand him over. */
     handOver: 2,
     /** How far a marker leans into the passing lane instead of goal-side, by pressing (aggressive sides look to intercept). */
-    lane: { low: 0.25, mid: 0.4, high: 0.55 } as Record<string, number>,
+    lane: { low: 0.6, mid: 0.6, high: 0.6 } as Record<string, number>,
     /** Extra threat of a man already running in behind. */
     runBonus: 1.2,
     /** What a spot in the box is worth to guard, as a share of the chance it would give. */
@@ -571,6 +582,7 @@ export class SpatialMatch {
   private restart: Restart | null = null;
   private poss: 0 | 1 = 0;
   private decideAt = 0;
+  private carriedAt = 0;
   /** The carrier is turning with the ball: where to, and when he is round. */
   private turning: { dir: number; until: number } | null = null;
   private carry: { x: number; y: number; until: number; pace?: number } | null = null;
@@ -1298,6 +1310,22 @@ export class SpatialMatch {
         this.carry = null;
       }
     }
+    // Taking the ball forward with a man coming across him: he looks up and thinks again before they meet.
+    const lu = SPATIAL.brain.lookUp;
+    if (this.br && lu && !this.gkHold && this.carry && !this.duelPending && this.decideAt > this.t && this.t - this.carriedAt > 0.35) {
+      const mx = this.carry.x - o.x, my = this.carry.y - o.y;
+      const md = hyp(mx, my) || 1;
+      for (const q of this.teamBodies(o.team === 0 ? 1 : 0)) {
+        if (q.stumble > this.t || this.isGk(q)) continue;
+        // Where the two of them will be in a moment.
+        const ox = q.x + q.vx * lu - (o.x + o.vx * lu), oy = q.y + q.vy * lu - (o.y + o.vy * lu);
+        const od = hyp(ox, oy);
+        if (od < 2.4 && ((q.x - o.x) * mx + (q.y - o.y) * my) / (md * (hyp(q.x - o.x, q.y - o.y) || 1)) > 0.3) {
+          this.decideAt = this.t;
+          break;
+        }
+      }
+    }
     if (this.t >= this.decideAt) this.decide(o);
   }
 
@@ -1667,6 +1695,15 @@ export class SpatialMatch {
     const tau = SPATIAL.noise * (1.4 - this.e(c, 'decisions') / 20) * (0.3 + 0.7 * value(cx, cy) / 0.05);
     let best = opts[0];
     let bestS = -Infinity;
+    // Which way to take it is one choice, not nine: he picks the best way first, then weighs that against the passes.
+    if (this.br && SPATIAL.brain.oneCarry) {
+      const run = opts.filter((o) => o.k === 'carry' || o.k === 'run' || o.k?.startsWith('takeon'));
+      if (run.length > 1) {
+        const top = run.reduce((a, b) => (b.U > a.U ? b : a));
+        for (let i = opts.length - 1; i >= 0; i--) if (opts[i] !== top && run.includes(opts[i])) opts.splice(i, 1);
+        best = opts[0];
+      }
+    }
     for (const o of opts) {
       // Gumbel noise: a softmax pick, sharper for better decision makers.
       const s = o.U - tau * Math.log(-Math.log(Math.max(1e-9, this.rng.next())));
@@ -1682,6 +1719,7 @@ export class SpatialMatch {
   private startCarry(c: Body, x: number, y: number, pace?: number, dur?: number) {
     if (this.br) c.face = Math.atan2(y - c.y, x - c.x);
     this.carry = { x, y, until: this.t + (dur ?? 0.9 + this.rng.next() * 1.0), pace };
+    this.carriedAt = this.t;
     this.decideAt = this.carry.until;
   }
 
@@ -2972,7 +3010,8 @@ export class SpatialMatch {
       this.blockAt[d] = this.t + B.lineEvery;
     }
     const line = this.blockLine[d];
-    const outlet = Math.max(tac.pressing === 'low' ? 42 : 46, this.offsideLine(d) - 1.5);
+    // The striker belongs to the block too: he waits for the break at the front of it, not on their last man's shoulder.
+    const outlet = Math.min(line + B.blockLength, Math.max(tac.pressing === 'low' ? 42 : 46, this.offsideLine(d) - 1.5));
     // 2. Each player's zone in the block.
     const depth = B.depth[tac.pressing];
     const comp = depth / 41;
@@ -2987,7 +3026,7 @@ export class SpatialMatch {
       let x = line + roleOffset(slot) * comp + this.dm(b).defDepth;
       // Never ahead of the ball, bar the forwards; the striker stays up as an outlet.
       if (slot.line !== 'ATT') x = Math.min(x, Math.max(line, bx - 1.5));
-      // The striker stays up as the outlet for a counter: on the shoulder of their last line.
+      // The striker stays up as the outlet for a counter.
       if (slot.role === 'ST') x = Math.max(Math.min(x, bx + 6), outlet);
       const y = H / 2 + (baseYs[si] - H / 2) * B.width + shift;
       anchor.set(b, { x: clamp(x, 3, W - 3), y: clamp(y, 2, H - 2) });
@@ -3187,6 +3226,25 @@ export class SpatialMatch {
           }
         }
         if (!moved) break;
+      }
+    }
+    // A man guarding space picks up whoever comes into it and has nobody: the spot is only worth holding while it is empty.
+    if (B.pickUp.within) {
+      const open = jobs.filter((j) => j.key[0] === 'm' && !taken.has(j.key) && fx(d, j.x) < B.pickUp.from).sort((p, q) => q.v - p.v);
+      for (const m of open) {
+        let best: Body | null = null;
+        let bd = B.pickUp.within;
+        for (const b of defs) {
+          const j = jobOf.get(b);
+          if (j && j.key[0] !== 'h' && j.key[0] !== 'z') continue;
+          const an = anchor.get(b)!;
+          const near = Math.min(hyp(m.x - b.x, m.y - b.y), hyp(m.x - (j ? j.x : absX(an.x)), m.y - (j ? j.y : absY(an.y))) + 2);
+          if (near < bd) {
+            bd = near;
+            best = b;
+          }
+        }
+        if (best) jobOf.set(best, m);
       }
     }
     // 5. Go and do it.
