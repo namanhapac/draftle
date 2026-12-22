@@ -308,6 +308,8 @@ export const SPATIAL = {
     /** From this far up (m) with the ball the side sorts out who stays home, and how much higher than the back line the defenders who don't then play. */
     restFrom: 25,
     stepUp: 14,
+    /** Holding the width where the shape has no winger: how far from the middle (m), and how far ahead of the ball. */
+    wing: { out: 25, ahead: 5 },
     /** With this many of them or fewer between the ball and their goal, the attack is a break. */
     breakAt: 6,
     /** Room (m) in front of a man who gets it on a break for his first touch to be forward. */
@@ -2573,7 +2575,8 @@ export class SpatialMatch {
     if (inPoss) {
       // From spatial-0.13 the line instruction is about defending: with the
       // ball, how far the team pushes on comes from the mentality alone.
-      L = this.v2 ? clamp(bx - 30, 15, 56) + ment.push : clamp(bx - 30, 15, 56) + ment.line + (tac.line === 'high' ? 4 : tac.line === 'deep' ? -4 : 0);
+      // Under the decision model it comes from who is free to join in and who stays home, not from moving everybody up or back.
+      L = this.v2 ? clamp(bx - 30, 15, 56) + (this.br ? 0 : ment.push) : clamp(bx - 30, 15, 56) + ment.line + (tac.line === 'high' ? 4 : tac.line === 'deep' ? -4 : 0);
       scale = 1;
       wm = SPATIAL.widthMul[tac.width];
       shift = 0.22;
@@ -3297,6 +3300,7 @@ export class SpatialMatch {
     for (const b of mates) b.job = null;
     // 1. Cover against the counter: the deepest few stay behind the ball and keep an eye on their forwards.
     const rest = new Set<Body>();
+    const wings = new Set<Body>();
     if (rx > B.restFrom) {
       const outlets = this.teamBodies(d).filter((o) => !this.isGk(o) && fx(t, o.x) < rx - 14).sort((a, b) => fx(t, a.x) - fx(t, b.x));
       // A man for each of theirs left up there, and as many to spare as the mentality wants; the others are free to join in.
@@ -3309,8 +3313,26 @@ export class SpatialMatch {
       };
       const deep = [...mates].sort((a, b) => home(a) - home(b)).slice(0, n);
       for (const b of deep) rest.add(b);
+      // Somebody has to hold the width. With no winger in the shape, the wide man on that side goes, and a midfielder stays home for him.
+      const W2 = B.wing;
+      if (W2.out) for (const side of [-1, 1]) {
+        const out = (b: Body) => (fy(t, b.ty) - H / 2) * side;
+        if (mates.some((b) => out(b) > 17 && fx(t, b.tx) > rx - 5 && !rest.has(b))) continue;
+        const m = mates.filter((b) => out(b) > 12 && b.st.slot!.role !== 'CB').sort((a, b) => out(b) - out(a))[0];
+        if (!m) continue;
+        if (rest.has(m)) {
+          const stay = mates.filter((b) => !rest.has(b) && b.st.slot!.line === 'MID' && Math.abs(out(b)) < 16).sort((a, b) => fx(t, a.tx) - fx(t, b.tx))[0];
+          if (!stay) continue;
+          rest.delete(m);
+          rest.add(stay);
+          deep.splice(deep.indexOf(m), 1, stay);
+        }
+        m.tx = fx(t, clamp(rx + W2.ahead, fx(t, m.tx), Math.max(fx(t, m.tx), off - 1)));
+        m.ty = fy(t, H / 2 + side * W2.out);
+        wings.add(m);
+      }
       // A full back who isn't needed at home plays from midfield, not from the back line: from there he can get up in time.
-      for (const b of mates) if (!rest.has(b) && b.st.slot!.line === 'DEF') b.tx = fx(t, Math.min(fx(t, b.tx) + B.stepUp, Math.max(fx(t, b.tx), rx + 4)));
+      for (const b of mates) if (!rest.has(b) && !wings.has(b) && b.st.slot!.line === 'DEF') b.tx = fx(t, Math.min(fx(t, b.tx) + B.stepUp, Math.max(fx(t, b.tx), rx + 4)));
       const free = new Set(deep);
       for (const o of outlets) {
         const m = this.nearest([...free], o.x, o.y);
