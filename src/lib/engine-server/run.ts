@@ -11,14 +11,16 @@ export const ENGINE_VERSION = 'spatial-0.13';
 
 /**
  * Engine options that recreate a stored match: 0.11 lined up set pieces the old way; 0.11 and 0.12 had
- * no tactic trade-offs; up to 0.13 the ball's outcome was drawn at the kick (0.14 has a physical ball).
+ * no tactic trade-offs; up to 0.13 the ball's outcome was drawn at the kick (0.14 has a physical ball);
+ * up to 0.14 players off the ball took formula positions (0.15: every player decides).
  * No version means the live one.
  */
-export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2 } {
+export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 } {
   const version = v ?? ENGINE_VERSION;
   const old = version === 'spatial-0.11' || version === 'spatial-0.12';
   const drawnBall = old || version === 'spatial-0.13';
-  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2 };
+  const formulaShape = drawnBall || version === 'spatial-0.14';
+  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : 2 };
 }
 
 /**
