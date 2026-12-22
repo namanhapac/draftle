@@ -222,6 +222,12 @@ export const SPATIAL = {
     squeezeDef: 0.15,
     /** Share of a man's threat that picking him up takes away. */
     mark: 0.7,
+    /** How long (s) after a pass is struck the other side sees where it is going and somebody sets off to close the receiver. */
+    readPass: 0.35,
+    /** The screen in front of the back line: what holding a spot in it is worth (share of what the ball there would be), how far ahead of the line and apart (m) the spots are, and how near the ball has to be. */
+    screen: { worth: 1, ahead: 9, apart: 9, from: 60 },
+    /** How much nearer (m) to the carrier another man has to be for the one closing him to hand him over. */
+    handOver: 2,
     /** How far a marker leans into the passing lane instead of goal-side, by pressing (aggressive sides look to intercept). */
     lane: { low: 0.25, mid: 0.4, high: 0.55 } as Record<string, number>,
     /** Extra threat of a man already running in behind. */
@@ -238,6 +244,31 @@ export const SPATIAL = {
     lead: 0.5,
     /** Room in front of a receiver: he carries on until a defender is this close, gaining this share of the room. */
     space: { meet: 5, carry: 0.6 },
+    /** Staying home in possession: at most this many of their men left up are picked up one for one. */
+    outlets: 3,
+    /** How much further up than his place in the shape a full back counts when deciding who stays (far side, ball side). */
+    fullBack: [2, 12] as [number, number],
+    /** Joining the attack: how far beyond the ball (m) a player from deeper looks for a spot. */
+    join: [-5, 3, 10],
+    /** What being caught beyond the ball is worth avoiding, per metre, at balanced risk. */
+    expose: 0.1,
+    /** What each metre away from his place in the shape costs a player looking for space. */
+    stray: 0.06,
+    /** What each metre he has to run to get up there costs him. */
+    runUp: 0.02,
+    /** Numbers round the ball: a mate counts if he can be within reach (m) behind it in time at this pace (m/s); one of us for this share of theirs is an even attack; the range it can scale the worth of a spot by. */
+    numbers: { reach: 14, pace: 6, share: 0.6, range: [0.4, 1.4] as [number, number] },
+    /** Pace (m/s) of a carrier with nobody on him and nothing to break into, by tempo. */
+    jog: { slow: 3, normal: 3.6, fast: 4.6 } as Record<string, number>,
+    /** From this far up (m) with the ball the side sorts out who stays home, and how much higher than the back line the defenders who don't then play. */
+    restFrom: 25,
+    stepUp: 14,
+    /** With this many of them or fewer between the ball and their goal, the attack is a break. */
+    breakAt: 6,
+    /** Room (m) in front of a man who gets it on a break for his first touch to be forward. */
+    stride: 5,
+    /** Letting a pass come instead of running back to it: how long (s) before their first man could get there he must have it, and the longest he waits. */
+    letRun: { margin: 0.5, wait: 1.5 },
     /** Spots in the box are guarded once the ball is this close (m), fully from 10 m nearer. */
     boxFrom: 30,
     /** A job is as good as done within the first seconds of running (reach[0]); each second past that costs this share (reach[1]). */
@@ -494,7 +525,7 @@ export class SpatialMatch {
   private restart: Restart | null = null;
   private poss: 0 | 1 = 0;
   private decideAt = 0;
-  private carry: { x: number; y: number; until: number } | null = null;
+  private carry: { x: number; y: number; until: number; pace?: number } | null = null;
   private gkHold = false;
   private lastPass: { from: Body; to: Body; kind: FlightKind; t: number; fromX: number; fromY: number; toX: number } | null = null;
   private carried = 0; // metres carried by the current owner
@@ -1251,7 +1282,27 @@ export class SpatialMatch {
       const k = Math.min(1, 6 / sp);
       this.carry = { x: clamp(b.x + b.vx * k, 1.5, W - 1.5), y: clamp(b.y + b.vy * k, 1.5, H - 1.5), until: this.t + react };
     }
+    // With them caught short and grass in front of him, his first touch is forward: he looks up on the move, not standing still.
+    if (this.br && !opts.held && !this.isGk(b)) {
+      const t = b.team;
+      const x = fx(t, b.x);
+      const y = fy(t, b.y);
+      const room = this.roomAhead(t, x, y);
+      if (room > SPATIAL.brain.stride && this.goalSide(t, x) <= SPATIAL.brain.breakAt) {
+        const len = Math.min(room - 3, 10);
+        // Straight on, bending toward goal the nearer he gets.
+        const a = Math.atan2(H / 2 - y, W - x) * clamp((x - 40) / 40, 0, 1);
+        this.carry = { x: fx(t, clamp(x + Math.cos(a) * len, 2, W - 2)), y: fy(t, clamp(y + Math.sin(a) * len, 2, H - 2)), until: this.t + react };
+      }
+    }
     this.decideAt = this.t + react;
+  }
+
+  /** How many of the other side's outfield players are between the ball (attacking frame x) and their goal. */
+  private goalSide(t: 0 | 1, x: number): number {
+    let n = 0;
+    for (const o of this.bodies.values()) if (o.team !== t && !this.isGk(o) && fx(t, o.x) > x - 1) n++;
+    return n;
   }
 
   private land(f: Flight) {
@@ -1360,6 +1411,31 @@ export class SpatialMatch {
       for (const mx of mineX) if (mx < x - 4) n++;
       return (SPATIAL.turnoverCost * (1 + 2 * Math.max(0, 5 - n) / 5)) / ment.risk;
     };
+    // Getting it upfield is worth what we can do with it there: how many of us can be round the ball by then,
+    // against how many of them are still between it and their goal. Alone against a set defence it is worth
+    // waiting for help; with them caught upfield it is worth going at once.
+    const theirX = this.br ? this.teamBodies(d).filter((o) => !this.isGk(o)).map((o) => fx(t, o.x)) : [];
+    const numbers = (x: number, dt: number) => {
+      if (!this.br || x < 45 || x > W - 13) return 1;
+      const N = SPATIAL.brain.numbers;
+      let us = 0;
+      for (const mx of mineX) us += sig((mx + N.pace * dt - (x - N.reach)) / 3);
+      let them = 0;
+      for (const ox of theirX) them += sig((ox + N.pace * 0.6 * dt - x) / 3);
+      const s = clamp(us / Math.max(1, them * N.share), N.range[0], N.range[1]);
+      const fade = clamp((x - 45) / 10, 0, 1) * clamp((W - 13 - x) / 12, 0, 1);
+      return 1 + (s - 1) * fade;
+    };
+    // He runs flat out at a side caught short, or when somebody is on him; otherwise he brings it forward and lets the others get up.
+    const carryPace = (x: number) => {
+      const jog = SPATIAL.brain.jog[tac.tempo];
+      if (press < 4 || cx > W - 25) return 99;
+      let them = 0;
+      for (const ox of theirX) if (ox > x) them++;
+      let us = 1;
+      for (const mx of mineX) if (mx > x - 10) us++;
+      return jog + 4 * clamp((us / Math.max(1, them) - 0.5) / 0.4, 0, 1);
+    };
     // A side set up to defend fears losing it near its own goal more, and will give it away further up instead.
     const lossW = this.br ? SPATIAL.lossWeight / ment.risk : SPATIAL.lossWeight;
     const lossHere = value(W - cx, H - cy) * lossW + turnover;
@@ -1410,7 +1486,7 @@ export class SpatialMatch {
       // and that matters most deep in our own half.
       const dRecv = this.minDist(d, plan.x, plan.y);
       const recvRisk = kind === 'cross' ? 0 : 0.3 * Math.exp(-dRecv / 3.5);
-      let U = plan.p * (value(vx, ty, kind === 'cross') - recvRisk * (value(W - tx, H - ty) * lossW + turnoverAt(tx))) - (1 - plan.p) * (value(W - (cx + tx) / 2, H - (cy + ty) / 2) * lossW + turnoverAt((cx + tx) / 2));
+      let U = plan.p * (value(vx, ty, kind === 'cross') * (kind === 'cross' ? 1 : numbers(tx, plan.dur + 0.5)) - recvRisk * (value(W - tx, H - ty) * lossW + turnoverAt(tx))) - (1 - plan.p) * (value(W - (cx + tx) / 2, H - (cy + ty) / 2) * lossW + turnoverAt((cx + tx) / 2));
       // Tempo: slow = favour safe, fast = favour forward.
       if (tac.tempo === 'slow') U += 0.004 * (plan.p - 0.8);
       if (tac.tempo === 'fast') U += 0.00008 * (tx - cx);
@@ -1428,6 +1504,7 @@ export class SpatialMatch {
     // 3. Carry
     if (!this.isGk(c) || press > 12) {
       const goalAng = Math.atan2(H / 2 - cy, W - cx);
+      const runLen = this.br && cx > 25 && theirX.filter((ox) => ox > cx - 1).length <= SPATIAL.brain.breakAt ? Math.min(18, this.roomAhead(t, cx, cy) * 0.7) : 0;
       for (const da of [0, 0.6, -0.6, 1.2, -1.2]) {
         const a = (cx < 70 ? 0 : goalAng * 0.7) + da;
         // In the crowded last 20 m a dribble gains a few metres, not seven.
@@ -1453,12 +1530,19 @@ export class SpatialMatch {
         if (!blocker) {
           const space = (px > W - 32 ? 0.7 : 1) * Math.min(this.minDist(d, ax, ay), this.minDist(d, (ax + c.x) / 2, (ay + c.y) / 2) + 1);
           const pLose = clamp(0.04 + 0.35 * Math.exp(-space / 3), 0.04, 0.4);
-          const U = (1 - pLose) * value(px, py, false, px > 60 ? this.openAt(t, ax, ay) : 1) - pLose * lossHere;
-          opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay), k: 'carry' });
+          const U = (1 - pLose) * value(px, py, false, px > 60 ? this.openAt(t, ax, ay) : 1) * numbers(px, len / 6) - pLose * lossHere;
+          opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay, this.br ? carryPace(px) : undefined), k: 'carry' });
+          // A clear run ahead of him: he can keep going for as long as nobody comes across.
+          if (runLen > len + 3 && da === 0) {
+            const qx = clamp(cx + Math.cos(a) * runLen, 2, W - 1.5);
+            const qy = clamp(cy + Math.sin(a) * runLen, 1.5, H - 1.5);
+            const Uq = (1 - pLose) * value(qx, qy, false, qx > 60 ? this.openAt(t, fx(t, qx), fy(t, qy)) : 1) * numbers(qx, runLen / 6) - pLose * lossHere;
+            opts.push({ U: lean(Uq, cdm.carry), go: () => this.startCarry(c, fx(t, qx), fy(t, qy), carryPace(qx), runLen / 6), k: 'run' });
+          }
         } else {
           const o = blocker;
           const { pBeat, pFoul } = this.takeOnOdds(o, c);
-          const U = pBeat * value(px, py, false, px > 60 ? this.openAt(t, ax, ay, o) : 1) + pFoul * value(cx, cy) * 1.15 - (1 - pBeat - pFoul) * lossHere * 1.2;
+          const U = pBeat * value(px, py, false, px > 60 ? this.openAt(t, ax, ay, o) : 1) * numbers(px, len / 5) + pFoul * value(cx, cy) * 1.15 - (1 - pBeat - pFoul) * lossHere * 1.2;
           opts.push({ U: lean(U, cdm.carry), go: () => this.takeOn(c, o, ax, ay), k: 'takeon:' + pBeat.toFixed(2) });
         }
       }
@@ -1494,8 +1578,8 @@ export class SpatialMatch {
     best.go();
   }
 
-  private startCarry(c: Body, x: number, y: number) {
-    this.carry = { x, y, until: this.t + 0.9 + this.rng.next() * 1.0 };
+  private startCarry(c: Body, x: number, y: number, pace?: number, dur?: number) {
+    this.carry = { x, y, until: this.t + (dur ?? 0.9 + this.rng.next() * 1.0), pace };
     this.decideAt = this.carry.until;
   }
 
@@ -2564,7 +2648,7 @@ export class SpatialMatch {
       .slice(0, 3);
     for (const b of supporters) {
       if (!b.support || this.t >= b.supportUntil) {
-        b.support = this.supportSpot(b, c, d, off);
+        b.support = this.supportSpot(b, c, d, off, c);
         b.supportUntil = this.t + 1 + this.rng.next() * 0.6;
       }
       b.tx = b.support.x;
@@ -2573,7 +2657,7 @@ export class SpatialMatch {
     for (const b of mates) if (!supporters.includes(b)) b.support = null;
   }
 
-  private supportSpot(b: Body, c: Body, d: 0 | 1, off: number): { x: number; y: number } {
+  private supportSpot(b: Body, c: { x: number; y: number }, d: 0 | 1, off: number, on: Body): { x: number; y: number } {
     const t = b.team;
     const cx = fx(t, c.x);
     const cy = fy(t, c.y);
@@ -2593,7 +2677,7 @@ export class SpatialMatch {
       const ay = fy(t, py);
       const free = Math.min(10, this.minDist(d, ax, ay));
       let crowd = 0;
-      for (const m of this.teamBodies(t)) if (m !== b && m !== c) crowd += Math.max(0, 7 - hyp(m.x - ax, m.y - ay));
+      for (const m of this.teamBodies(t)) if (m !== b && m !== on) crowd += Math.max(0, 7 - hyp(m.x - ax, m.y - ay));
       const sc = free + 0.12 * (px - cx) - 0.07 * hyp(px - anchor.x, py - anchor.y) - 0.5 * crowd + this.rng.next();
       if (sc > bestS) {
         bestS = sc;
@@ -2699,11 +2783,18 @@ export class SpatialMatch {
   // shape. Tactics and formation are what these choices weigh, not rules on top.
 
   private blockLine: [number, number] = [27, 27];
+  /** Who each side was last closing down. */
+  private pressOn: [string, string] = ['', ''];
   private blockAt: [number, number] = [-1, -1];
 
   /** How likely a ball from (sx, sy) to (x, y) is to get past team d's outfield players (a quick read, not the passer's full one). */
   /** How far a man getting it at (x, y) could carry it before the first defender in front of him meets him. Attacking frame. */
   private spaceAhead(t: 0 | 1, x: number, y: number): number {
+    return Math.max(x, Math.min(W - 11, x + Math.max(0, this.roomAhead(t, x, y) - SPATIAL.brain.space.meet) * SPATIAL.brain.space.carry));
+  }
+
+  /** Metres from (x, y) to the first defender in front. Attacking frame. */
+  private roomAhead(t: 0 | 1, x: number, y: number): number {
     const d: 0 | 1 = t === 0 ? 1 : 0;
     let near = W - 11 - x;
     for (const o of this.teamBodies(d)) {
@@ -2713,7 +2804,7 @@ export class SpatialMatch {
       if (dx < -2 || dy > 6 + Math.max(0, dx)) continue;
       near = Math.min(near, hyp(dx, dy));
     }
-    return Math.max(x, Math.min(W - 11, x + Math.max(0, near - SPATIAL.brain.space.meet) * SPATIAL.brain.space.carry));
+    return near;
   }
 
   /** Where a man who gets the ball at (x, y) in behind can take it before he is caught: with nobody goal-side he runs on to the box. Attacking frame. */
@@ -2808,11 +2899,16 @@ export class SpatialMatch {
     interface DJob { key: string; x: number; y: number; v: number; urgent: boolean }
     const jobs: DJob[] = [];
     const src = c ? { x: c.x, y: c.y } : ref;
+    // Who to close down: the man on the ball or, once they have read it, the man a pass is on its way to, where he will get it.
+    let on: { b: Body; x: number; y: number; vx: number; vy: number } | null = null;
+    const ch = this.chase[t];
+    if (c) on = this.gkHold ? null : { b: c, x: c.x, y: c.y, vx: c.vx, vy: c.vy };
+    else if (this.kick?.pass && this.kick.team === t && ch && this.t - this.kick.t0 >= B.readPass) on = { b: ch.b, x: ch.x, y: ch.y, vx: 0, vy: 0 };
     const offT = this.offsideLine(t);
     const seenLag = (b: Body) => 0.2 + 0.6 * (1 - this.e(b, 'marking') / 20);
     let bestOpt: { x: number; y: number; v: number } | null = null;
     for (const a of this.teamBodies(t)) {
-      if (a === c || this.isGk(a)) continue;
+      if (a === c || a === on?.b || this.isGk(a)) continue;
       const running = !!a.run && (a.run.overlap || (a.run.phase === 'go' && this.t - a.run.switchAt > 0.35));
       const lead = running ? B.markLead[1] : B.markLead[0];
       const px = clamp(a.x + a.vx * lead, 0.5, W - 0.5);
@@ -2845,14 +2941,14 @@ export class SpatialMatch {
       if (!running && ax > offT + 0.5) mx = Math.max(mx, line);
       jobs.push({ key: 'm:' + a.id, x: absX(mx), y: absY(my), v: v * B.mark, urgent: running || ds < 25 || bx < 36 });
     }
-    if (c && !this.gkHold) {
-      const cx = fx(t, c.x);
-      const cy = fy(t, c.y);
+    if (on) {
+      const cx = fx(t, on.x);
+      const cy = fy(t, on.y);
       const cThreat = Math.max(value(cx, cy), (bestOpt?.v ?? 0) * 0.6);
       const inZone = bx < SPATIAL.press.zone[tac.pressing] || bx < 35;
       // Approach goal-side, angled to cut off his most dangerous pass.
       // Where he is going, not where he is: get there first.
-      const ox = fx(d, c.x + c.vx * B.lead), oy = fy(d, c.y + c.vy * B.lead);
+      const ox = fx(d, on.x + on.vx * B.lead), oy = fy(d, on.y + on.vy * B.lead);
       let ux = -ox, uy = H / 2 - oy;
       const ul = hyp(ux, uy) || 1;
       ux /= ul;
@@ -2878,6 +2974,16 @@ export class SpatialMatch {
       const inside = oy > H / 2 ? -1 : 1;
       const sqs: [number, number][] = [[ox - (ox / gl) * 4.5, oy + ((H / 2 - oy) / gl) * 4.5], [ox - 1, oy + inside * 6], [ox - 4.5, oy - inside * 3.5]];
       sqs.forEach(([x, y], i) => jobs.push({ key: 's' + i, x: absX(clamp(x, 2, W - 2)), y: absY(clamp(y, 1.5, H - 1.5)), v: sq / (1 + 0.5 * i), urgent: true }));
+    }
+    // The space in front of the back line, between the ball and goal: held by a screen that slides across with the ball,
+    // so the way through is shut and the ball has to go round.
+    if (B.screen.worth && bx < B.screen.from) {
+      const x = Math.max(line + 3, Math.min(line + B.screen.ahead, bx - 3));
+      const mid = H / 2 + (by - H / 2) * 0.35;
+      [0, -1, 1].forEach((k) => {
+        const y = mid + k * B.screen.apart;
+        jobs.push({ key: 'h' + k, x: absX(x), y: absY(y), v: value(W - x, H - y) * B.screen.worth * (k ? 0.8 : 1), urgent: bx < 45 });
+      });
     }
     // Spots in the box when the ball is near it.
     if (bx < B.boxFrom) {
@@ -2908,6 +3014,25 @@ export class SpatialMatch {
       if (b.job === j.key) gain *= 1 + B.stick;
       return gain - B.leave * dz * disc(b) * zoneDanger(an.x, an.y);
     };
+    // A new man on the ball: whoever had him picked up goes to him, and those round the last one look again.
+    // The same when the man closing him has been left behind and somebody else is nearer.
+    if (on) {
+      const o = on;
+      const round = (j: string | null) => j === 'p' || j === 'p2' || j === 'c' || (!!j && j[0] === 's');
+      const dist = (b: Body) => hyp(b.x - o.x, b.y - o.y);
+      const presser = defs.find((b) => b.job === 'p');
+      const fresh = this.pressOn[d] !== o.b.id;
+      const near = this.nearest(defs, o.x, o.y);
+      if (fresh || (presser && near && near !== presser && dist(near) < dist(presser) - B.handOver)) {
+        for (const b of defs) {
+          if (fresh && b.job === 'm:' + o.b.id) b.job = 'p';
+          else if (round(b.job)) b.job = null;
+          else if (b !== near) continue;
+          b.think = 0;
+        }
+      }
+      this.pressOn[d] = o.b.id;
+    }
     // Players still on a job keep it until they next re-read the play.
     for (const b of defs) {
       if (!b.job || this.t >= b.think) continue;
@@ -2982,11 +3107,20 @@ export class SpatialMatch {
     for (const b of mates) b.job = null;
     // 1. Cover against the counter: the deepest few stay behind the ball and keep an eye on their forwards.
     const rest = new Set<Body>();
-    if (rx > 42) {
-      const n = clamp(Math.round(4 - (ment.risk - 1) / 0.3), 2, 6);
-      const deep = [...mates].sort((a, b) => fx(t, a.tx) - fx(t, b.tx)).slice(0, n);
+    if (rx > B.restFrom) {
+      const outlets = this.teamBodies(d).filter((o) => !this.isGk(o) && fx(t, o.x) < rx - 14).sort((a, b) => fx(t, a.x) - fx(t, b.x));
+      // A man for each of theirs left up there, and as many to spare as the mentality wants; the others are free to join in.
+      const n = clamp(Math.min(outlets.length, B.outlets) + Math.round(ment.risk < 1 ? 1 + (1 - ment.risk) * 5 : 1 - (ment.risk - 1) / 0.3), 2, 6);
+      // Who stays: the deepest in the shape, and a full back on the far side before the one the ball is on.
+      const home = (b: Body) => {
+        const wide = Math.abs(fy(t, b.ty) - H / 2) > 14;
+        const near = wide && Math.sign(fy(t, b.ty) - H / 2) === Math.sign(fy(t, ref.y) - H / 2);
+        return fx(t, b.tx) + (wide ? B.fullBack[near ? 1 : 0] * this.dm(b).overlap : 0);
+      };
+      const deep = [...mates].sort((a, b) => home(a) - home(b)).slice(0, n);
       for (const b of deep) rest.add(b);
-      const outlets = this.teamBodies(d).filter((o) => !this.isGk(o) && fx(t, o.x) < rx - 5).sort((a, b) => fx(t, a.x) - fx(t, b.x));
+      // A full back who isn't needed at home plays from midfield, not from the back line: from there he can get up in time.
+      for (const b of mates) if (!rest.has(b) && b.st.slot!.line === 'DEF') b.tx = fx(t, Math.min(fx(t, b.tx) + B.stepUp, Math.max(fx(t, b.tx), rx + 4)));
       const free = new Set(deep);
       for (const o of outlets) {
         const m = this.nearest([...free], o.x, o.y);
@@ -3075,9 +3209,12 @@ export class SpatialMatch {
         b.urgent = true;
       }
     }
-    if (!c) return;
-    const cx = fx(t, c.x);
-    const cy = fy(t, c.y);
+    // While a pass is on its way they play off the man it is going to, where he will get it, rather than drop back into the shape.
+    const on = c ?? (this.kick?.team === t && this.kick.to ? this.kick.to : (this.chase[t]?.b ?? null));
+    if (!on) return;
+    const at = c ?? { x: ref.x, y: ref.y };
+    const cx = fx(t, at.x);
+    const cy = fy(t, at.y);
     // 3. Into the box for a cross: the best fits for each spot, as many as the mentality sends.
     if (cx > 72 && Math.abs(cy - H / 2) > 12) {
       const near = cy < H / 2 ? -1 : 1;
@@ -3088,7 +3225,7 @@ export class SpatialMatch {
         { x: W - 19, y: H / 2 - near * 2, air: 0 },
       ];
       const n = clamp(Math.round(3 + (ment.risk - 1) / 0.3), 1, 4);
-      const pool = mates.filter((b) => !b.run && !rest.has(b));
+      const pool = mates.filter((b) => b !== on && !b.run && !rest.has(b));
       const cands: { b: Body; i: number; u: number }[] = [];
       for (const b of pool) {
         const fit = (k: number) => (k ? 0.5 * this.e(b, 'heading') + 0.5 * this.e(b, 'strength') : this.e(b, 'finishing')) / 14;
@@ -3115,12 +3252,12 @@ export class SpatialMatch {
     }
     // 4. Showing for it: the nearest few offer him a pass where they are free.
     const supporters = mates
-      .filter((b) => !b.run && !b.job?.startsWith('box') && (!rest.has(b) || hyp(b.x - c.x, b.y - c.y) < 18))
-      .sort((a, b) => hyp(a.x - c.x, a.y - c.y) - hyp(b.x - c.x, b.y - c.y))
+      .filter((b) => b !== on && !b.run && !b.job?.startsWith('box') && (!rest.has(b) || hyp(b.x - at.x, b.y - at.y) < 18))
+      .sort((a, b) => hyp(a.x - at.x, a.y - at.y) - hyp(b.x - at.x, b.y - at.y))
       .slice(0, 3);
     for (const b of supporters) {
       if (!b.support || this.t >= b.supportUntil) {
-        b.support = this.supportSpot(b, c, d, off);
+        b.support = this.supportSpot(b, at, d, off, on);
         b.supportUntil = this.t + 1 + this.rng.next() * 0.6;
       }
       b.tx = b.support.x;
@@ -3128,22 +3265,26 @@ export class SpatialMatch {
     }
     // 5. Everyone else finds space further on: between the lines, or on the last man's shoulder.
     for (const b of mates) {
-      if (supporters.includes(b) || b.run || rest.has(b) || b.job?.startsWith('box')) {
+      if (b === on || supporters.includes(b) || b.run || rest.has(b) || b.job?.startsWith('box')) {
         if (!supporters.includes(b)) b.support = null;
         continue;
       }
       if (!b.support || this.t >= b.supportUntil) {
-        b.support = this.spaceSpot(b, c, d, off);
+        b.support = this.spaceSpot(b, at, d, off, on);
         b.supportUntil = this.t + 1.2 + this.rng.next() * 0.8;
       }
       b.tx = b.support.x;
       b.ty = b.support.y;
     }
+    // With them caught upfield it is a race: whoever is joining in sprints, as their men do getting back.
+    const back = this.teamBodies(d).filter((o) => !this.isGk(o) && fx(t, o.x) > cx - 1).length;
+    if (back <= B.breakAt) for (const b of mates) if (!rest.has(b) && b !== on && fx(t, b.tx) > fx(t, b.x) + 4) b.urgent = true;
     void tac;
   }
 
   /** A spot near his place in the shape where he could be found: free of opponents, ahead of the ball, with a lane to it. */
-  private spaceSpot(b: Body, c: Body, d: 0 | 1, off: number): { x: number; y: number } {
+  private spaceSpot(b: Body, c: { x: number; y: number }, d: 0 | 1, off: number, on: Body): { x: number; y: number } {
+    const B = SPATIAL.brain;
     const t = b.team;
     const ax0 = fx(t, b.tx);
     const ay0 = fy(t, b.ty);
@@ -3152,8 +3293,13 @@ export class SpatialMatch {
     const fwd = b.st.slot!.line === 'ATT' || ax0 > off - 18;
     const cands: [number, number][] = [[0, 0], [7, 0], [-6, 0], [0, 7], [0, -7], [8, 6], [8, -6]];
     if (fwd) cands.push([off - 1.5 - ax0, 0], [off - 1.5 - ax0, (H / 2 - ay0) * 0.3]);
+    // Joining in: from deeper he can come up level with the ball, or go beyond it.
+    if (cx > 45) for (const k of B.join) if (cx + k > ax0 + 3) cands.push([cx + k - ax0, 0], [cx + k - ax0, (H / 2 - ay0) * 0.35]);
+    // What it costs to be caught up there if the ball is lost; the bolder the side, the less it minds.
+    const expose = b.st.slot!.line === 'ATT' ? 0 : B.expose / this.ment(t).risk ** 2;
     let best = { x: ax0, y: ay0 };
     let bestS = -Infinity;
+    const bx0 = fx(t, b.x);
     for (const [ox, oy] of cands) {
       const px = clamp(Math.min(ax0 + ox, off - 1), 2, W - 2);
       const py = clamp(ay0 + oy, 2.5, H - 2.5);
@@ -3161,9 +3307,9 @@ export class SpatialMatch {
       const Y = fy(t, py);
       const free = Math.min(8, this.minDist(d, X, Y));
       let crowd = 0;
-      for (const m of this.teamBodies(t)) if (m !== b && m !== c) crowd += Math.max(0, 7 - hyp(m.x - X, m.y - Y));
+      for (const m of this.teamBodies(t)) if (m !== b && m !== on) crowd += Math.max(0, 7 - hyp(m.x - X, m.y - Y));
       const lane = this.laneOpen(c.x, c.y, X, Y, d);
-      const sc = free * (0.5 + lane) + 0.15 * Math.max(-10, px - cx) - 0.06 * hyp(ox, oy) - 0.4 * crowd + 0.5 * this.rng.next();
+      const sc = free * (0.5 + lane) + 0.15 * Math.max(-10, px - cx) - (ox > 8 ? B.stray * Math.abs(oy) + B.runUp * Math.max(0, px - bx0) : B.stray * hyp(ox, oy)) - expose * Math.max(0, px - (cx - 6)) - 0.4 * crowd + 0.5 * this.rng.next();
       if (sc > bestS) {
         bestS = sc;
         best = { x: px, y: py };
@@ -3384,7 +3530,7 @@ export class SpatialMatch {
       let want = 0;
       if (d > 0.25) {
         want = b.urgent ? top : Math.min(top * 0.75, d * 1.1 + 0.4);
-        if (b === this.owner && this.carry) want = top;
+        if (b === this.owner && this.carry) want = Math.min(top, this.carry.pace ?? top);
         // Timing the run onto a ball in the air: arrive as it does, at pace,
         // rather than get there early and stand waiting for it.
         const fl = this.flight;
@@ -4274,6 +4420,28 @@ export class SpatialMatch {
       }
       if (meant && best && meant.t < best.t + 0.6) best = meant;
       this.chase[t] = best;
+    }
+    if (this.br && k?.pass && k.to && k.kind !== 'cross' && this.chase[k.team]?.b === k.to) this.letItCome(k.team, this.path);
+  }
+
+  /** With nobody near enough to nick it, the man it is for doesn't run back to meet it: he lets it come and takes it as far forward as is safe. */
+  private letItCome(t: 0 | 1, path: PathPoint[]) {
+    const c = this.chase[t]!;
+    const them = this.chase[t === 0 ? 1 : 0];
+    const safe = Math.min((them?.t ?? Infinity) - SPATIAL.brain.letRun.margin, c.t + SPATIAL.brain.letRun.wait);
+    const b = c.b;
+    const top = this.topSpeed(b);
+    const score = (x: number, y: number) => fx(t, x) - 0.5 * hyp(x - b.x, y - b.y);
+    let bestS = score(c.x, c.y) + 0.5;
+    for (const p of path) {
+      if (p.t <= c.t) continue;
+      if (p.t > safe || p.x < 1 || p.x > W - 1 || p.y < 1 || p.y > H - 1) break;
+      if (p.z > 1.2 || p.t < 0.2 + hyp(p.x - b.x, p.y - b.y) / (top * 0.8)) continue;
+      const s = score(p.x, p.y);
+      if (s > bestS) {
+        bestS = s;
+        this.chase[t] = { b, t: p.t, x: p.x, y: p.y, slack: p.t - hyp(p.x - b.x, p.y - b.y) / top };
+      }
     }
   }
 }
