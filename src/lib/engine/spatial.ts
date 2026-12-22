@@ -222,6 +222,10 @@ export const SPATIAL = {
     squeezeDef: 0.15,
     /** Share of a man's threat that picking him up takes away. */
     mark: 0.7,
+    /** The screen in front of the back line: what holding a spot in it is worth (share of what the ball there would be), how far ahead of the line and apart (m) the spots are, and how near the ball has to be. */
+    screen: { worth: 1, ahead: 9, apart: 9, from: 60 },
+    /** How much nearer (m) to the carrier another man has to be for the one closing him to hand him over. */
+    handOver: 2,
     /** How far a marker leans into the passing lane instead of goal-side, by pressing (aggressive sides look to intercept). */
     lane: { low: 0.25, mid: 0.4, high: 0.55 } as Record<string, number>,
     /** Extra threat of a man already running in behind. */
@@ -259,6 +263,10 @@ export const SPATIAL = {
     stepUp: 14,
     /** With this many of them or fewer between the ball and their goal, the attack is a break. */
     breakAt: 6,
+    /** Room (m) in front of a man who gets it on a break for his first touch to be forward. */
+    stride: 5,
+    /** Letting a pass come instead of running back to it: how long (s) before their first man could get there he must have it, and the longest he waits. */
+    letRun: { margin: 0.5, wait: 1.5 },
     /** Spots in the box are guarded once the ball is this close (m), fully from 10 m nearer. */
     boxFrom: 30,
     /** A job is as good as done within the first seconds of running (reach[0]); each second past that costs this share (reach[1]). */
@@ -1272,7 +1280,27 @@ export class SpatialMatch {
       const k = Math.min(1, 6 / sp);
       this.carry = { x: clamp(b.x + b.vx * k, 1.5, W - 1.5), y: clamp(b.y + b.vy * k, 1.5, H - 1.5), until: this.t + react };
     }
+    // With them caught short and grass in front of him, his first touch is forward: he looks up on the move, not standing still.
+    if (this.br && !opts.held && !this.isGk(b)) {
+      const t = b.team;
+      const x = fx(t, b.x);
+      const y = fy(t, b.y);
+      const room = this.roomAhead(t, x, y);
+      if (room > SPATIAL.brain.stride && this.goalSide(t, x) <= SPATIAL.brain.breakAt) {
+        const len = Math.min(room - 3, 10);
+        // Straight on, bending toward goal the nearer he gets.
+        const a = Math.atan2(H / 2 - y, W - x) * clamp((x - 40) / 40, 0, 1);
+        this.carry = { x: fx(t, clamp(x + Math.cos(a) * len, 2, W - 2)), y: fy(t, clamp(y + Math.sin(a) * len, 2, H - 2)), until: this.t + react };
+      }
+    }
     this.decideAt = this.t + react;
+  }
+
+  /** How many of the other side's outfield players are between the ball (attacking frame x) and their goal. */
+  private goalSide(t: 0 | 1, x: number): number {
+    let n = 0;
+    for (const o of this.bodies.values()) if (o.team !== t && !this.isGk(o) && fx(t, o.x) > x - 1) n++;
+    return n;
   }
 
   private land(f: Flight) {
@@ -1474,6 +1502,7 @@ export class SpatialMatch {
     // 3. Carry
     if (!this.isGk(c) || press > 12) {
       const goalAng = Math.atan2(H / 2 - cy, W - cx);
+      const runLen = this.br && cx > 25 && theirX.filter((ox) => ox > cx - 1).length <= SPATIAL.brain.breakAt ? Math.min(18, this.roomAhead(t, cx, cy) * 0.7) : 0;
       for (const da of [0, 0.6, -0.6, 1.2, -1.2]) {
         const a = (cx < 70 ? 0 : goalAng * 0.7) + da;
         // In the crowded last 20 m a dribble gains a few metres, not seven.
@@ -1501,6 +1530,13 @@ export class SpatialMatch {
           const pLose = clamp(0.04 + 0.35 * Math.exp(-space / 3), 0.04, 0.4);
           const U = (1 - pLose) * value(px, py, false, px > 60 ? this.openAt(t, ax, ay) : 1) * numbers(px, len / 6) - pLose * lossHere;
           opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay, this.br ? carryPace(px) : undefined), k: 'carry' });
+          // A clear run ahead of him: he can keep going for as long as nobody comes across.
+          if (runLen > len + 3 && da === 0) {
+            const qx = clamp(cx + Math.cos(a) * runLen, 2, W - 1.5);
+            const qy = clamp(cy + Math.sin(a) * runLen, 1.5, H - 1.5);
+            const Uq = (1 - pLose) * value(qx, qy, false, qx > 60 ? this.openAt(t, fx(t, qx), fy(t, qy)) : 1) * numbers(qx, runLen / 6) - pLose * lossHere;
+            opts.push({ U: lean(Uq, cdm.carry), go: () => this.startCarry(c, fx(t, qx), fy(t, qy), carryPace(qx), runLen / 6), k: 'run' });
+          }
         } else {
           const o = blocker;
           const { pBeat, pFoul } = this.takeOnOdds(o, c);
@@ -1540,8 +1576,8 @@ export class SpatialMatch {
     best.go();
   }
 
-  private startCarry(c: Body, x: number, y: number, pace?: number) {
-    this.carry = { x, y, until: this.t + 0.9 + this.rng.next() * 1.0, pace };
+  private startCarry(c: Body, x: number, y: number, pace?: number, dur?: number) {
+    this.carry = { x, y, until: this.t + (dur ?? 0.9 + this.rng.next() * 1.0), pace };
     this.decideAt = this.carry.until;
   }
 
@@ -2745,11 +2781,18 @@ export class SpatialMatch {
   // shape. Tactics and formation are what these choices weigh, not rules on top.
 
   private blockLine: [number, number] = [27, 27];
+  /** Who each side was last closing down. */
+  private pressOn: [string, string] = ['', ''];
   private blockAt: [number, number] = [-1, -1];
 
   /** How likely a ball from (sx, sy) to (x, y) is to get past team d's outfield players (a quick read, not the passer's full one). */
   /** How far a man getting it at (x, y) could carry it before the first defender in front of him meets him. Attacking frame. */
   private spaceAhead(t: 0 | 1, x: number, y: number): number {
+    return Math.max(x, Math.min(W - 11, x + Math.max(0, this.roomAhead(t, x, y) - SPATIAL.brain.space.meet) * SPATIAL.brain.space.carry));
+  }
+
+  /** Metres from (x, y) to the first defender in front. Attacking frame. */
+  private roomAhead(t: 0 | 1, x: number, y: number): number {
     const d: 0 | 1 = t === 0 ? 1 : 0;
     let near = W - 11 - x;
     for (const o of this.teamBodies(d)) {
@@ -2759,7 +2802,7 @@ export class SpatialMatch {
       if (dx < -2 || dy > 6 + Math.max(0, dx)) continue;
       near = Math.min(near, hyp(dx, dy));
     }
-    return Math.max(x, Math.min(W - 11, x + Math.max(0, near - SPATIAL.brain.space.meet) * SPATIAL.brain.space.carry));
+    return near;
   }
 
   /** Where a man who gets the ball at (x, y) in behind can take it before he is caught: with nobody goal-side he runs on to the box. Attacking frame. */
@@ -2925,6 +2968,16 @@ export class SpatialMatch {
       const sqs: [number, number][] = [[ox - (ox / gl) * 4.5, oy + ((H / 2 - oy) / gl) * 4.5], [ox - 1, oy + inside * 6], [ox - 4.5, oy - inside * 3.5]];
       sqs.forEach(([x, y], i) => jobs.push({ key: 's' + i, x: absX(clamp(x, 2, W - 2)), y: absY(clamp(y, 1.5, H - 1.5)), v: sq / (1 + 0.5 * i), urgent: true }));
     }
+    // The space in front of the back line, between the ball and goal: held by a screen that slides across with the ball,
+    // so the way through is shut and the ball has to go round.
+    if (B.screen.worth && bx < B.screen.from) {
+      const x = Math.max(line + 3, Math.min(line + B.screen.ahead, bx - 3));
+      const mid = H / 2 + (by - H / 2) * 0.35;
+      [0, -1, 1].forEach((k) => {
+        const y = mid + k * B.screen.apart;
+        jobs.push({ key: 'h' + k, x: absX(x), y: absY(y), v: value(W - x, H - y) * B.screen.worth * (k ? 0.8 : 1), urgent: bx < 45 });
+      });
+    }
     // Spots in the box when the ball is near it.
     if (bx < B.boxFrom) {
       const wide = Math.abs(by - H / 2) > 13;
@@ -2954,6 +3007,24 @@ export class SpatialMatch {
       if (b.job === j.key) gain *= 1 + B.stick;
       return gain - B.leave * dz * disc(b) * zoneDanger(an.x, an.y);
     };
+    // A new man on the ball: whoever had him picked up goes to him, and those round the last one look again.
+    // The same when the man closing him has been left behind and somebody else is nearer.
+    if (c && !this.gkHold) {
+      const round = (j: string | null) => j === 'p' || j === 'p2' || j === 'c' || (!!j && j[0] === 's');
+      const dist = (b: Body) => hyp(b.x - c.x, b.y - c.y);
+      const presser = defs.find((b) => b.job === 'p');
+      const fresh = this.pressOn[d] !== c.id;
+      const near = this.nearest(defs, c.x, c.y);
+      if (fresh || (presser && near && near !== presser && dist(near) < dist(presser) - B.handOver)) {
+        for (const b of defs) {
+          if (fresh && b.job === 'm:' + c.id) b.job = 'p';
+          else if (round(b.job)) b.job = null;
+          else if (b !== near) continue;
+          b.think = 0;
+        }
+      }
+      this.pressOn[d] = c.id;
+    }
     // Players still on a job keep it until they next re-read the play.
     for (const b of defs) {
       if (!b.job || this.t >= b.think) continue;
@@ -4341,6 +4412,28 @@ export class SpatialMatch {
       }
       if (meant && best && meant.t < best.t + 0.6) best = meant;
       this.chase[t] = best;
+    }
+    if (this.br && k?.pass && k.to && k.kind !== 'cross' && this.chase[k.team]?.b === k.to) this.letItCome(k.team, this.path);
+  }
+
+  /** With nobody near enough to nick it, the man it is for doesn't run back to meet it: he lets it come and takes it as far forward as is safe. */
+  private letItCome(t: 0 | 1, path: PathPoint[]) {
+    const c = this.chase[t]!;
+    const them = this.chase[t === 0 ? 1 : 0];
+    const safe = Math.min((them?.t ?? Infinity) - SPATIAL.brain.letRun.margin, c.t + SPATIAL.brain.letRun.wait);
+    const b = c.b;
+    const top = this.topSpeed(b);
+    const score = (x: number, y: number) => fx(t, x) - 0.5 * hyp(x - b.x, y - b.y);
+    let bestS = score(c.x, c.y) + 0.5;
+    for (const p of path) {
+      if (p.t <= c.t) continue;
+      if (p.t > safe || p.x < 1 || p.x > W - 1 || p.y < 1 || p.y > H - 1) break;
+      if (p.z > 1.2 || p.t < 0.2 + hyp(p.x - b.x, p.y - b.y) / (top * 0.8)) continue;
+      const s = score(p.x, p.y);
+      if (s > bestS) {
+        bestS = s;
+        this.chase[t] = { b, t: p.t, x: p.x, y: p.y, slack: p.t - hyp(p.x - b.x, p.y - b.y) / top };
+      }
     }
   }
 }
