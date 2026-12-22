@@ -65,11 +65,11 @@ export function inputFromMatch(row: MatchSource, part: ReplayPart): ReplayInput 
  * The replay inputs for a live match. Up to half-time: the match with the changes made so far
  * (it paces the half) and the half-time state; from the second half on: with every change.
  */
-export function inputFromLive(live: Pick<LiveRow, 'seed' | 'home_sheet' | 'away_sheet' | 'ht_changes' | 'phase'> & { changes?: TimedChange[] | null }, part: ReplayPart): ReplayInput | null {
+export function inputFromLive(live: Pick<LiveRow, 'seed' | 'home_sheet' | 'away_sheet' | 'ht_changes' | 'phase'> & { changes?: TimedChange[] | null; engine_version?: string | null }, part: ReplayPart): ReplayInput | null {
   if (live.seed == null || !live.home_sheet || !live.away_sheet) return null;
   const second = part === 'final' && (live.phase === 'second_half' || live.phase === 'done');
   return {
-    home: live.home_sheet, away: live.away_sheet, seed: Number(live.seed), version: ENGINE_VERSION,
+    home: live.home_sheet, away: live.away_sheet, seed: Number(live.seed), version: live.engine_version ?? ENGINE_VERSION,
     changes: second ? allChanges(live.changes, live.ht_changes) : (live.changes ?? []).filter((c) => c.half !== 2), withHalftime: !second,
   };
 }
