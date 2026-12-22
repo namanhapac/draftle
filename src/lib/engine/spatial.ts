@@ -715,7 +715,7 @@ export class SpatialMatch {
     // Mentality is also focus: a side set up to defend is switched on without
     // the ball (marking, tackling, reading the play); one set up to attack is
     // a little looser at the back.
-    const focus = this.v2 && !this.br && this.poss !== o.st.team && DEF_FOCUS.has(attr) ? SPATIAL.mentality[this.tactics[o.st.team].mentality].defend : 1;
+    const focus = this.v2 && this.poss !== o.st.team && DEF_FOCUS.has(attr) ? SPATIAL.mentality[this.tactics[o.st.team].mentality].defend : 1;
     return this.squash(raw(p, attr)) * fit * form * energy * conf * focus * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, groupOf(attr));
   }
 
@@ -1358,7 +1358,9 @@ export class SpatialMatch {
       for (const mx of mineX) if (mx < x - 4) n++;
       return (SPATIAL.turnoverCost * (1 + 2 * Math.max(0, 5 - n) / 5)) / ment.risk;
     };
-    const lossHere = value(W - cx, H - cy) * SPATIAL.lossWeight + turnover;
+    // A side set up to defend fears losing it near its own goal more, and will give it away further up instead.
+    const lossW = this.br ? SPATIAL.lossWeight / ment.risk : SPATIAL.lossWeight;
+    const lossHere = value(W - cx, H - cy) * lossW + turnover;
     const offLine = this.offsideLine(t);
     const cdm = this.dm(c);
 
@@ -1406,7 +1408,7 @@ export class SpatialMatch {
       // and that matters most deep in our own half.
       const dRecv = this.minDist(d, plan.x, plan.y);
       const recvRisk = kind === 'cross' ? 0 : 0.3 * Math.exp(-dRecv / 3.5);
-      let U = plan.p * (value(vx, ty, kind === 'cross') - recvRisk * (value(W - tx, H - ty) * SPATIAL.lossWeight + turnoverAt(tx))) - (1 - plan.p) * (value(W - (cx + tx) / 2, H - (cy + ty) / 2) * SPATIAL.lossWeight + turnoverAt((cx + tx) / 2));
+      let U = plan.p * (value(vx, ty, kind === 'cross') - recvRisk * (value(W - tx, H - ty) * lossW + turnoverAt(tx))) - (1 - plan.p) * (value(W - (cx + tx) / 2, H - (cy + ty) / 2) * lossW + turnoverAt((cx + tx) / 2));
       // Tempo: slow = favour safe, fast = favour forward.
       if (tac.tempo === 'slow') U += 0.004 * (plan.p - 0.8);
       if (tac.tempo === 'fast') U += 0.00008 * (tx - cx);
