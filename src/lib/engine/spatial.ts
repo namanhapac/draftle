@@ -223,8 +223,12 @@ export const SPATIAL = {
     penaltyEarly: 0.15,
     /** How long (s) the ball is out of play. Averages measured in the Premier League (Opta, 2025-26 and 2026-27): throw-ins 17.8, goal kicks 30.4, corners 36, free kicks 33, a stoppage with a substitution 73.6. */
     restart: { throw: [12, 23.5], goalkick: [23, 38], corner: [28, 44], freekick: [22, 44], sub: [55, 80] } as Record<string, [number, number]>,
-    /** How high the back line wants to hold (m from own goal), by line instruction. */
-    line: { deep: 19, normal: 27, high: 35 } as Record<string, number>,
+    /**
+     * How high the back line wants to hold (m from own goal), by line instruction. At the 2022 World Cup lines stood 38 m out in a
+     * mid block and 18 m in a low one, with little between teams (Kinesiology 2024, article 26954): how deep a side sits has
+     * more to do with where the ball is than with taste, so the instructions are not far apart.
+     */
+    line: { deep: 25, normal: 31, high: 37 } as Record<string, number>,
     /** Lowest it drops: just outside the six-yard box. */
     lineMin: 7,
     /** Distance the line keeps behind the ball: an unpressed carrier can hit it over, a pressed one can't, a ball in the air or loose is somewhere between. */
@@ -244,6 +248,8 @@ export const SPATIAL = {
     /** Cost of leaving one's zone for a job, per metre: a share of the threat of the opponents near it, plus a little of what the ball there would be worth. */
     leave: 0.05,
     leaveBase: 0.15,
+    /** How much a team-mate whose zone overlaps makes it cheaper to leave: a spare centre back can step out, one of a pair can't. */
+    spare: 1,
     /** Discipline by line, and how pressing loosens it for the front players. */
     discipline: { DEF: 1.35, MID: 1, ATT: 0.7 } as Record<string, number>,
     discPress: { low: 1.35, mid: 1, high: 0.7 } as Record<string, number>,
@@ -252,7 +258,7 @@ export const SPATIAL = {
     zoneR: { DEF: 13, MID: 16, ATT: 18 } as Record<string, number>,
     /** What closing down the carrier is worth (share of his threat) inside the side's pressing zone, by pressing, and outside it. */
     press: { low: 1, mid: 1, high: 1.1 } as Record<string, number>,
-    pressOut: 0.3,
+    pressOut: 0.6,
     /** A second man in, to trap him on the touchline or to swarm him in our third. */
     press2: { low: 0.15, mid: 0.25, high: 0.5 } as Record<string, number>,
     press2Own: 0.5,
@@ -3150,11 +3156,24 @@ export class SpatialMatch {
     // 4. Share the jobs out: whoever does each best for what it costs him to leave his zone.
     const jobOf = new Map<Body, DJob>();
     const taken = new Set<string>();
+    // How far each man's zone is covered by those next to him.
+    const shared = new Map<Body, number>();
+    for (const b of defs) {
+      const p = anchor.get(b)!;
+      let k = 1;
+      for (const q of defs) {
+        if (q === b) continue;
+        const r = anchor.get(q)!;
+        k += B.spare * Math.exp(-((r.x - p.x) ** 2 + (r.y - p.y) ** 2) / 72);
+      }
+      shared.set(b, k);
+    }
     const util = (b: Body, j: DJob) => {
       const an = anchor.get(b)!;
+      const share = shared.get(b)!;
       const dz = hyp(absX(an.x) - j.x, absY(an.y) - j.y);
       // Men and spots are picked up by whoever's zone they are in; only the ball draws a player further.
-      if (j.key[0] !== 'p' && j.key !== 'c' && dz > B.zoneR[b.st.slot!.line] / disc(b) ** 0.5) return -1;
+      if (j.key[0] !== 'p' && j.key !== 'c' && dz > B.zoneR[b.st.slot!.line] * (share / disc(b)) ** 0.5) return -1;
       const tr = hyp(b.x - j.x, b.y - j.y) / this.topSpeed(b);
       const reach = 1 / (1 + Math.max(0, tr - B.reach[0]) * B.reach[1]);
       let gain = j.v * reach;
@@ -3164,7 +3183,7 @@ export class SpatialMatch {
         gain *= this.dm(b).press;
       } else if (j.key[0] === 'm') gain *= 0.75 + this.e(b, 'marking') / 40;
       if (b.job === j.key) gain *= 1 + B.stick;
-      return gain - B.leave * dz * disc(b) * zoneDanger(an.x, an.y);
+      return gain - (B.leave * dz * disc(b) * zoneDanger(an.x, an.y)) / share;
     };
     // A new man on the ball: whoever had him picked up goes to him, and those round the last one look again.
     // The same when the man closing him has been left behind and somebody else is nearer.
