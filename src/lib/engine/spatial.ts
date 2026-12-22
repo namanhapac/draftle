@@ -218,9 +218,10 @@ export const SPATIAL = {
     /**
      * Strike error (radians, times 1.35 minus skill out of 20). Players shooting a dead ball at a cross 11 m away missed it by 0.93 m
      * on average (PeerJ 20806), about 0.067 rad each way, as much up and down as sideways. `open` is how much worse it is with
-     * a moving ball in play. No lab figure exists for that, so it is inferred from how many unblocked shots miss in the Premier League.
+     * a moving ball in play, and `wall` with a free kick bent over a wall (inferred from 264 of them worth 16 xG in the Premier
+     * League in 2023-24, Opta). No lab figure exists for `open`, so it is inferred from how many unblocked shots miss in the Premier League.
      */
-    strike: { err: 0.09, open: 5 },
+    strike: { err: 0.09, open: 5, wall: 2.5 },
     /** Carrying it, he reads this far ahead (s) whether a defender will be in his way, and decides again if so. */
     lookUp: 0.5,
     /** Which way to carry it counts as one choice against each pass, so nine ways to dribble don't make a dribble nine times as likely. */
@@ -275,6 +276,13 @@ export const SPATIAL = {
     squeezeDef: 0.15,
     /** Share of a man's threat that picking him up takes away. */
     mark: 0.7,
+    /** A passer weighs what the man he passes to could do there with the defenders round him, as he does for himself on the ball. */
+    seeMarkers: true,
+    /**
+     * A free kick is shot at goal when that beats putting it in the box, worth about 0.033 xG (StatsBomb open data: 3.3 xG per 100
+     * corners, davidcarr.me/sports/corners). Real sides shoot from about one in five in the final third (Opta, 2022-23).
+     */
+    freeKickIn: 0.033,
     /** How long (s) after a pass is struck the other side sees where it is going and somebody sets off to close the receiver. */
     readPass: 0.2,
     /** The screen in front of the back line: what holding a spot in it is worth (share of what the ball there would be), how far ahead of the line and apart (m) the spots are, and how near the ball has to be. */
@@ -1609,7 +1617,8 @@ export class SpatialMatch {
       // and that matters most deep in our own half.
       const dRecv = this.minDist(d, plan.x, plan.y);
       const recvRisk = kind === 'cross' ? 0 : 0.3 * Math.exp(-dRecv / 3.5);
-      let U = plan.p * (val(vx, ty, kind === 'cross') * (kind === 'cross' ? 1 : numbers(tx, plan.dur + 0.5)) - recvRisk * lossAt(tx, ty)) - (1 - plan.p) * lossAt((cx + tx) / 2, (cy + ty) / 2);
+      const open = this.br && SPATIAL.brain.seeMarkers && kind !== 'cross' && vx > 60 ? this.openAt(t, fx(t, vx), plan.y) : 1;
+      let U = plan.p * (val(vx, ty, kind === 'cross', open) * (kind === 'cross' ? 1 : numbers(tx, plan.dur + 0.5)) - recvRisk * lossAt(tx, ty)) - (1 - plan.p) * lossAt((cx + tx) / 2, (cy + ty) / 2);
       // Tempo: slow = favour safe, fast = favour forward.
       if (tac.tempo === 'slow') U += 0.004 * (plan.p - 0.8);
       if (tac.tempo === 'fast') U += 0.00008 * (tx - cx);
@@ -2459,8 +2468,10 @@ export class SpatialMatch {
       this.bst.vx = this.bst.vy = this.bst.vz = 0;
     }
     x = clamp(x, kind === 'corner' ? 0.5 : 1, kind === 'corner' ? W - 0.5 : W - 1);
-    const direct = kind === 'freekick' && fx(team, x) > 76 && Math.abs(y - H / 2) < 18 && !inBox(fx(team, x), fy(team, y));
-    this.restart = { kind, team, x, y, at: this.t + wait, taker: this.pickTaker(kind, team, x, y), direct };
+    const taker = this.pickTaker(kind, team, x, y);
+    let direct = kind === 'freekick' && fx(team, x) > 76 && Math.abs(y - H / 2) < 18 && !inBox(fx(team, x), fy(team, y));
+    if (this.br && direct && SPATIAL.brain.freeKickIn && taker) direct = xgAt(fx(team, x), fy(team, y)) * (0.4 + (0.6 * this.e(taker, 'longShots')) / 14) > SPATIAL.brain.freeKickIn;
+    this.restart = { kind, team, x, y, at: this.t + wait, taker, direct };
     this.ball.x = x;
     this.ball.y = y;
     this.poss = team;
@@ -2529,7 +2540,7 @@ export class SpatialMatch {
         return;
       }
       case 'freekick':
-        if (r.direct && this.rng.chance(0.55)) return this.shoot(tk, { freekick: true });
+        if (r.direct && ((this.br && SPATIAL.brain.freeKickIn) || this.rng.chance(0.55))) return this.shoot(tk, { freekick: true });
         break;
       case 'kickoff': {
         const mates = this.teamBodies(t).filter((b) => b !== tk && !this.isGk(b));
@@ -4138,7 +4149,8 @@ export class SpatialMatch {
     const t = s.team;
     const d: 0 | 1 = t === 0 ? 1 : 0;
     const chance = this.chanceType(s, opts);
-    let xg = opts.penalty ? 0.78 : this.shotXg(s, !!opts.header) * (opts.freekick ? 0.95 : 1);
+    // A free kick goes over the wall, so the bodies in it don't hide the goal.
+    let xg = opts.penalty ? 0.78 : this.br && opts.freekick ? xgAt(fx(t, s.x), fy(t, s.y)) : this.shotXg(s, !!opts.header) * (opts.freekick ? 0.95 : 1);
     xg = Math.round(clamp(xg, 0.01, 0.85) * 100) / 100;
     const gk = this.gkOf(d);
     const far = hyp(fx(t, s.x) - W, fy(t, s.y) - H / 2) > 18;
@@ -4150,7 +4162,7 @@ export class SpatialMatch {
     if (creator) this.counters.get(creator.id)!.keyPasses++;
     const p = this.pressure01(s);
     const st = SPATIAL.brain.strike;
-    const base = this.br ? st.err * (opts.penalty || opts.freekick ? 1 : st.open) : SPATIAL.ball.shotErr * (opts.penalty ? 0.55 : 1);
+    const base = this.br ? st.err * (opts.penalty ? 1 : opts.freekick ? st.wall : st.open) : SPATIAL.ball.shotErr * (opts.penalty ? 0.55 : 1);
     const sd0 = base * (1.35 - skill / 20) * (1 + 0.5 * p) * (opts.header ? 1.5 : 1);
     // Where he aims: inside a post, usually the side the keeper has left open.
     const gx = fx(t, W + 0.6);
