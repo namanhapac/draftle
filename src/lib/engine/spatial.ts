@@ -209,6 +209,12 @@ export const SPATIAL = {
      * the signal to the ball in a full-length dive, reaction included (Ibrahim et al. 2019, PMC7739625).
      */
     gkDive: 2.65,
+    /** At full stretch (m from where he stood) a keeper only gets fingers to it: it keeps this share of its pace and goes round the post or over. */
+    tip: { from: 1.5, keep: [0.5, 0.8] as [number, number] },
+    /** A defender this close (m) to his own goal line, running back at it (m/s) or with a man this near him, puts it behind rather than across his own box. */
+    behind: { line: 14, back: 1.5, man: 2 },
+    /** A cross is there to be headed or hit first time, not brought under control, and players judge it that way. */
+    crossFirst: true,
     /**
      * Strike error (radians, times 1.35 minus skill out of 20). Players shooting a dead ball at a cross 11 m away missed it by 0.93 m
      * on average (PeerJ 20806), about 0.067 rad each way, as much up and down as sideways. `open` is how much worse it is with
@@ -3922,7 +3928,7 @@ export class SpatialMatch {
   /** The last player of each side to touch it (own goals go to the other side's last). */
   private lastOf: [Body | null, Body | null] = [null, null];
   private chase: [Chase | null, Chase | null] = [null, null];
-  private gkPlan: { gk: Body; at: number; x: number; y: number; z: number; p: number; kick: Kick } | null = null;
+  private gkPlan: { gk: Body; at: number; x: number; y: number; z: number; p: number; kick: Kick; stretch: number } | null = null;
   private path: PathPoint[] = [];
 
   private pressure01(b: Body): number {
@@ -4050,7 +4056,7 @@ export class SpatialMatch {
       const dr = this.minDist(d, r.x, r.y);
       const press = clamp((3 - dr) / 3, 0, 1);
       const D = (pt.z > 0.6 ? (0.8 * pt.v) / 12 + 0.5 : (0.85 * pt.v) / 16) + press * 0.4;
-      p *= sig(3 * ((this.e(m, 'firstTouch') / 20) * 2.2 - D) + SPATIAL.ball.control);
+      if (!(this.br && SPATIAL.brain.crossFirst && kind === 'cross')) p *= sig(3 * ((this.e(m, 'firstTouch') / 20) * 2.2 - D) + SPATIAL.ball.control);
       // Out of play before he gets there.
       if (r.x <= 0.5 || r.x >= W - 0.5 || r.y <= 0.5 || r.y >= H - 0.5) p *= 0.3;
     }
@@ -4074,6 +4080,20 @@ export class SpatialMatch {
 
   private clearPhys(by: Body, x: number, y: number, header: false | 'header' | 'cross' = false) {
     const t = by.team;
+    const Z = SPATIAL.brain.behind;
+    if (this.br && fx(t, x) < Z.line && !this.isGk(by)) {
+      const back = -(fx(t, by.x + by.vx) - fx(t, by.x));
+      if (back > Z.back || this.minDist(t === 0 ? 1 : 0, by.x, by.y) < Z.man && back > 0) {
+        // Behind for a corner, on the side of the goal he is on.
+        const s = this.ball.y > H / 2 ? 1 : -1;
+        const gy = H / 2 + s * Math.max(GOAL_HALF + 3, Math.abs(this.ball.y - H / 2));
+        const dx = fx(t, -1) - this.ball.x, dy = gy - this.ball.y;
+        const a = Math.atan2(dy, dx) + this.strikeError(by, this.e(by, header ? 'heading' : 'passing'), true, 1.3).yaw;
+        this.poss = t;
+        this.strikeBall({ kind: 'clear', from: by, team: t, t0: this.t, to: null, pass: false, offside: [], shot: null, log: this.logFlight('clear', fx(t, -1), gy, hyp(dx, dy) / 12, 1), corner: false, oppTouched: false }, Math.cos(a) * 12, Math.sin(a) * 12, 3);
+        return;
+      }
+    }
     const tx = fx(t, clamp(fx(t, x) + 35 + this.rng.next() * 30 * (0.6 + this.e(by, 'strength') / 50), 38, 85));
     const ty = clamp(y + (this.rng.next() - 0.5) * 40, 2, H - 2);
     const dist = hyp(tx - this.ball.x, ty - this.ball.y);
@@ -4275,7 +4295,7 @@ export class SpatialMatch {
     const covered = 1.05 + (ta > 0 ? Math.min(2.1, dive * ta) : 0) + Math.max(0, ta - (this.br ? 2.1 / dive : 0.55)) * 3.5;
     const margin = covered - L;
     const pTouch = wrong ? (Math.abs(P.y - gy) < 0.5 ? 0.5 : 0) : sig(margin * 4 + 0.5);
-    this.gkPlan = { gk, at: this.t + P.t, x: P.x, y: P.y, z: P.z, p: pTouch, kick: k };
+    this.gkPlan = { gk, at: this.t + P.t, x: P.x, y: P.y, z: P.z, p: pTouch, kick: k, stretch: L };
     // On a penalty he goes where he guessed, right or wrong.
     if (this.br && k.shot?.penalty) this.gkPlan.y = side ? H / 2 + side : P.y;
     gk.task = { x: P.x, y: this.gkPlan.y };
@@ -4297,7 +4317,7 @@ export class SpatialMatch {
         if (this.bodies.has(gp.gk.id) && this.rng.chance(gp.p)) {
           gp.gk.x = this.bst.x - (gp.gk.team === 0 ? -0.3 : 0.3);
           gp.gk.y = this.bst.y;
-          return this.keeperHands(gp.gk, now);
+          return this.keeperHands(gp.gk, now, gp.stretch);
         }
         // Beaten: it is past him, so his body gets no second go at it.
         if (this.br && gp.kick.shot) gp.gk.nt = now + 0.5;
@@ -4353,7 +4373,7 @@ export class SpatialMatch {
   }
 
   /** The keeper gets his hands to it: held, or pushed away. */
-  private keeperHands(gk: Body, now: number) {
+  private keeperHands(gk: Body, now: number, stretch = 0) {
     const v = speedOf(this.bst);
     const k = this.kick;
     if (k?.shot && k.shot.s.team !== gk.team) k.shot.keeper = gk;
@@ -4367,6 +4387,27 @@ export class SpatialMatch {
       this.resolveShot('saved', gk);
       this.ball.z = 0;
       return this.gain(gk, { held: true });
+    }
+    const T = SPATIAL.brain.tip;
+    if (this.br && stretch > T.from) {
+      // Fingertips: it carries on, turned past the near post, or over the bar if it was high.
+      const line = fx(gk.team, 0);
+      const over = this.bst.z > 1.7;
+      const s = this.bst.y > H / 2 ? 1 : -1;
+      const y = over ? this.bst.y : H / 2 + s * (GOAL_HALF + 0.6 + this.rng.next() * 4);
+      const sp = v * (T.keep[0] + this.rng.next() * (T.keep[1] - T.keep[0]));
+      const dx = line - this.bst.x + (gk.team === 0 ? -0.5 : 0.5);
+      const dy = y - this.bst.y;
+      const l = hyp(dx, dy) || 1;
+      this.bst.vx = (dx / l) * sp;
+      this.bst.vy = (dy / l) * sp;
+      const time = l / Math.max(1, sp);
+      this.bst.vz = over ? (3.2 - this.bst.z) / time + 0.5 * BALL.g * time : this.rng.next() * 2;
+      this.bst.g = BALL.g;
+      gk.nt = now + 0.6;
+      gk.stumble = this.t + 0.8;
+      if (k) k.oppTouched = true;
+      return this.planKeeperAfterTouch();
     }
     // Parried: away from goal, wide if he can.
     // Pushed round the post or out to the side, rarely back into the middle.
