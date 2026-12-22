@@ -222,6 +222,8 @@ export const SPATIAL = {
     squeezeDef: 0.15,
     /** Share of a man's threat that picking him up takes away. */
     mark: 0.7,
+    /** How long (s) after a pass is struck the other side sees where it is going and somebody sets off to close the receiver. */
+    readPass: 0.35,
     /** The screen in front of the back line: what holding a spot in it is worth (share of what the ball there would be), how far ahead of the line and apart (m) the spots are, and how near the ball has to be. */
     screen: { worth: 1, ahead: 9, apart: 9, from: 60 },
     /** How much nearer (m) to the carrier another man has to be for the one closing him to hand him over. */
@@ -2897,11 +2899,16 @@ export class SpatialMatch {
     interface DJob { key: string; x: number; y: number; v: number; urgent: boolean }
     const jobs: DJob[] = [];
     const src = c ? { x: c.x, y: c.y } : ref;
+    // Who to close down: the man on the ball or, once they have read it, the man a pass is on its way to, where he will get it.
+    let on: { b: Body; x: number; y: number; vx: number; vy: number } | null = null;
+    const ch = this.chase[t];
+    if (c) on = this.gkHold ? null : { b: c, x: c.x, y: c.y, vx: c.vx, vy: c.vy };
+    else if (this.kick?.pass && this.kick.team === t && ch && this.t - this.kick.t0 >= B.readPass) on = { b: ch.b, x: ch.x, y: ch.y, vx: 0, vy: 0 };
     const offT = this.offsideLine(t);
     const seenLag = (b: Body) => 0.2 + 0.6 * (1 - this.e(b, 'marking') / 20);
     let bestOpt: { x: number; y: number; v: number } | null = null;
     for (const a of this.teamBodies(t)) {
-      if (a === c || this.isGk(a)) continue;
+      if (a === c || a === on?.b || this.isGk(a)) continue;
       const running = !!a.run && (a.run.overlap || (a.run.phase === 'go' && this.t - a.run.switchAt > 0.35));
       const lead = running ? B.markLead[1] : B.markLead[0];
       const px = clamp(a.x + a.vx * lead, 0.5, W - 0.5);
@@ -2934,14 +2941,14 @@ export class SpatialMatch {
       if (!running && ax > offT + 0.5) mx = Math.max(mx, line);
       jobs.push({ key: 'm:' + a.id, x: absX(mx), y: absY(my), v: v * B.mark, urgent: running || ds < 25 || bx < 36 });
     }
-    if (c && !this.gkHold) {
-      const cx = fx(t, c.x);
-      const cy = fy(t, c.y);
+    if (on) {
+      const cx = fx(t, on.x);
+      const cy = fy(t, on.y);
       const cThreat = Math.max(value(cx, cy), (bestOpt?.v ?? 0) * 0.6);
       const inZone = bx < SPATIAL.press.zone[tac.pressing] || bx < 35;
       // Approach goal-side, angled to cut off his most dangerous pass.
       // Where he is going, not where he is: get there first.
-      const ox = fx(d, c.x + c.vx * B.lead), oy = fy(d, c.y + c.vy * B.lead);
+      const ox = fx(d, on.x + on.vx * B.lead), oy = fy(d, on.y + on.vy * B.lead);
       let ux = -ox, uy = H / 2 - oy;
       const ul = hyp(ux, uy) || 1;
       ux /= ul;
@@ -3009,21 +3016,22 @@ export class SpatialMatch {
     };
     // A new man on the ball: whoever had him picked up goes to him, and those round the last one look again.
     // The same when the man closing him has been left behind and somebody else is nearer.
-    if (c && !this.gkHold) {
+    if (on) {
+      const o = on;
       const round = (j: string | null) => j === 'p' || j === 'p2' || j === 'c' || (!!j && j[0] === 's');
-      const dist = (b: Body) => hyp(b.x - c.x, b.y - c.y);
+      const dist = (b: Body) => hyp(b.x - o.x, b.y - o.y);
       const presser = defs.find((b) => b.job === 'p');
-      const fresh = this.pressOn[d] !== c.id;
-      const near = this.nearest(defs, c.x, c.y);
+      const fresh = this.pressOn[d] !== o.b.id;
+      const near = this.nearest(defs, o.x, o.y);
       if (fresh || (presser && near && near !== presser && dist(near) < dist(presser) - B.handOver)) {
         for (const b of defs) {
-          if (fresh && b.job === 'm:' + c.id) b.job = 'p';
+          if (fresh && b.job === 'm:' + o.b.id) b.job = 'p';
           else if (round(b.job)) b.job = null;
           else if (b !== near) continue;
           b.think = 0;
         }
       }
-      this.pressOn[d] = c.id;
+      this.pressOn[d] = o.b.id;
     }
     // Players still on a job keep it until they next re-read the play.
     for (const b of defs) {
