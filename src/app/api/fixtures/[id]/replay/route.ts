@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { inputFromLive, inputFromMatch, replayLink, type ReplayPart } from '@/lib/engine-server/replay-store';
-import { LIVE_COLUMNS, type LiveRow } from '@/lib/live-shared';
+import { LIVE_SERVER_COLUMNS, type LiveRow } from '@/lib/live-shared';
 
 // Building a replay that isn't stored yet simulates the match once (about a second).
 export const maxDuration = 30;
@@ -33,7 +33,7 @@ export async function GET(req: Request, ctx: RouteContext<'/api/fixtures/[id]/re
   let input = null;
   if (match) input = inputFromMatch(match, part);
   else {
-    const { data: live } = await admin.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', id).maybeSingle();
+    const { data: live } = await admin.from('live_matches').select(LIVE_SERVER_COLUMNS).eq('fixture_id', id).maybeSingle();
     if (!live) return NextResponse.json({ error: 'This match has not kicked off' }, { status: 404 });
     input = inputFromLive(live as LiveRow, part);
   }

@@ -144,13 +144,13 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     const list = (c.data ?? []) as Club[];
     const owners = list.map((x) => x.owner_id).filter(Boolean) as string[];
     const { data: profs } = owners.length
-      ? await supabase.from('profiles').select('id, display_name, manager_look').in('id', owners)
-      : { data: [] as { id: string; display_name: string | null; manager_look: unknown }[] };
+      ? await supabase.from('profiles').select('id, display_name, manager_look, is_staff').in('id', owners)
+      : { data: [] as { id: string; display_name: string | null; manager_look: unknown; is_staff: boolean }[] };
     const byId = new Map((profs ?? []).map((x) => [x.id, x]));
     setManagers(new Map(list.map((x): [string, Manager] => {
       if (x.is_bot || !x.owner_id) return [x.id, { name: x.manager_name ?? 'Bot', look: asLook(x.manager_look), bot: true }];
       const pr = byId.get(x.owner_id);
-      return [x.id, { name: shortName(pr?.display_name ?? 'Manager'), look: asLook(pr?.manager_look), bot: false }];
+      return [x.id, { name: shortName(pr?.display_name ?? 'Manager'), look: asLook(pr?.manager_look), bot: false, staff: !!pr?.is_staff }];
     })));
     if ((f.data ?? []).some((x) => x.status === 'played')) {
       const { data } = await supabase.from('matches').select('fixture_id, player_lines').eq('game_id', gameId);
@@ -320,7 +320,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
           ? <MatchRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />
           : <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />)}
         <div className="room-main">
-          {game.status === 'lobby' && <Lobby game={game} clubs={clubs} userId={userId} call={call} onEditClub={() => setSheet('club')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
+          {game.status === 'lobby' && <Lobby game={game} clubs={clubs} managers={managers} userId={userId} call={call} onEditClub={() => setSheet('club')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
           {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} startView={demo?.draftView} />}
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
           {!setup && current === 'squad' && (

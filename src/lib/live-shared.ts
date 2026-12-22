@@ -30,9 +30,13 @@ export interface LiveRow {
   changes: TimedChange[];
   /** The manager who has team management open (the match is held while they decide). */
   managing: 'home' | 'away' | null;
+  /** The engine the match kicked off on, read by the server only (null: the live one). */
+  engine_version?: string | null;
 }
 export const LIVE_COLUMNS =
   'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by, changes, managing';
+/** What the server reads: the same, plus the engine the match runs on. */
+export const LIVE_SERVER_COLUMNS = `${LIVE_COLUMNS}, engine_version` as const;
 
 /** Seconds managers get at half-time before either of them can restart the match. */
 export const HALFTIME_LIMIT = 120;

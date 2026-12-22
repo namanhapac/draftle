@@ -9,6 +9,9 @@ import type { TeamSheet } from '../engine/types.ts';
 /** Bump when engine changes would change results for the same seed. */
 export const ENGINE_VERSION = 'spatial-0.13';
 
+/** The next engine, for staff to try in games marked test_engine (see engine-for.ts). */
+export const TEST_ENGINE_VERSION = 'spatial-0.15';
+
 /**
  * Engine options that recreate a stored match: 0.11 lined up set pieces the old way; 0.11 and 0.12 had
  * no tactic trade-offs; up to 0.13 the ball's outcome was drawn at the kick (0.14 has a physical ball);
@@ -27,11 +30,12 @@ export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics:
  * Older versions whose stored matches still replay identically. 0.6 reworked
  * transitions, shooting and pressing, so earlier matches show as results only.
  * 0.11 replays with the old set-piece layout, 0.11 and 0.12 without the
- * tactic trade-offs (versionOpts).
+ * tactic trade-offs (versionOpts). 0.15 matches are staff tests: while it is
+ * still being changed, a rebuilt replay can differ from the stored result.
  */
 export function replayable(version: string, formations: string[]): boolean {
   void formations;
-  return version === ENGINE_VERSION || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
+  return version === ENGINE_VERSION || version === 'spatial-0.15' || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
 }
 
 export function newSeed(): number {

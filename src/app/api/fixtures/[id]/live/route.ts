@@ -2,15 +2,16 @@ import { after, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { finishFixture, loadSheets, playBotFixtures, type FixtureRef } from '@/lib/engine-server/play-fixture';
+import { engineFor } from '@/lib/engine-server/engine-for';
 import { ENGINE_VERSION, newSeed } from '@/lib/engine-server/run';
 import { shootout } from '@/lib/engine-server/penalties';
 import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
 import { sideState, simulateReplay, type Simulated } from '@/lib/engine-server/replay';
-import { allChanges, type TimedChange } from '@/lib/live-shared';
+import { allChanges, LIVE_SERVER_COLUMNS, type TimedChange } from '@/lib/live-shared';
 import { SPATIAL } from '@/lib/engine/spatial';
 import { botTalk, type TalkTone } from '@/lib/engine/talks';
 import {
-  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, LIVE_COLUMNS, RESUME_COUNTDOWN, resultOf, runMatch, runToHalftime,
+  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, RESUME_COUNTDOWN, resultOf, runMatch, runToHalftime,
   type HalftimeChange, type HalftimeChanges, type LiveRow,
 } from '@/lib/engine-server/live';
 
@@ -56,7 +57,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
   const side: 'home' | 'away' | null = home.owner_id === uid ? 'home' : away.owner_id === uid ? 'away' : null;
   const human = (c: typeof home) => !c.is_bot && !!c.owner_id;
 
-  const { data: liveData } = await admin.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', id).maybeSingle();
+  const { data: liveData } = await admin.from('live_matches').select(LIVE_SERVER_COLUMNS).eq('fixture_id', id).maybeSingle();
   const live = liveData as LiveRow | null;
   const now = Date.now();
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -102,12 +103,13 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
 
         const { data: claimed } = await admin.from('fixtures').update({ status: 'playing' }).eq('id', id).eq('status', 'scheduled').select('id').maybeSingle();
         if (!claimed) return NextResponse.json({ ok: true });
-        const sheets = await loadSheets(admin, fixture);
+        // the engine is settled here and kept for the whole match
+        const [sheets, engine] = await Promise.all([loadSheets(admin, fixture), engineFor(admin, fixture.game_id)]);
         const seed = newSeed();
         // the first half's replay is stored before any screen asks for it
-        await storeReplay(admin, fixture.game_id, id, inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half' }, 'first')!);
+        await storeReplay(admin, fixture.game_id, id, inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half', engine_version: engine }, 'first')!);
         await update({
-          phase: 'first_half', seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
+          phase: 'first_half', seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
           ht_home_ready: false, ht_away_ready: false, speed: 'normal', anchor_vt: 0,
           anchor_at: iso(now), phase_at: iso(now), paused: true, paused_by: null,
         }, { phase: 'pregame' });
@@ -162,7 +164,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (body.change && !talksOn) delete body.change.talk;
         if (side && body.change !== undefined) {
           if (body.change) {
-            const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? []);
+            const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? undefined);
             const problem = applyChange(check, side === 'home' ? 0 : 1, body.change);
             if (problem) return err(problem, 400);
           }
@@ -202,7 +204,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
           else await update({ managing: side });
           // the team as it will be when the change goes in (the next stoppage from here)
           const at = Math.max(vt, ...lastAts(live.changes, live.phase));
-          const m = runMatch(live.home_sheet!, live.away_sheet!, Number(live.seed), allChanges(live.changes, live.ht_changes), undefined, { stopAt: at });
+          const m = runMatch(live.home_sheet!, live.away_sheet!, Number(live.seed), allChanges(live.changes, live.ht_changes), live.engine_version ?? undefined, { stopAt: at });
           if (m.isFinished) return err('The match is over');
           return NextResponse.json({ ok: true, at, minute: Math.ceil(m.currentMinute), team: sideState(m, mine, Number(live.seed), false) });
         }
@@ -262,7 +264,7 @@ async function teamTalksOn(admin: Admin, gameId: string) {
 
 /** A bot manager gives the in-character talk that suits the score best. */
 function addBotTalks(live: LiveRow, changes: HalftimeChanges, homeHuman: boolean, awayHuman: boolean) {
-  const ht = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? []);
+  const ht = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? undefined);
   const fit = (tone: TalkTone, diff: number) => SPATIAL.momentum.talk[diff > 0 ? 'ahead' : diff < 0 ? 'behind' : 'level'][tone];
   for (const [side, t, isHuman] of [['home', 0, homeHuman], ['away', 1, awayHuman]] as const) {
     if (isHuman || changes[side]?.talk) continue;
@@ -285,7 +287,7 @@ async function storeMatch(admin: Admin, fixture: FixtureRef, live: LiveRow, chan
   const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
   const pens = knockout && hs === as ? shootout(live.home_sheet!, live.away_sheet!, seed) : null;
   const { error } = await admin.from('matches').upsert({
-    fixture_id: fixture.id, game_id: fixture.game_id, seed, engine_version: ENGINE_VERSION,
+    fixture_id: fixture.id, game_id: fixture.game_id, seed, engine_version: live.engine_version ?? ENGINE_VERSION,
     home_sheet: live.home_sheet, away_sheet: live.away_sheet, ht_changes: changes, changes: live.changes ?? [],
     home_score: hs, away_score: as, home_pens: pens?.score[0] ?? null, away_pens: pens?.score[1] ?? null,
     events: res.events, stats: pens ? { ...res.stats, shootout: pens.kicks } : res.stats, player_lines: res.playerLines,

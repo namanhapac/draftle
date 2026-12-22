@@ -188,6 +188,7 @@ function Play() {
   const [opp, setOpp] = useState<'friend' | 'bot'>('friend');
   const [botLevel, setBotLevel] = useState<'easy' | 'normal' | 'hard'>('normal');
   const [talks, setTalks] = useState(true);
+  const [testEngine, setTestEngine] = useState(false);
   const setMode = (m: Mode) => { setModeRaw(m); setBudget(DEFAULTS[m].budget); setSquad(DEFAULTS[m].squad); setTimer(DEFAULTS[m].timer); };
   const vsBot = mode === 'quick' && opp === 'bot';
 
@@ -235,6 +236,10 @@ function Play() {
     });
     if (rules.error) { setBusy(false); return setErr(rules.error.message); }
     if (!talks) await sb.rpc('set_team_talks', { p_game_id: data.id, p_on: false });
+    if (staff && testEngine) {
+      const engine = await sb.rpc('set_test_engine', { p_game_id: data.id, p_on: true });
+      if (engine.error) { setBusy(false); return setErr(engine.error.message); }
+    }
     if (!vsBot) await sb.rpc('set_lobby_public', { p_game_id: data.id, p_public: isPublic, p_region: regionGuess() });
     // the look is cosmetic: a failed save still lets you into the game
     if (userId) await saveClubIdentity(data.id, userId, club);
@@ -387,6 +392,11 @@ function Play() {
                     <div className="ng-set"><span className="ng-set-k">Team talks</span>
                       <Seg<string> label="Team talks" value={talks ? 'on' : 'off'} onChange={(v) => setTalks(v === 'on')} options={[['on', 'On'], ['off', 'Off']]} />
                     </div>
+                    {staff && (
+                      <div className="ng-set"><span className="ng-set-k">Engine&nbsp; <span className="tag" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>Staff</span></span>
+                        <Seg<string> label="Engine" value={testEngine ? 'test' : 'live'} onChange={(v) => setTestEngine(v === 'test')} options={[['live', 'Live'], ['test', 'Test']]} />
+                      </div>
+                    )}
                   </div>
                 </section>
 

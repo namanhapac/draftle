@@ -1,7 +1,8 @@
 import 'server-only';
 import type { createAdminClient } from '@/lib/supabase/admin';
 import { buildSheet, type ClubRow, type FootballerRow } from './sheet.ts';
-import { ENGINE_VERSION, newSeed, simulateWithMatch } from './run.ts';
+import { engineFor } from './engine-for.ts';
+import { newSeed, simulateWithMatch } from './run.ts';
 import { storeReplay } from './replay-store.ts';
 import { shootout } from './penalties.ts';
 import type { TeamSheet } from '../engine/types.ts';
@@ -42,10 +43,10 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
   if (!claimed) return { ok: false, status: 409, error: 'This match is already being played' };
 
   try {
-    const sheets = await loadSheets(admin, fixture);
+    const [sheets, version] = await Promise.all([loadSheets(admin, fixture), engineFor(admin, fixture.game_id)]);
 
     const seed = newSeed();
-    const { match: sim, result } = simulateWithMatch(sheets[0], sheets[1], seed);
+    const { match: sim, result } = simulateWithMatch(sheets[0], sheets[1], seed, version);
     const [hs, as] = result.score;
     const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
     const pens = knockout && hs === as ? shootout(sheets[0], sheets[1], seed) : null;
@@ -53,7 +54,7 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
       fixture_id: id,
       game_id: fixture.game_id,
       seed,
-      engine_version: ENGINE_VERSION,
+      engine_version: version,
       home_sheet: sheets[0],
       away_sheet: sheets[1],
       home_score: hs,
@@ -67,7 +68,7 @@ export async function playFixture(admin: Admin, fixture: FixtureRef): Promise<Pl
     const { error: insErr } = await admin.from('matches').insert(match);
     if (insErr) throw insErr;
     // the replay file the match page plays (built from the run we already have)
-    await storeReplay(admin, fixture.game_id, id, { home: sheets[0], away: sheets[1], seed, version: ENGINE_VERSION, changes: [] }, { m: sim, ht: null });
+    await storeReplay(admin, fixture.game_id, id, { home: sheets[0], away: sheets[1], seed, version, changes: [] }, { m: sim, ht: null });
     await finishFixture(admin, fixture, match);
 
     return { ok: true, match };
