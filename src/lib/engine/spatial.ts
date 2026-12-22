@@ -165,6 +165,8 @@ export const SPATIAL = {
     reflexReach: 0.7,
     /** Time (s) to read a ball played by someone else, at 10 anticipation. */
     read: 0.38,
+    /** Chance a pass hits a man standing right in its way next to the passer (0.15 decision model's estimate). */
+    passBlock: 0.8,
     /** Share of that time a defender in his own box needs for a cross. */
     boxRead: 0.5,
     /** How far a defender stretches to block a shot he has seen coming (m). */
@@ -2432,6 +2434,9 @@ export class SpatialMatch {
       this.assignChasers();
       for (const c of this.chase) {
         if (!c) continue;
+        // A man the ball wasn't played to needs a moment to read it before he sets off.
+        const k = this.kick;
+        if (this.br && k && k.to !== c.b && this.t - k.t0 < SPATIAL.ball.read - 0.012 * (this.e(c.b, 'anticipation') - 10)) continue;
         c.b.tx = c.x;
         c.b.ty = c.y;
         c.b.urgent = true;
@@ -3672,6 +3677,18 @@ export class SpatialMatch {
       // Out of play before he gets there.
       if (r.x <= 0.5 || r.x >= W - 0.5 || r.y <= 0.5 || r.y >= H - 0.5) p *= 0.3;
     }
+    // A man right on him, in the way of it: the pass may hit him before anyone has to read anything.
+    if (this.br) {
+      const L0 = hyp(x - c.x, y - c.y) || 1;
+      const ux = (x - c.x) / L0, uy = (y - c.y) / L0;
+      for (const o of this.teamBodies(d)) {
+        const ox = o.x + o.vx * 0.15 - c.x, oy = o.y + o.vy * 0.15 - c.y;
+        const along = ox * ux + oy * uy;
+        if (along < 0 || along > 5) continue;
+        const side = Math.abs(ox * uy - oy * ux);
+        if (side < 1.1) p *= 1 - SPATIAL.ball.passBlock * (1 - side / 1.1);
+      }
+    }
     // How true he can strike it over that distance.
     const dist = hyp(x - c.x, y - c.y);
     p *= 1 - dist * SPATIAL.passErrPerM * (1.35 - skill / 20) * (kind === 'through' ? 1.4 : 1) * (kind === 'long' || kind === 'cross' || overTop ? 1.5 : 1);
@@ -4217,10 +4234,15 @@ export class SpatialMatch {
       if (p.x < 0 || p.x > W || p.y < 0 || p.y > H) break;
       if (pass && p.z > pass) continue;
       if (p.z > zFeet && !(gk && p.z <= 2.75 && fx(b.team, p.x) <= 16.5 && Math.abs(p.y - H / 2) <= 20.16)) continue;
-      const dx = p.x - b.x;
-      const dy = p.y - b.y;
+      // While he reads it he carries on the way he was going, and a ball that runs into him needs no reading at all.
+      const drift = this.br ? Math.min(react, p.t) : 0;
+      const dx = p.x - (b.x + b.vx * drift);
+      const dy = p.y - (b.y + b.vy * drift);
       const d = hyp(dx, dy);
-      const tr0 = react + Math.max(0, d - 0.8) / top;
+      if (this.br && d <= 0.8 && p.z <= zFeet) return { b, t: p.t, x: p.x, y: p.y, slack: 0 };
+      // Whoever goes for it stretches for it, as touches() lets him.
+      const reach = this.br && k && (k.to === b || k.team !== b.team) ? 0.8 + SPATIAL.ball.prepReach : 0.8;
+      const tr0 = react + Math.max(0, d - reach) / top;
       if (tr0 > p.t) continue;
       // Turning costs a moment when he is running another way.
       const cos = sp > 0.5 && d > 0.1 ? (dx * b.vx + dy * b.vy) / (d * sp) : 1;
