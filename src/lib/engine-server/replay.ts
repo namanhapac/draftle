@@ -51,6 +51,28 @@ export function simulateReplay(r: ReplayInput, results?: (string | null)[], cach
   return { m, ht };
 }
 
+// Second halves played out while a manager is still at the half-time screen, so pressing Ready
+// doesn't wait for one. Only in this server's memory: without it the match is simulated as usual.
+const PREPARED = 4;
+const prepared = new Map<string, { sim: Simulated; file: Uint8Array }>();
+const preparedKey = (r: ReplayInput) => createHash('sha256').update(stableJson(r)).digest('hex');
+
+/** Plays the match out for these inputs and keeps it, with its replay file, for takePrepared. */
+export function prepareReplay(r: ReplayInput) {
+  const key = preparedKey(r);
+  if (prepared.has(key)) return;
+  const sim = simulateReplay(r, undefined, true);
+  prepared.set(key, { sim, file: replayFile(sim.m, r.version, r.withHalftime ? sim.ht : null, r.withHalftime) });
+  while (prepared.size > PREPARED) prepared.delete(prepared.keys().next().value!);
+}
+
+export function takePrepared(r: ReplayInput) {
+  const key = preparedKey(r);
+  const p = prepared.get(key);
+  prepared.delete(key);
+  return p ?? null;
+}
+
 /** Simulates (unless already done) and packs the replay file. */
 export function buildReplay(r: ReplayInput, sim?: Simulated): Uint8Array {
   const s = sim ?? simulateReplay(r);
