@@ -39,8 +39,8 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
   const [q, setQ] = useState('');
   const [selId, setSelId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Opens on the player list when it's your turn; after that the view only changes when you switch it.
-  const [view, setView] = useState<View>(startView ?? (myTurn ? 'players' : 'board'));
+  // Opens on the player list when the pick is yours, start countdown included; after that the view only changes when you switch it.
+  const [view, setView] = useState<View>(startView ?? (onClock?.owner_id === userId ? 'players' : 'board'));
 
   const taken = useMemo(() => new Set(picks.map((p) => p.footballer_id)), [picks]);
   const available = useMemo(() => pool.filter((f) => !taken.has(f.id)), [pool, taken]);
@@ -131,8 +131,8 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
             return (
               <li key={p} style={{
                 display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 4, flexShrink: 0,
-                border: '2px solid var(--ink)', background: now ? 'var(--red)' : c?.owner_id === userId ? 'var(--card)' : 'var(--ground)',
-                color: now ? 'var(--on-red)' : 'var(--ink)', boxShadow: now ? '3px 3px 0 var(--ink)' : 'none',
+                background: now ? 'var(--red)' : c?.owner_id === userId ? 'var(--card)' : 'transparent',
+                color: now ? 'var(--on-red)' : 'var(--ink)',
               }}>
                 <span className="mono" style={{ fontSize: 11, opacity: 0.8 }}>{p + 1}</span>
                 {c && <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={18} />}
@@ -330,10 +330,15 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                   </div>
                   <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                     {(['GK', 'DEF', 'MID', 'FWD'] as const).map((l) => (
-                      <div key={l} style={{ flex: 1, textAlign: 'center', border: '2px solid var(--ink)', borderRadius: 4, padding: '6px 0' }}>
+                      <button key={l} type="button" className="pos-count" aria-label={`${counts[l]} ${l}. Show ${l} players`} aria-pressed={view === 'players' && filters.lines.join() === l}
+                        onClick={() => {
+                          const off = view === 'players' && filters.lines.join() === l;
+                          setFilters({ ...filters, lines: off ? [] : [l], positions: [], role: null });
+                          setView('players');
+                        }}>
                         <span className={`tag ${l}`}>{l}</span>
-                        <div className="px" style={{ fontSize: 20, marginTop: 4 }}>{counts[l]}</div>
-                      </div>
+                        <span className="px" style={{ fontSize: 20 }}>{counts[l]}</span>
+                      </button>
                     ))}
                   </div>
                 </div>

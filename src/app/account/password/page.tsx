@@ -1,10 +1,9 @@
 'use client';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireUser } from '@/lib/hooks/useUser';
-import { TopBar } from '@/components/shell';
+import { TO_GAMES, TopBar } from '@/components/shell';
 import { Icon } from '@/components/ui';
 
 // Reset-password emails sign the user in and land here to pick a new password.
@@ -26,7 +25,7 @@ export default function NewPassword() {
 
   return (
     <main>
-      <TopBar right={<Link className="btn small" href="/games"><Icon name="list" size={12} /> My games</Link>} />
+      <TopBar back={TO_GAMES} />
       <div className="narrow">
         <h1 className="title" style={{ marginBottom: 24 }}>New password</h1>
         {userId && (

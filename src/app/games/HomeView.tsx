@@ -114,8 +114,12 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
                       ))}
                     </div>
                   )}
-                  <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join</Link>
-                  <Link href="/games/new?tab=new" className="btn primary"><Icon name="plus" size={14} /> New game</Link>
+                  {rows.length > 0 && (
+                    <>
+                      <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join</Link>
+                      <Link href="/games/new?tab=new" className="btn primary"><Icon name="plus" size={14} /> New game</Link>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -123,6 +127,7 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
                 <div className="empty stack" style={{ alignItems: 'center', gap: 16, padding: 48 }}>
                   <Sprite src="trophy.png" w={70} h={80} />
                   <Link href="/games/new?tab=new" className="btn primary large"><Icon name="play" size={16} /> Start your first draft</Link>
+                  <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join a game</Link>
                 </div>
               ) : (
                 <div className="panel shadow" style={{ overflow: 'hidden' }}>
@@ -175,7 +180,7 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
               <div className="row" style={{ padding: 18, gap: 16, flexWrap: 'nowrap' }}>
                 <Figurine look={look} size={96} label="Your manager" />
                 <div className="stack" style={{ gap: 6, minWidth: 0, flex: 1 }}>
-                  <span className="px" style={{ fontSize: 24, lineHeight: 1.1, whiteSpace: 'nowrap' }}>{shortName(name)}</span>
+                  <span className="px" style={{ fontSize: 24, lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{shortName(name)}</span>
                   <span className="lbl">{philosophyName(philosophy) ?? 'Manager'}</span>
                 </div>
               </div>

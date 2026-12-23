@@ -13,7 +13,7 @@ import { Result } from './Result';
 import { Halftime, Lineups, makeTimeline, Pregame, TeamManagement, useLiveVt, useReplay, useServerOffset, useWatchers, Watchers, type ManageState, type Watcher } from './live';
 import type { HalftimeChange } from '@/lib/live-shared';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
-import { Loader, Crest, Icon, Wordmark } from '@/components/ui';
+import { Loader, Crest, Icon, Logo } from '@/components/ui';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, type Club, type Fixture } from '../../types';
 
 // Match viewer. Matches are simulated once on the server, which stores a
@@ -140,9 +140,8 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
 
   const appbar = (
     <header className="appbar">
-      <Wordmark size={20} dark />
-      <span className="sep" />
-      <Link href={`/games/${gameId}`} className="row" style={{ gap: 8, fontWeight: 700 }}><Icon name="back" /> Back to game</Link>
+      <Link href={`/games/${gameId}`} className="bar-home"><Icon name="back" size={12} /> <Logo size={15} /></Link>
+      <span style={{ fontWeight: 700 }}>Match</span>
       {live && ['first_half', 'halftime', 'second_half'].includes(live.phase) && <span className="tag" style={{ marginLeft: 'auto', background: 'var(--red)' }}>Live</span>}
     </header>
   );

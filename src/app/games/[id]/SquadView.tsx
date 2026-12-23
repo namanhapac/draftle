@@ -28,7 +28,7 @@ export function ClubSwitcher({ clubs, current, myClubId, managers, onPick }: {
     <div ref={ref} style={{ position: 'relative' }}>
       <button className="club-switch" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Crest primary={current.primary_color} secondary={current.secondary_color} look={current.club_look} size={40} />
-        <span className="title" style={{ fontSize: 34 }}>{current.name}</span>
+        <span className="px" style={{ fontSize: 34, lineHeight: 1 }}>{current.name}</span>
         <span className="club-switch-caret"><Icon name="down" size={12} /></span>
       </button>
       {open && (

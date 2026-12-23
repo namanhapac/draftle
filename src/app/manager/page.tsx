@@ -3,13 +3,11 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireUser } from '@/lib/hooks/useUser';
-import { TopBar } from '@/components/shell';
+import { Steps, TO_GAMES, TopBar } from '@/components/shell';
 import { Loader } from '@/components/ui';
 import { ManagerEditor, type ManagerDraft } from '@/components/ManagerEditor';
 import { DEFAULT_PICKS, asLook, lookOf, randomPicks, type Look, type Philosophy } from '@/lib/kit';
 import { ProfileMenu } from '@/components/ProfileMenu';
-
-const STEPS = ['Account', 'Manager', 'Home'];
 
 function ManagerPage() {
   const userId = useRequireUser();
@@ -49,18 +47,9 @@ function ManagerPage() {
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--ground) radial-gradient(#dccaa4 1.5px, transparent 1.5px) 0 0 / 18px 18px' }}>
-      <TopBar right={saved ? <ProfileMenu name={saved.name} look={saved.look} staff={saved.staff} /> : undefined} />
+      <TopBar back={first || !saved ? undefined : TO_GAMES} right={saved && !first ? <ProfileMenu name={saved.name} look={saved.look} staff={saved.staff} /> : undefined} />
       <main className="page" style={{ maxWidth: 1180, paddingTop: 36 }}>
-        {first && (
-          <ol aria-label="Progress" style={{ display: 'flex', gap: 8, listStyle: 'none', padding: 0, margin: '0 0 24px' }}>
-            {STEPS.map((s, i) => (
-              <li key={s} aria-current={i === 1 ? 'step' : undefined} style={{ flex: 1, maxWidth: 134, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <span style={{ height: 10, borderRadius: 2, border: '2px solid', borderColor: i > 1 ? 'var(--ground-3)' : 'var(--ink)', background: i < 1 ? 'var(--ink)' : i === 1 ? 'var(--red)' : 'var(--ground-3)' }} />
-                <span className="lbl" style={{ fontSize: 10, color: i > 1 ? 'var(--ground-3)' : 'var(--ink-2)' }}>{s}</span>
-              </li>
-            ))}
-          </ol>
-        )}
+        {first && <Steps at={1} next={next} />}
         <h1 className="title" style={{ fontSize: 52, marginBottom: 24 }}>Your manager</h1>
         {!draft && <Loader />}
         {draft && <ManagerEditor initial={draft} onSave={save} saving={saving} error={error} cta={first ? 'Save manager' : 'Save changes'} />}

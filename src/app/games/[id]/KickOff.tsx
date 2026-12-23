@@ -176,6 +176,36 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
           </div>
         </div>
 
+        <section className="ko-card" aria-label="Your lineup">
+          {mine && !done ? (
+            <>
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <span className="lbl">Your lineup</span>
+                <span className="tag" style={{ background: lineupSet ? 'var(--pitch)' : 'var(--gold)', color: lineupSet ? 'var(--on-red)' : 'var(--ink)' }}>{lineupSet ? 'Saved' : 'Not set'}</span>
+              </div>
+              <span className="px" style={{ fontSize: 22 }}>{myClub?.formation ?? '4-3-3'}</span>
+              {live ? (
+                <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Into the match</Link>
+              ) : counting != null ? (
+                <button className="btn dark ko-cta" disabled><Icon name="clock" size={16} /> <span className="flick">Kicking off</span></button>
+              ) : !up ? (
+                <button className="btn ko-cta" disabled><Icon name="clock" size={16} /> {stageLabel(f)}</button>
+              ) : meReady ? (
+                <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="clock" size={16} /> {them?.is_bot ? 'Starting the match…' : `Waiting for ${them?.name}`}</Link>
+              ) : !lineupSet ? (
+                <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
+              ) : (
+                <button className={blocked ? 'btn ko-cta' : 'btn primary ko-cta'} aria-disabled={blocked || undefined} onClick={blocked ? () => setShowLive(true) : ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
+              )}
+              {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
+            </>
+          ) : done ? (
+            <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Watch again</Link>
+          ) : (
+            <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name={live ? 'play' : 'ball'} size={16} /> {live ? 'Watch live' : 'Watch'}</Link>
+          )}
+        </section>
+
         <div className="ko-tape">
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="px" style={{ fontSize: 18, color: 'var(--red-l)' }}>{L.short_code}</span>
@@ -192,36 +222,6 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
             </div>
           ))}
         </div>
-      </section>
-
-      <section className="ko-card" aria-label="Your lineup">
-        {mine && !done ? (
-          <>
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <span className="lbl">Your lineup</span>
-              <span className="tag" style={{ background: lineupSet ? 'var(--pitch)' : 'var(--gold)', color: lineupSet ? 'var(--on-red)' : 'var(--ink)' }}>{lineupSet ? 'Saved' : 'Not set'}</span>
-            </div>
-            <span className="px" style={{ fontSize: 22 }}>{myClub?.formation ?? '4-3-3'}</span>
-            {live ? (
-              <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Into the match</Link>
-            ) : counting != null ? (
-              <button className="btn dark ko-cta" disabled><Icon name="clock" size={16} /> <span className="flick">Kicking off</span></button>
-            ) : !up ? (
-              <button className="btn ko-cta" disabled><Icon name="clock" size={16} /> {stageLabel(f)}</button>
-            ) : meReady ? (
-              <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="clock" size={16} /> {them?.is_bot ? 'Starting the match…' : `Waiting for ${them?.name}`}</Link>
-            ) : !lineupSet ? (
-              <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
-            ) : (
-              <button className={blocked ? 'btn ko-cta' : 'btn primary ko-cta'} aria-disabled={blocked || undefined} onClick={blocked ? () => setShowLive(true) : ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
-            )}
-            {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
-          </>
-        ) : done ? (
-          <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Watch again</Link>
-        ) : (
-          <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name={live ? 'play' : 'ball'} size={16} /> {live ? 'Watch live' : 'Watch'}</Link>
-        )}
       </section>
       {showLive && liveNow && <LiveNowModal game={game} fixture={liveNow} clubs={clubById} onClose={() => setShowLive(false)} />}
     </div>

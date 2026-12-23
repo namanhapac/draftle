@@ -32,7 +32,7 @@ export function ProfileMenu({ name, look, staff }: { name: string; look: Look | 
   }
 
   const items: [string, string, IconName][] = [
-    ['/games', 'Home', 'home'],
+    ['/games', 'My games', 'home'],
     ['/manager', 'Edit manager', 'user'],
     ['/account', 'Account and billing', 'gear'],
     ...(staff ? [['/admin/figurines', 'Figurine workshop', 'lock'], ['/admin/screens', 'Screen viewer', 'list']] as [string, string, IconName][] : []),
@@ -43,6 +43,7 @@ export function ProfileMenu({ name, look, staff }: { name: string; look: Look | 
       <button type="button" className="pm-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span>{shortName(name)}</span>
         <Figurine look={look} size={48} label="Your manager" />
+        <Icon name="down" size={12} />
       </button>
       {open && (
         <div role="menu" className="pm-menu">

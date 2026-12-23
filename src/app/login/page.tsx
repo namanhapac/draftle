@@ -2,11 +2,8 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import Link from 'next/link';
 import { Steps, TopBar } from '@/components/shell';
 import { Icon } from '@/components/ui';
-
-const TEAMS = ['Barcelona', 'Real Madrid', 'Arsenal', 'Liverpool', 'Man City', 'Man United', 'Bayern München', 'PSG', 'Juventus', 'Inter'];
 
 const BUST = ['....####....', '...######...', '...######...', '...######...', '...######...', '....####....', '.....##.....', '.....##.....', '..########..', '.##########.', '############', '############', '############', '############'];
 
@@ -35,7 +32,6 @@ function LoginForm() {
   const [mode, setMode] = useState<'signin' | 'signup'>(params.get('mode') === 'signin' || linkFailed ? 'signin' : 'signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [team, setTeam] = useState('');
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   // An email link opened in a different browser can't finish the sign-in, but the
@@ -58,7 +54,7 @@ function LoginForm() {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { emailRedirectTo: callback(), data: { favorite_team: team || null } },
+        options: { emailRedirectTo: callback() },
       });
       if (error) setErr(error.message);
       else if (data.session) router.replace(next);
@@ -95,7 +91,7 @@ function LoginForm() {
 
   return (
     <div className="album-wrap">
-      <TopBar border={false} right={<Link href="/" className="btn small"><Icon name="x" size={12} /> Close</Link>} />
+      <TopBar border={false} back={{ href: '/', label: 'Back' }} />
       <main className="album auth">
         <div className="album-pages">
           <section className="album-left auth-left">
@@ -106,7 +102,7 @@ function LoginForm() {
 
           <section className="album-right auth-right">
             <div className="auth-form">
-              {mode === 'signup' && <Steps at={0} />}
+              {mode === 'signup' && <Steps at={0} next={params.get('next')} />}
               <h1 className={`px auth-title${mode === 'signup' ? ' long' : ''}`}>{mode === 'signup' ? 'Create account' : 'Sign in'}</h1>
               {tabs}
               {sent ? (
@@ -130,16 +126,6 @@ function LoginForm() {
                     </div>
                     {mode === 'signin' && (
                       <button type="button" onClick={forgot} style={{ alignSelf: 'flex-end', background: 'none', border: 0, fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, marginTop: -4 }}>Forgot password</button>
-                    )}
-                    {mode === 'signup' && (
-                      <div className="field">
-                        <span className="lbl">Favourite team</span>
-                        <div className="row" style={{ gap: 8 }}>
-                          {TEAMS.map((t) => (
-                            <button key={t} type="button" aria-pressed={team === t} onClick={() => setTeam(team === t ? '' : t)} className="btn small" style={team === t ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>{t}</button>
-                          ))}
-                        </div>
-                      </div>
                     )}
                     <button type="submit" className="btn primary full large" disabled={busy}>
                       {mode === 'signup' ? 'Create account' : 'Sign in'} <Icon name="arrow" size={16} />

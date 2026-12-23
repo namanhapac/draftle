@@ -6,7 +6,8 @@ import { useRequireManager, useRequireUser } from '@/lib/hooks/useUser';
 import { clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/components/ClubEditor';
 import { PixelGrid } from '@/components/PixelGrid';
 import { crestGrid } from '@/lib/club-look';
-import { CloseLink, TopBar } from '@/components/shell';
+import { CodeBox } from '@/components/CodeBox';
+import { TO_GAMES, TopBar } from '@/components/shell';
 import { Loader, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook } from '@/lib/kit';
@@ -93,8 +94,7 @@ interface OpenLobby {
 interface Filters { mode: Mode | 'all'; region: string; budget: number | 'all'; timer: number | 'all'; seats: boolean; drafting: boolean }
 const NO_FILTERS: Filters = { mode: 'all', region: 'all', budget: 'all', timer: 'all', seats: false, drafting: true };
 const MODE_SHORT: Record<Mode, string> = { league: 'League', tournament: 'Cup', quick: 'Quick' };
-const MODE_BG: Record<Mode, string> = { league: 'var(--navy)', tournament: 'var(--red)', quick: 'var(--pitch)' };
-const ALPHA = /[^A-HJ-NP-Z2-9]/g; // lobby codes skip 0/O/1/I
+const MODE_BG: Record<Mode, string> = { league: 'var(--navy)', tournament: 'var(--pitch)', quick: 'var(--red)' };
 
 function Seg<T extends string | number>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T; onChange: (v: T) => void }) {
   return (
@@ -165,7 +165,10 @@ function Play() {
   useRequireManager(userId);
   const router = useRouter();
   const params = useSearchParams();
-  const [tab, setTab] = useState<'join' | 'new'>(params.get('tab') === 'new' ? 'new' : 'join');
+  // The tab lives in the URL: Next keeps this page alive, so a tab held in state
+  // could open Join for someone who pressed New game.
+  const tab = params.get('tab') === 'new' ? 'new' : 'join';
+  const setTab = (t: 'join' | 'new') => router.replace(t === 'new' ? '/games/new?tab=new' : '/games/new', { scroll: false });
   const saved = useSavedClubs(userId);
   const [club] = useClubDraft(saved);
   const [err, setErr] = useState<string | null>(null);
@@ -283,7 +286,7 @@ function Play() {
     filters.budget !== 'all' && `£${filters.budget}M`, filters.timer !== 'all' && `${filters.timer}s`, filters.seats && 'Seats free', !filters.drafting && 'No drafts',
   ].filter(Boolean) as string[];
 
-  if (!userId) return <><TopBar right={<CloseLink href="/games" />} /><Loader /></>;
+  if (!userId) return <><TopBar back={TO_GAMES} /><Loader /></>;
   const look = club?.look;
   const fullCode = `DRFT-${code}`;
 
@@ -300,7 +303,7 @@ function Play() {
 
   return (
     <>
-      <TopBar right={
+      <TopBar back={TO_GAMES} right={
         <span className="row" style={{ gap: 16 }}>
           {staff && online != null && (
             <span className="row" title="Staff only" style={{ gap: 8, padding: '4px 8px 4px 4px', border: '2px dashed var(--ink-2)', borderRadius: 4 }}>
@@ -308,7 +311,6 @@ function Play() {
               <span className="mono" style={{ fontSize: 13 }}>{online} online</span>
             </span>
           )}
-          <CloseLink href="/games" />
         </span>
       } />
       <main className="page" style={{ maxWidth: 1180, paddingTop: 40 }}>
@@ -329,7 +331,7 @@ function Play() {
                       <FormatArt mode={m.id} bg={m.bg} />
                       <span className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
                         <span className="px" style={{ fontSize: 24, whiteSpace: 'nowrap' }}>{m.name}</span>
-                        <span className="fmt-chk">{on && <Icon name="check" size={12} color="var(--red)" />}</span>
+                        {on && <Icon name="check" size={18} color="var(--red)" />}
                       </span>
                       <span className="row" style={{ gap: 6 }}>
                         {m.facts.map((f) => <span key={f} className="tag fmt-fact">{f}</span>)}
@@ -401,7 +403,20 @@ function Play() {
                   </div>
                 </section>
 
-                <div className="stack" style={{ gap: 14 }}>
+                <div className="stack" style={{ gap: 14, position: 'sticky', top: 16 }}>
+                  <section className="panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {playingAs}
+                    {!vsBot && (
+                      <div className="seg" role="group" aria-label="Lobby">
+                        <button type="button" aria-pressed={isPublic} onClick={() => setPublic(true)}><Icon name="flag" size={12} /> Public</button>
+                        <button type="button" aria-pressed={!isPublic} onClick={() => setPublic(false)}><Icon name="lock" size={12} /> Private</button>
+                      </div>
+                    )}
+                    <button type="button" className="btn primary large full" disabled={busy || !club} onClick={create}>
+                      {vsBot ? <><Icon name="play" size={16} /> Start the draft</> : <><Icon name="arrow" size={16} /> Open lobby</>}
+                    </button>
+                  </section>
+
                   <section className="pg-seats" aria-label={mode === 'quick' ? 'Kick-off' : 'Seats'}>
                     <span className="row" style={{ justifyContent: 'space-between' }}>
                       <span className="px" style={{ fontSize: 20, color: 'var(--card)' }}>{mode === 'quick' ? 'Kick-off' : 'Seats'}</span>
@@ -427,25 +442,12 @@ function Play() {
                               <span className="px" style={{ width: 16, fontSize: 14 }}>{k + 1}</span>
                               <span className="ng-dot" style={{ background: you ? 'var(--red)' : bot ? BOT_TONES[k % BOT_TONES.length] : 'transparent' }} />
                               <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{you ? (club?.name ?? 'You') : bot ? `Bot ${k}` : 'Open seat'}</span>
-                              <span className="tag" style={you ? { background: 'var(--gold)', color: 'var(--ink)' } : bot ? undefined : { background: 'transparent', border: '2px dashed var(--card)' }}>{you ? 'Host' : bot ? 'Bot' : 'Open'}</span>
+                              {(you || bot) && <span className="tag" style={you ? { background: 'var(--gold)', color: 'var(--ink)' } : undefined}>{you ? 'Host' : 'Bot'}</span>}
                             </div>
                           );
                         })}
                       </div>
                     )}
-                  </section>
-
-                  <section className="panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {playingAs}
-                    {!vsBot && (
-                      <div className="seg" role="group" aria-label="Lobby">
-                        <button type="button" aria-pressed={isPublic} onClick={() => setPublic(true)}><Icon name="flag" size={12} /> Public</button>
-                        <button type="button" aria-pressed={!isPublic} onClick={() => setPublic(false)}><Icon name="lock" size={12} /> Private</button>
-                      </div>
-                    )}
-                    <button type="button" className="btn primary large full" disabled={busy || !club} onClick={create}>
-                      {vsBot ? <><Icon name="play" size={16} /> Start the draft</> : <><Icon name="arrow" size={16} /> Open lobby</>}
-                    </button>
                   </section>
                 </div>
               </div>
@@ -459,25 +461,19 @@ function Play() {
                   onSubmit={(e) => { e.preventDefault(); if (code.length >= 3) router.push(`/join?code=${fullCode}`); }}>
                   <span className="row" style={{ justifyContent: 'space-between' }}><span className="px" style={{ fontSize: 22 }}>Have a code?</span><Icon name="hash" size={16} /></span>
                   <div className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
-                    <label className="code-box">
-                      <span className="code-pre code">DRFT-</span>
-                      <span className="sr-only">Lobby code</span>
-                      <input className="code" value={code} autoComplete="off" spellCheck={false} maxLength={4} placeholder="····"
-                        onChange={(e) => setCode(e.target.value.toUpperCase().replace(/^\s*DRFT[\s-]*/, '').replace(ALPHA, '').slice(0, 4))}
-                        onPaste={(e) => { const m = e.clipboardData.getData('text').toUpperCase().match(/DRFT-([A-Z0-9]{3,4})/); if (m) { e.preventDefault(); setCode(m[1]); } }} />
-                    </label>
+                    <CodeBox value={code} onChange={setCode} />
                     <button type="submit" className="btn primary" disabled={code.length < 3} style={{ minHeight: 56 }}><Icon name="arrow" size={14} /> Join</button>
                   </div>
                 </form>
                 <div className="panel dark" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <span className="row" style={{ justifyContent: 'space-between' }}><span className="px" style={{ fontSize: 22 }}>Quick match</span><Icon name="bolt" size={16} color="var(--gold)" /></span>
+                  <span className="row" style={{ justifyContent: 'space-between' }}><span className="px" style={{ fontSize: 22 }}>No code?</span><Icon name="bolt" size={16} color="var(--gold)" /></span>
                   <div className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
                     <div className="seg dark-seg" role="group" aria-label="Format" style={{ flex: 1 }}>
                       {([['any', 'Any'], ['league', 'League'], ['tournament', 'Cup'], ['quick', 'Quick']] as const).map(([v, l]) => (
                         <button key={v} type="button" aria-pressed={qm === v} onClick={() => { setQm(v); setQmNone(false); }}>{l}</button>
                       ))}
                     </div>
-                    <button className="btn primary" disabled={searching || busy} onClick={quickMatch}><Icon name="bolt" size={14} /> {searching ? 'Finding' : 'Find a match'}</button>
+                    <button className="btn primary" disabled={searching || busy} onClick={quickMatch}><Icon name="bolt" size={14} /> {searching ? 'Finding' : 'Find a game'}</button>
                   </div>
                   {qmNone && (
                     <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -529,7 +525,12 @@ function Play() {
                     </div>
                   );
                 })}
-                {list && !shown.length && <div className="pad"><div className="empty">No lobbies match</div></div>}
+                {list && !shown.length && <div className="pad"><div className="empty stack" style={{ alignItems: 'center' }}>
+                  {chips.length ? 'No lobbies match' : 'No open lobbies'}
+                  {chips.length
+                    ? <button className="btn small" onClick={() => setFilters(NO_FILTERS)}><Icon name="x" size={12} /> Clear filters</button>
+                    : <button className="btn small" onClick={() => { setPublic(true); setTab('new'); }}><Icon name="plus" size={12} /> Open one</button>}
+                </div></div>}
                 {!list && <div className="pad"><span className="lbl">Loading</span></div>}
               </section>
             </>
@@ -592,5 +593,5 @@ function Play() {
 }
 
 export default function PlayPage() {
-  return <Suspense fallback={<TopBar right={<CloseLink href="/games" />} />}><Play /></Suspense>;
+  return <Suspense fallback={<TopBar back={TO_GAMES} />}><Play /></Suspense>;
 }

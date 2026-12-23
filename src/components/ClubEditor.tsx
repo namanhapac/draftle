@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Icon } from './ui';
 import { PixelGrid } from './PixelGrid';
-import { CloseLink, Steps, TopBar } from './shell';
 import {
   CLUB_COLOURS, CREST_PATTERNS, CREST_SHAPES, EMBLEMS, KIT_STYLES, PITCHES,
   asClubLook, crestGrid, draftKey, kitColours, kitGrid, legacyLook, pitchBg, randomCrest, randomDraft, randomGround, randomKit, randomNames, shirtGrid,
@@ -126,9 +125,8 @@ function SavedClubs({ saved, current, use }: { saved: SavedClub[]; current: stri
                   <span className="lbl" style={{ marginLeft: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.game}</span>
                 </span>
               </div>
-              <button type="button" className={on ? 'btn small dark' : 'btn small'} onClick={() => use(c)} aria-pressed={on}>
-                <Icon name={on ? 'check' : 'arrow'} size={12} /> {on ? 'Using' : 'Use'}
-              </button>
+              {on ? <span className="row" style={{ gap: 6, fontWeight: 700, fontSize: 13 }}><Icon name="check" size={12} color="var(--red)" /> Using</span>
+                : <button type="button" className="btn small" onClick={() => use(c)}><Icon name="arrow" size={12} /> Use</button>}
             </div>
           );
         })}
@@ -272,32 +270,4 @@ export function useClubDraft(saved: SavedClub[] | null) {
   const first = saved?.[0];
   const d = edited ?? (!saved ? null : first ? { name: first.name, short: first.short, nick: first.nick, ground: first.ground, est: first.est, look: first.look } : starter);
   return [d, setD] as const;
-}
-
-/** The whole Your club step, for new game and join. */
-export function ClubStep({ tag, value, onChange, saved, onBack, onSubmit, busy, err, cta }: {
-  tag: string; value: ClubDraft; onChange: (d: ClubDraft) => void; saved: SavedClub[];
-  onBack: () => void; onSubmit: (e: React.FormEvent) => void; busy: boolean; err: string | null; cta: string;
-}) {
-  return (
-    <div style={{ minHeight: '100vh', background: 'var(--ground) radial-gradient(#dccaa4 1.5px, transparent 1.5px) 0 0 / 18px 18px' }}>
-      <TopBar right={<CloseLink />} />
-      <main className="page" style={{ maxWidth: 1180, paddingTop: 36 }}>
-        <form onSubmit={onSubmit} className="stack" style={{ gap: 24 }}>
-          <div>
-            <Steps at={2} />
-            <div className="row"><h1 className="title">Your club</h1><span className="tag">{tag}</span></div>
-          </div>
-          <ClubEditor value={value} onChange={onChange} saved={saved} />
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <button type="button" className="btn ghost" onClick={onBack}><Icon name="back" size={14} /> Back</button>
-            <span className="row">
-              {err && <span className="err" role="alert">{err}</span>}
-              <button type="submit" className="btn primary large" disabled={busy || !value.name.trim() || !/^[A-Za-z]{3}$/.test(value.short)}><Icon name="check" size={16} /> {cta}</button>
-            </span>
-          </div>
-        </form>
-      </main>
-    </div>
-  );
 }

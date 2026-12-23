@@ -95,6 +95,15 @@ export function ManagerEditor({ initial, onSave, saving, error, cta = 'Save mana
   const [name, setName] = useState(initial.name);
   const [p, setP] = useState<Picks>(initial.picks);
   const [phil, setPhil] = useState<Philosophy>(initial.philosophy);
+  // sits in the card that stays on screen; on narrow screens it comes after the pickers instead
+  const save = (
+    <>
+      <button type="button" className="btn primary large full" disabled={saving || !name.trim()} onClick={() => onSave({ name: name.trim(), picks: p, philosophy: phil })}>
+        <Icon name="check" size={16} /> {cta}
+      </button>
+      {error && <p className="err" role="alert" style={{ margin: '10px 0 0' }}>{error}</p>}
+    </>
+  );
   const philName = PHILOSOPHIES.find((x) => x.id === phil)?.name;
 
   return (
@@ -110,7 +119,8 @@ export function ManagerEditor({ initial, onSave, saving, error, cta = 'Save mana
               <span className="lbl" style={{ color: 'var(--red)' }}>{philName}</span>
             </div>
           </div>
-          <button type="button" className="btn full" onClick={() => setP(randomPicks(p.bg))}><Icon name="bolt" size={14} /> Shuffle</button>
+          <button type="button" className="btn full" onClick={() => setP(randomPicks(p.bg))}><Icon name="shuffle" size={14} /> Shuffle</button>
+          <div className="mgr-save-side">{save}</div>
         </div>
       </div>
 
@@ -142,12 +152,7 @@ export function ManagerEditor({ initial, onSave, saving, error, cta = 'Save mana
           </div>
         </div>
 
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          {error && <span className="err">{error}</span>}
-          <button type="button" className="btn primary large" disabled={saving || !name.trim()} onClick={() => onSave({ name: name.trim(), picks: p, philosophy: phil })}>
-            <Icon name="check" size={16} /> {cta}
-          </button>
-        </div>
+        <div className="mgr-save-end">{save}</div>
       </div>
     </div>
   );
