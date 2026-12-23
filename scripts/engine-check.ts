@@ -351,27 +351,30 @@ if (!isMainThread) {
   const cpu = avg(rows.map((r) => r.cpuMs));
   const tactic = Object.keys(VARIANTS).map((k) => [k, winPct[`matrix:${k}`]] as const);
   const worstTactic = tactic.reduce((a, b) => (b[1] > a[1] ? b : a));
-  const forms = formations.map((f) => [f, winPct[`formation:${f}`]] as const);
-  const formsOut = forms.filter(([, w]) => w < 35 || w > 55);
+  // Judged on chances, not wins: about a quarter of matches between level sides are drawn, so even a perfectly level shape wins only about 36%.
+  const forms = formations.map((f) => [f, xgShare[`formation:${f}`]] as const);
+  const formsOut = forms.filter(([, x]) => x < 40 || x > 60);
   const dog = winPct['underdog:default'];
+  const over7 = (100 * L.filter((r) => r.maxPlayerShots > 7).length) / L.length;
   const card: [string, boolean, string][] = [
     ['Goals per match 2.4-3.0', inR(per((r) => r.score[0] + r.score[1]), 2.4, 3.0), per((r) => r.score[0] + r.score[1]).toFixed(2)],
     ['Shots per team 10-16', inR(both('shots'), 10, 16), both('shots').toFixed(1)],
     ['Passes per match 800-1,100', inR(passes, 800, 1100), passes.toFixed(0)],
     ['Long-ball share under 15%', longShare < 15, `${longShare.toFixed(0)}%`],
     ['Penalties per match 0.2-0.4', inR(per((r) => r.pens), 0.2, 0.4), per((r) => r.pens).toFixed(2)],
-    ['One player over 7 shots in under 10% of matches', (100 * L.filter((r) => r.maxPlayerShots > 7).length) / L.length < 10, `${Math.round((100 * L.filter((r) => r.maxPlayerShots > 7).length) / L.length)}%`],
-    ['No tactic wins over 60% vs default', worstTactic[1] <= 60, `${worstTactic[0]} ${worstTactic[1].toFixed(0)}%`],
-    ['Every formation wins 35-55% vs 4-3-3', formsOut.length === 0, formsOut.length ? formsOut.map(([f, w]) => `${f} ${w.toFixed(0)}%`).join(', ') : 'all in range'],
-    ['Underdog on default wins sometimes, under 35%', dog > 0 && dog < 35, `${dog.toFixed(0)}%`],
+    ...(want('matrix') ? [['No tactic wins over 60% vs default', worstTactic[1] <= 60, `${worstTactic[0]} ${worstTactic[1].toFixed(0)}%`] as [string, boolean, string]] : []),
+    ...(want('formation') ? [['Every formation gets 40-60% of the xG vs 4-3-3', formsOut.length === 0, formsOut.length ? formsOut.map(([f, x]) => `${f} ${x.toFixed(0)}%`).join(', ') : 'all in range'] as [string, boolean, string]] : []),
+    ...(want('underdog') ? [['Underdog on default wins sometimes, under 35%', dog > 0 && dog < 35, `${dog.toFixed(0)}%`] as [string, boolean, string]] : []),
     ['CPU per match under 6 s', cpu < 6000, `${(cpu / 1000).toFixed(2)} s`],
   ];
   console.log(`\nSCORECARD (${ENGINE_VERSION}; plan pass marks; ${perMatchup} per matchup, small samples are noisy)`);
   for (const [name, ok, v] of card) console.log(`${ok ? 'PASS' : 'FAIL'}  ${name.padEnd(50)} ${v}`);
+  // Accepted as it is (Nam, 2026-12-23), so it is reported but not marked.
+  console.log(`      one player over 7 shots in ${over7.toFixed(0)}% of matches`);
   console.log(`      frames per match ${avg(rows.map((r) => r.frameMB)).toFixed(1)} MB in memory (the browser builds these today)`);
   console.log(`\n${rows.length} matches in ${((Date.now() - t0) / 1000).toFixed(0)} s on ${n} threads`);
   if (outFile) {
-    writeFileSync(outFile, JSON.stringify({ version: ENGINE_VERSION, perMatchup, rounds, when: new Date().toISOString(), scorecard: card, checks: checks.map(([k, v]) => [k, v]), winPct, passes, longShare, cpuMs: cpu }, null, 1));
+    writeFileSync(outFile, JSON.stringify({ version: ENGINE_VERSION, perMatchup, rounds, when: new Date().toISOString(), scorecard: card, checks: checks.map(([k, v]) => [k, v]), winPct, xgShare, over7, passes, longShare, cpuMs: cpu }, null, 1));
     console.log(`saved ${outFile}`);
   }
 }
