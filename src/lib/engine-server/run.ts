@@ -7,10 +7,17 @@ import type { Match } from '../engine/engine.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 /** Bump when engine changes would change results for the same seed. */
-export const ENGINE_VERSION = 'spatial-0.13';
+export const ENGINE_VERSION = 'spatial-0.15';
 
-/** The next engine, for staff to try in games marked test_engine (see engine-for.ts). */
-export const TEST_ENGINE_VERSION = 'spatial-0.15';
+/**
+ * The next engine, for staff to try in games marked test_engine (see engine-for.ts).
+ * The same as the live one while there is nothing new to try, with the
+ * setting hidden (TEST_ENGINE_OPEN in lib/test-engine.ts).
+ */
+export const TEST_ENGINE_VERSION: string = ENGINE_VERSION;
+
+/** Live matches that kicked off before live_matches.engine_version existed ran on this. */
+export const UNMARKED_LIVE_ENGINE = 'spatial-0.13';
 
 /**
  * Engine options that recreate a stored match: 0.11 lined up set pieces the old way; 0.11 and 0.12 had
@@ -30,12 +37,13 @@ export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics:
  * Older versions whose stored matches still replay identically. 0.6 reworked
  * transitions, shooting and pressing, so earlier matches show as results only.
  * 0.11 replays with the old set-piece layout, 0.11 and 0.12 without the
- * tactic trade-offs (versionOpts). 0.15 matches are staff tests: while it is
- * still being changed, a rebuilt replay can differ from the stored result.
+ * tactic trade-offs, 0.13 without the physical ball and the decision model
+ * (versionOpts). Staff test matches on 0.15 from before it went live can
+ * rebuild differently from their stored result.
  */
 export function replayable(version: string, formations: string[]): boolean {
   void formations;
-  return version === ENGINE_VERSION || version === 'spatial-0.15' || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
+  return version === ENGINE_VERSION || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
 }
 
 export function newSeed(): number {

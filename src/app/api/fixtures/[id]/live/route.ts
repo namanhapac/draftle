@@ -3,7 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { finishFixture, loadSheets, playBotFixtures, type FixtureRef } from '@/lib/engine-server/play-fixture';
 import { engineFor } from '@/lib/engine-server/engine-for';
-import { ENGINE_VERSION, newSeed } from '@/lib/engine-server/run';
+import { newSeed, UNMARKED_LIVE_ENGINE } from '@/lib/engine-server/run';
 import { shootout } from '@/lib/engine-server/penalties';
 import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
 import { sideState, simulateReplay, type Simulated } from '@/lib/engine-server/replay';
@@ -15,7 +15,8 @@ import {
   type HalftimeChange, type HalftimeChanges, type LiveRow,
 } from '@/lib/engine-server/live';
 
-export const maxDuration = 60;
+// A match takes a few seconds to simulate, and bot matches due first are played before kick-off.
+export const maxDuration = 300;
 
 // Live match control. Managers ready up (kick-off needs both); the match then
 // opens paused at 0' until either manager presses play. Either manager can
@@ -164,7 +165,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (body.change && !talksOn) delete body.change.talk;
         if (side && body.change !== undefined) {
           if (body.change) {
-            const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? undefined);
+            const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE);
             const problem = applyChange(check, side === 'home' ? 0 : 1, body.change);
             if (problem) return err(problem, 400);
           }
@@ -204,7 +205,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
           else await update({ managing: side });
           // the team as it will be when the change goes in (the next stoppage from here)
           const at = Math.max(vt, ...lastAts(live.changes, live.phase));
-          const m = runMatch(live.home_sheet!, live.away_sheet!, Number(live.seed), allChanges(live.changes, live.ht_changes), live.engine_version ?? undefined, { stopAt: at });
+          const m = runMatch(live.home_sheet!, live.away_sheet!, Number(live.seed), allChanges(live.changes, live.ht_changes), live.engine_version ?? UNMARKED_LIVE_ENGINE, { stopAt: at });
           if (m.isFinished) return err('The match is over');
           return NextResponse.json({ ok: true, at, minute: Math.ceil(m.currentMinute), team: sideState(m, mine, Number(live.seed), false) });
         }
@@ -264,7 +265,7 @@ async function teamTalksOn(admin: Admin, gameId: string) {
 
 /** A bot manager gives the in-character talk that suits the score best. */
 function addBotTalks(live: LiveRow, changes: HalftimeChanges, homeHuman: boolean, awayHuman: boolean) {
-  const ht = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? undefined);
+  const ht = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE);
   const fit = (tone: TalkTone, diff: number) => SPATIAL.momentum.talk[diff > 0 ? 'ahead' : diff < 0 ? 'behind' : 'level'][tone];
   for (const [side, t, isHuman] of [['home', 0, homeHuman], ['away', 1, awayHuman]] as const) {
     if (isHuman || changes[side]?.talk) continue;
@@ -287,7 +288,7 @@ async function storeMatch(admin: Admin, fixture: FixtureRef, live: LiveRow, chan
   const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
   const pens = knockout && hs === as ? shootout(live.home_sheet!, live.away_sheet!, seed) : null;
   const { error } = await admin.from('matches').upsert({
-    fixture_id: fixture.id, game_id: fixture.game_id, seed, engine_version: live.engine_version ?? ENGINE_VERSION,
+    fixture_id: fixture.id, game_id: fixture.game_id, seed, engine_version: live.engine_version ?? UNMARKED_LIVE_ENGINE,
     home_sheet: live.home_sheet, away_sheet: live.away_sheet, ht_changes: changes, changes: live.changes ?? [],
     home_score: hs, away_score: as, home_pens: pens?.score[0] ?? null, away_pens: pens?.score[1] ?? null,
     events: res.events, stats: pens ? { ...res.stats, shootout: pens.kicks } : res.stats, player_lines: res.playerLines,

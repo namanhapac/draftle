@@ -1,5 +1,6 @@
 'use client';
 import { regionGuess } from '@/lib/region';
+import { TEST_ENGINE_OPEN } from '@/lib/test-engine';
 import { useState } from 'react';
 import { Icon } from '@/components/ui';
 import { PixelGrid } from '@/components/PixelGrid';
@@ -132,7 +133,7 @@ export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub
             <span style={{ fontWeight: 700 }}>Team talks</span>
             <Seg label="Team talks" options={['On', 'Off']} value={game.team_talks === false ? 'Off' : 'On'} disabled={!isHost}
               onChange={(v) => call('set_team_talks', { p_game_id: game.id, p_on: v === 'On' })} />
-            {pickEngine && (
+            {TEST_ENGINE_OPEN && pickEngine && (
               <>
                 <span className="row" style={{ gap: 8, fontWeight: 700 }}>Engine <span className="tag" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>Staff</span></span>
                 <span className="stack" style={{ gap: 6 }}>

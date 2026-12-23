@@ -11,6 +11,7 @@ import { Loader, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook } from '@/lib/kit';
 import { REGION_LABEL, regionGuess } from '@/lib/region';
+import { TEST_ENGINE_OPEN } from '@/lib/test-engine';
 
 type Mode = 'league' | 'tournament' | 'quick';
 const MODES: { id: Mode; name: string; facts: string[]; bg: string }[] = [
@@ -392,7 +393,7 @@ function Play() {
                     <div className="ng-set"><span className="ng-set-k">Team talks</span>
                       <Seg<string> label="Team talks" value={talks ? 'on' : 'off'} onChange={(v) => setTalks(v === 'on')} options={[['on', 'On'], ['off', 'Off']]} />
                     </div>
-                    {staff && (
+                    {staff && TEST_ENGINE_OPEN && (
                       <div className="ng-set"><span className="ng-set-k">Engine&nbsp; <span className="tag" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>Staff</span></span>
                         <Seg<string> label="Engine" value={testEngine ? 'test' : 'live'} onChange={(v) => setTestEngine(v === 'test')} options={[['live', 'Live'], ['test', 'Test']]} />
                       </div>

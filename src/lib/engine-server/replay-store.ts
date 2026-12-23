@@ -2,7 +2,7 @@ import 'server-only';
 import type { createAdminClient } from '@/lib/supabase/admin';
 import { allChanges, type HalftimeChanges, type LiveRow, type TimedChange } from '../live-shared.ts';
 import { buildReplay, replayKey, type ReplayInput, type Simulated } from './replay.ts';
-import { ENGINE_VERSION, replayable } from './run.ts';
+import { replayable, UNMARKED_LIVE_ENGINE } from './run.ts';
 
 type Admin = ReturnType<typeof createAdminClient>;
 const BUCKET = 'replays';
@@ -69,7 +69,7 @@ export function inputFromLive(live: Pick<LiveRow, 'seed' | 'home_sheet' | 'away_
   if (live.seed == null || !live.home_sheet || !live.away_sheet) return null;
   const second = part === 'final' && (live.phase === 'second_half' || live.phase === 'done');
   return {
-    home: live.home_sheet, away: live.away_sheet, seed: Number(live.seed), version: live.engine_version ?? ENGINE_VERSION,
+    home: live.home_sheet, away: live.away_sheet, seed: Number(live.seed), version: live.engine_version ?? UNMARKED_LIVE_ENGINE,
     changes: second ? allChanges(live.changes, live.ht_changes) : (live.changes ?? []).filter((c) => c.half !== 2), withHalftime: !second,
   };
 }
