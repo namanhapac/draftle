@@ -23,7 +23,8 @@ export const UNMARKED_LIVE_ENGINE = 'spatial-0.13';
  * Engine options that recreate a stored match: 0.11 lined up set pieces the old way; 0.11 and 0.12 had
  * no tactic trade-offs; up to 0.13 the ball's outcome was drawn at the kick (0.14 has a physical ball);
  * up to 0.14 players off the ball took formula positions (0.15: every player decides); up to 0.15
- * tactics barely changed how much of the ball a side had, and up to 0.16 neither did the players' skill.
+ * tactics barely changed how much of the ball a side had, and up to 0.16 neither did the players' skill;
+ * up to 0.17 midfield gave the ball away too soon, a deep side didn't protect its goal and keepers wandered.
  * No version means the live one.
  */
 export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 | 3 | 4 | 5 } {
