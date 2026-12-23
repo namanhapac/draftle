@@ -33,7 +33,8 @@ export default function Home() {
       setMe({ name: prof?.display_name ?? 'Manager', look, philosophy: prof?.philosophy ?? null, staff: !!prof?.is_staff });
 
       const [{ data: mine }, { data: played }] = await Promise.all([sb.from('clubs').select(CLUB).eq('owner_id', userId), sb.rpc('my_dares')]);
-      const dares = ((played ?? []) as HDare[]).filter((d) => !opened.has(d.code));
+      // (the same club on both sides is you trying your own dare)
+      const dares = ((played ?? []) as HDare[]).filter((d) => !opened.has(d.code) && d.card.clubs[0].name !== d.card.clubs[1].name);
       const ids = [...new Set((mine ?? []).map((c) => c.game_id))];
       if (!ids.length) return setModel(buildHome(userId, [], [], [], [], [], [], dares));
       const [g, c, f, m] = await Promise.all([
