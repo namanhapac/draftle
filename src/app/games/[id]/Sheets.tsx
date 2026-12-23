@@ -90,7 +90,7 @@ export function ClubSheet({ club, onClose, onSaved }: { club: Club; onClose: () 
     <Sheet title="Your club" onClose={onClose} width={1180}>
       <div className="stack" style={{ gap: 24 }}>
         <ClubEditor value={d} onChange={setD} saved={saved ?? []} />
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <div className="row sheet-foot">
           {err && <span className="err" role="alert">{err}</span>}
           <button className="btn ghost" onClick={onClose}><Icon name="x" size={12} /> Cancel</button>
           <button className="btn primary large" disabled={busy || !ok} onClick={save}><Icon name="check" size={16} /> Save club</button>

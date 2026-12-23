@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Icon, Logo, Sprite } from '@/components/ui';
+import { CodeBox } from '@/components/CodeBox';
 import { SiteFooter } from '@/components/legal';
 
 // Landing: an open sticker album. Left page holds the logo and the ways in,
@@ -37,12 +38,12 @@ function Sticker({ s, num, rot }: { s: (typeof STICKERS)[number]; num: number; r
 
 function Pack() {
   return (
-    <div className="pack" aria-hidden="true">
+    <Link href="/games/new?tab=new" className="pack" aria-hidden="true" tabIndex={-1}>
       <div className="pack-foil">
         <Logo size={11} />
         <span className="pack-x">x5</span>
       </div>
-    </div>
+    </Link>
   );
 }
 
@@ -60,7 +61,8 @@ export default function Landing() {
 
   function join(e: React.FormEvent) {
     e.preventDefault();
-    router.push(`/join${code.trim() ? `?code=${encodeURIComponent(code.trim().toUpperCase())}` : ''}`);
+    // no code: the Join tab, where open lobbies are listed
+    router.push(code ? `/join?code=DRFT-${code}` : '/games/new');
   }
 
   return (
@@ -84,8 +86,7 @@ export default function Landing() {
             <nav className="album-actions" aria-label="Get started">
               <Link href="/games/new?tab=new" className="btn primary large full"><Icon name="plus" size={16} /> New game</Link>
               <form onSubmit={join} aria-label="Join with code" className="album-join">
-                <label htmlFor="code" className="sr-only">Game code</label>
-                <input id="code" className="code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="DRFT-7K2Q" spellCheck={false} autoComplete="off" />
+                <CodeBox value={code} onChange={setCode} />
                 <button type="submit" className="btn dark"><Icon name="arrow" size={14} /> Join</button>
               </form>
             </nav>

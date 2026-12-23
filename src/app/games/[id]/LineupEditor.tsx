@@ -215,7 +215,7 @@ export function LineupEditor({
             <span className="px" style={{ fontSize: 26, lineHeight: 1 }}>{formation}</span>
             <span className="lbl" style={{ color: 'var(--ink)' }}>{cap(value.mentality)}</span>
           </span>
-          {!readOnly && <span className="plan-caret"><Icon name="gear" size={14} /></span>}
+          {!readOnly && <span className="plan-caret"><Icon name="edit" size={14} /></span>}
         </button>
         <div className="plan-tactics">
           {Object.entries(TACTIC_OPTIONS).map(([k, opts]) => (
@@ -324,7 +324,7 @@ export function LineupEditor({
             {sel ? (
               <button className="btn ghost small" onClick={() => setSel(null)}><Icon name="x" size={10} /> Cancel</button>
             ) : !readOnly ? (
-              <button className="btn ghost small" onClick={autoPick}><Icon name="bolt" size={12} /> Auto pick</button>
+              <button className="btn small" onClick={autoPick}><Icon name="bolt" size={12} /> Auto pick</button>
             ) : null}
           </div>
           <div className="lineup-list">
@@ -348,6 +348,7 @@ export function LineupEditor({
                       {...dragProps(id, 'list')}
                       {...dropProps(id)}
                     >
+                      {!readOnly && <Icon name="grip" size={14} color="var(--ink-2)" />}
                       <span className={`tag ${g}`} style={{ minWidth: 44, textAlign: 'center' }}>{slotLabel(s)}</span>
                       <PlayerFace id={p.id} name={p.name} role={p.roles[0]} portrait={portraitUrl(p.id)} size={32} />
                       <span style={{ flex: 1, minWidth: 0 }}>
@@ -387,13 +388,13 @@ export function LineupEditor({
                       {...dragProps(p.id, 'list')}
                       {...dropProps(p.id)}
                     >
+                      {!readOnly && <Icon name={off ? 'lock' : 'grip'} size={14} color="var(--ink-2)" label={off ? 'Unavailable' : undefined} />}
                       <PosTag role={p.roles[0]} />
                       <PlayerFace id={p.id} name={p.name} role={p.roles[0]} portrait={portraitUrl(p.id)} size={32} />
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span className="lineup-pname">{p.name}</span>
                         <span className="mono muted" style={{ fontSize: 11, color: fit < 0.9 ? 'var(--gold)' : undefined }}>{p.roles.join(' ')}</span>
                       </span>
-                      {off && <Icon name="lock" size={12} label="Unavailable" />}
                       <span className="px" style={{ fontSize: 18, width: 26, textAlign: 'right' }}>{p.overall}</span>
                     </div>
                   );

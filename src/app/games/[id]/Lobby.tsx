@@ -28,15 +28,17 @@ function matchdays(mode: Mode, n: number, legs = 2, knockout = 'semis') {
 function Seg<T extends string | number>({ options, value, onChange, label, fmt = String, disabled }: {
   options: T[]; value: T; onChange: (v: T) => void; label: string; fmt?: (v: T) => string; disabled?: boolean;
 }) {
+  // only the host can change the rules: everyone else reads them, with nothing that looks pressable
+  if (disabled) return <span className="px" style={{ fontSize: 18 }}>{fmt(value)}</span>;
   return (
     <div className="seg" role="group" aria-label={label}>
-      {options.map((o) => <button key={String(o)} type="button" aria-pressed={o === value} disabled={disabled && o !== value} onClick={() => onChange(o)}>{fmt(o)}</button>)}
+      {options.map((o) => <button key={String(o)} type="button" aria-pressed={o === value} onClick={() => onChange(o)}>{fmt(o)}</button>)}
     </div>
   );
 }
 
-export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub }: {
-  game: Game; clubs: Club[]; managers: Map<string, Manager>; userId: string; onStart: () => void; onEditClub: () => void;
+export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub, onInvite }: {
+  game: Game; clubs: Club[]; managers: Map<string, Manager>; userId: string; onStart: () => void; onEditClub: () => void; onInvite: () => void;
   call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void>;
 }) {
   const isHost = game.host_id === userId;
@@ -73,26 +75,29 @@ export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub
         <div style={{ minWidth: 0, flex: 1 }}>
           <span className="lbl">Lobby</span>
           {isHost ? (
+            <label className="lobby-title">
             <input aria-label="Game name" className="px lobby-name" value={name} maxLength={60}
               onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== game.name && save({ name: name.trim() })}
               onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+              <Icon name="edit" size={18} />
+            </label>
           ) : <h1 className="title" style={{ margin: '6px 0 0' }}>{game.name}</h1>}
         </div>
-        {isHost && <span className="tag" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>You&apos;re the host</span>}
       </div>
 
       <div className="row" style={{ gap: 24, alignItems: 'stretch' }}>
         <section className="panel" aria-label="Format and rules" style={{ flex: '999 1 440px', minWidth: 0 }}>
           <div className="panel-head"><span className="lbl">Format</span></div>
-          <div role="radiogroup" aria-label="Format" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, padding: 18 }}>
+          {isHost && <div role="radiogroup" aria-label="Format" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, padding: 18 }}>
             {MODES.map((m) => (
-              <button key={m.id} type="button" role="radio" aria-checked={game.mode === m.id} className="fmt-pick" disabled={!isHost} onClick={() => game.mode !== m.id && save(m.id === 'quick' ? { mode: m.id, squad_size: 14, pick_seconds: 30 } : { mode: m.id })}>
+              <button key={m.id} type="button" role="radio" aria-checked={game.mode === m.id} className="fmt-pick" onClick={() => game.mode !== m.id && save(m.id === 'quick' ? { mode: m.id, squad_size: 14, pick_seconds: 30 } : { mode: m.id })}>
                 <span className="px" style={{ fontSize: 20 }}>{MODE_LABEL[m.id]}</span>
                 <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>{m.line}</span>
               </button>
             ))}
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '120px minmax(0, 1fr)', alignItems: 'center', gap: '12px 16px', padding: '0 18px 18px' }}>
+          </div>}
+          <div style={{ display: 'grid', gridTemplateColumns: '120px minmax(0, 1fr)', alignItems: 'center', gap: isHost ? '12px 16px' : '20px 16px', padding: isHost ? '0 18px 18px' : 18 }}>
+            {!isHost && <><span style={{ fontWeight: 700 }}>Format</span><span className="px" style={{ fontSize: 18 }}>{MODE_LABEL[game.mode]}</span></>}
             {game.mode !== 'quick' && (
               <>
                 <span style={{ fontWeight: 700 }}>Managers</span>
@@ -125,8 +130,6 @@ export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub
             <Seg label="Squad size" options={game.mode === 'quick' ? [11, 14, 16] : [14, 16, 18]} value={game.squad_size} onChange={(v) => save({ squad_size: v })} disabled={!isHost} />
             <span style={{ fontWeight: 700 }}>Pick timer</span>
             <Seg label="Pick timer" options={game.mode === 'quick' ? [15, 30, 45] : [30, 45, 60]} value={game.pick_seconds} onChange={(v) => save({ pick_seconds: v })} fmt={(v) => `${v}s`} disabled={!isHost} />
-            <span style={{ fontWeight: 700 }}>Draft</span>
-            <Seg label="Draft" options={['Snake']} value="Snake" onChange={() => {}} />
             <span style={{ fontWeight: 700 }}>Lobby</span>
             <Seg label="Lobby" options={['Public', 'Private']} value={game.is_public ? 'Public' : 'Private'} disabled={!isHost}
               onChange={(v) => call('set_lobby_public', { p_game_id: game.id, p_public: v === 'Public', p_region: game.region ?? regionGuess() })} />
@@ -167,15 +170,22 @@ export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub
         )}
       </div>
 
-      <section className="panel dark row" style={{ justifyContent: 'space-between', padding: '16px 18px', gap: 16 }}>
+      <section className="panel dark row lobby-go" style={{ justifyContent: 'space-between', padding: '16px 18px', gap: 16 }}>
         <span className="row" style={{ gap: 24 }}>
-          {([['Managers', `${clubs.length}`], ['Picks', `${n * game.squad_size}`], ['Matchdays', `${matchdays(game.mode, n, game.legs ?? 2, game.knockout ?? 'semis')}`]] as const).map(([k, v]) => (
+          {([['Managers', `${clubs.length}/${game.max_players}`], ['Picks', `${n * game.squad_size}`], ['Matchdays', `${matchdays(game.mode, n, game.legs ?? 2, game.knockout ?? 'semis')}`]] as const).map(([k, v]) => (
             <span key={k} className="row" style={{ gap: 8 }}><span className="lbl" style={{ color: 'var(--muted)' }}>{k}</span><span className="px" style={{ fontSize: 18 }}>{v}</span></span>
           ))}
         </span>
-        {isHost ? (
-          <button className="btn primary large" disabled={!ready || starting} onClick={start} style={{ minWidth: 220 }}>
-            <Icon name="play" /> {!ready ? `Need ${game.min_players - clubs.length} more` : fill && clubs.length < game.max_players ? 'Start with bots' : 'Start draft'}
+        {isHost && !ready ? (
+          // never a dead button: the two ways to fill the seats are the next step
+          <span className="row" style={{ gap: 14 }}>
+            <span style={{ fontWeight: 700 }}>{game.min_players - clubs.length} more to start</span>
+            <button className="btn large" onClick={() => (game.mode === 'quick' ? call('add_bot', { p_game_id: game.id }) : rules({ p_fill_bots: true }))}><Icon name="bot" size={16} /> Fill with bots</button>
+            <button className="btn primary large" onClick={onInvite}><Icon name="share" size={16} /> Invite friends</button>
+          </span>
+        ) : isHost ? (
+          <button className="btn primary large" disabled={starting} onClick={start} style={{ minWidth: 220 }}>
+            <Icon name="play" /> {fill && clubs.length < game.max_players ? 'Start with bots' : 'Start draft'}
           </button>
         ) : (
           <span className="row" style={{ gap: 8, fontWeight: 700 }}><Icon name="clock" /> Waiting for the host to start</span>

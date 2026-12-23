@@ -47,8 +47,7 @@ export function LobbyRail({ game, clubs, managers, userId, call, onInvite }: {
 }) {
   const isHost = game.host_id === userId;
   const sorted = [...clubs].sort((a, b) => Number(b.owner_id === game.host_id) - Number(a.owner_id === game.host_id) || Number(a.is_bot) - Number(b.is_bot));
-  const seats = Math.max(0, Math.max(game.min_players, Math.min(game.max_players, clubs.length + 1)) - clubs.length);
-  const full = clubs.length >= game.max_players;
+  const seats = Math.max(0, game.max_players - clubs.length);
   return (
     <aside className="rail" aria-label="Managers">
       <Head title="Managers" right={`${clubs.length}/${game.max_players}`} />
@@ -63,15 +62,13 @@ export function LobbyRail({ game, clubs, managers, userId, call, onInvite }: {
         </div>
       ))}
       {Array.from({ length: seats }, (_, i) => (
-        <div key={i} className="rail-row" style={{ color: 'var(--ink-2)' }}>
-          <span className="rail-open"><Icon name="user" size={14} /></span>
-          <span className="lbl" style={{ flex: 1 }}>Open seat</span>
-          {isHost && i === 0 && !full && <button className="btn small" onClick={() => call('add_bot', { p_game_id: game.id })}><Icon name="bot" size={12} /> Add bot</button>}
+        <div key={i} className="rail-row">
+          <button className="rail-seat" onClick={onInvite}>
+            <span className="rail-open"><Icon name="plus" size={14} /></span> Invite
+          </button>
+          {isHost && <button className="btn small" onClick={() => call('add_bot', { p_game_id: game.id })}><Icon name="bot" size={12} /> Add bot</button>}
         </div>
       ))}
-      <div style={{ padding: 16 }}>
-        <button className="btn full" onClick={onInvite}><Icon name="share" size={14} /> Invite friends</button>
-      </div>
     </aside>
   );
 }

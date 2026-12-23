@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
@@ -34,6 +34,22 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
 }) {
   const [menu, setMenu] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const menuRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !menuRef.current?.contains(e.target as Node)) setMenu(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [menu]);
+  async function copyCode() {
+    try { await navigator.clipboard.writeText(game.lobby_code); } catch { return onInvite(); }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  }
   useEffect(() => {
     if (!confirming) return;
     const t = setTimeout(() => setConfirming(false), 4000);
@@ -53,13 +69,14 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
         <span className="tag line" style={{ color: 'var(--ground)', borderColor: 'var(--ink-2)' }}>{MODE_LABEL[game.mode]}</span>
       </span>
       {setup ? (
-        <nav className="steps" aria-label="Setup">
+        <ol className="steps" aria-label="Setup">
           {STEPS.map((s, i) => (
-            <button key={s} type="button" aria-current={i === step ? 'step' : undefined} data-done={i < step} tabIndex={-1}>
-              <span className="n">{i + 1}</span>{s}
-            </button>
+            <li key={s} aria-current={i === step ? 'step' : undefined} data-done={i < step}>
+              {i > 0 && <Icon name="arrow" size={12} color="var(--ink-2)" />}
+              <span className="n">{i < step ? <Icon name="check" size={10} /> : i + 1}</span>{s}
+            </li>
           ))}
-        </nav>
+        </ol>
       ) : (
         <nav aria-label="Season" style={{ margin: '0 auto' }}>
           {tabs.map(([key, label, icon]) => (
@@ -69,13 +86,15 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
           ))}
         </nav>
       )}
-      <span className="row" style={{ gap: 8, padding: '10px 0', flexWrap: 'nowrap' }}>
-        {setup ? (
+      <span ref={menuRef} className="row" style={{ gap: 8, padding: '10px 0', flexWrap: 'nowrap' }}>
+        {game.status === 'lobby' ? (
           <>
-            <span className="bar-chip"><span className="lbl" style={{ color: 'var(--muted)' }}>Code</span><span className="code" style={{ fontSize: 17 }}>{game.lobby_code}</span></span>
+            <button className="bar-chip" onClick={copyCode} aria-label={`Copy code ${game.lobby_code}`}>
+              <span className="lbl" style={{ color: 'var(--muted)' }}>{copied ? 'Copied' : 'Code'}</span><span className="code" style={{ fontSize: 17 }}>{game.lobby_code}</span><Icon name={copied ? 'check' : 'copy'} size={12} />
+            </button>
             <button className="btn small" onClick={onInvite}><Icon name="share" size={12} /> Invite</button>
           </>
-        ) : game.mode === 'quick' ? null : (
+        ) : setup || game.mode === 'quick' ? null : (
           <span className="bar-chip" style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
             <span className="row" style={{ gap: 8, height: '100%', padding: '0 12px', background: game.status === 'finished' ? 'transparent' : 'var(--pitch)', flexWrap: 'nowrap' }}>
               <span className="lbl" style={{ color: 'var(--on-red)' }}>Season</span>
@@ -87,12 +106,10 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
           </span>
         )}
         <button className="icon-btn" aria-label="Game menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="list" size={14} /></button>
-      </span>
       {menu && (
-        <div className="room-menu" onMouseLeave={() => setMenu(false)}>
+        <div className="room-menu">
           <Link href="/games"><Icon name="home" size={12} /> My games</Link>
-          {onClub && <button onClick={() => { setMenu(false); onClub(); }}><Icon name="shirt" size={12} /> Your club</button>}
-          <button onClick={() => { setMenu(false); onInvite(); }}><Icon name="share" size={12} /> Invite friends</button>
+          {onClub && <button onClick={() => { setMenu(false); onClub(); }}><Icon name="shirt" size={12} /> Edit club</button>}
           {onLeave && (
             <button style={{ color: 'var(--red)' }} onClick={() => (confirming ? onLeave() : setConfirming(true))}>
               <Icon name="out" size={12} /> {confirming ? 'Sure? Leave' : game.status === 'lobby' ? 'Leave lobby' : 'Leave game'}
@@ -100,6 +117,7 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
           )}
         </div>
       )}
+      </span>
     </header>
   );
 }
@@ -109,6 +127,9 @@ export interface DemoRoom {
   game: Game; clubs: Club[]; picks: Pick[]; fixtures: Fixture[]; pool: Footballer[]; managers: Map<string, Manager>;
   matches: MatchLines[]; lives: LiveLite[]; squad: SquadPlayer[]; tab?: Tab; viewClub?: string; draftView?: 'board' | 'players'; sheet?: 'invite' | 'club';
 }
+
+// Kick-offs that already pulled you into the match, so the way back out works.
+const takenTo = new Set<string>();
 
 export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: string; demo?: DemoRoom }) {
   const supabase = useMemo(() => createClient(), []);
@@ -235,9 +256,9 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     if (!myClubId || isDemo) return;
     const kick = lives.find((l) => l.phase === 'first_half' && Date.now() - Date.parse(l.phase_at) < 30_000
       && fixtures.some((f) => f.id === l.fixture_id && (f.home_club_id === myClubId || f.away_club_id === myClubId)));
-    if (!kick) return;
+    if (!kick || takenTo.has(kick.fixture_id)) return;
     // The Kick-off tab shows a short GO first; the match page then waits for a manager to press play.
-    const t = setTimeout(() => router.push(`/games/${gameId}/match/${kick.fixture_id}`), Math.max(0, Date.parse(kick.phase_at) + 1000 - Date.now()));
+    const t = setTimeout(() => { takenTo.add(kick.fixture_id); router.push(`/games/${gameId}/match/${kick.fixture_id}`); }, Math.max(0, Date.parse(kick.phase_at) + 1000 - Date.now()));
     return () => clearTimeout(t);
   }, [lives, fixtures, myClubId, gameId, router, isDemo]);
 
@@ -247,7 +268,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     const res = await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ready' }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) return setErr(body.error ?? 'Could not kick off');
-    if (!stay) router.push(`/games/${gameId}/match/${fixtureId}`);
+    if (!stay) { takenTo.add(fixtureId); router.push(`/games/${gameId}/match/${fixtureId}`); }
   }
 
   useEffect(() => {
@@ -320,7 +341,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
           ? <MatchRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />
           : <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />)}
         <div className="room-main">
-          {game.status === 'lobby' && <Lobby game={game} clubs={clubs} managers={managers} userId={userId} call={call} onEditClub={() => setSheet('club')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
+          {game.status === 'lobby' && <Lobby game={game} clubs={clubs} managers={managers} userId={userId} call={call} onEditClub={() => setSheet('club')} onInvite={() => setSheet('invite')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
           {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} startView={demo?.draftView} />}
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
           {!setup && current === 'squad' && (

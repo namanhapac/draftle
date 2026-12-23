@@ -4,7 +4,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useRequireManager, useRequireUser } from '@/lib/hooks/useUser';
 import { clubArgs, saveClubIdentity, useClubDraft, useSavedClubs } from '@/components/ClubEditor';
-import { CloseLink, TopBar } from '@/components/shell';
+import { CodeBox, tidyCode } from '@/components/CodeBox';
+import { TO_GAMES, TopBar } from '@/components/shell';
 import { Loader, Crest, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook } from '@/lib/kit';
@@ -16,20 +17,13 @@ interface Preview {
 }
 const MODE_NAME: Record<string, string> = { league: 'League', tournament: 'Tournament', quick: 'Quick game' };
 
-// Accepts "drft-7k2q", "DRFT 7K2Q", "7k2q" or a pasted invite link; keeps the 3-4 code characters.
-function tidy(text: string) {
-  const up = text.toUpperCase();
-  const m = up.match(/DRFT[\s-]*([A-Z0-9]{3,4})/);
-  return (m ? m[1] : up.replace(/^\s*DRFT[\s-]*/, '')).replace(/[^A-HJ-NP-Z2-9]/g, '').slice(0, 4);
-}
-
 // Join game: type or paste the code, see the game, then make your club.
 function JoinForm() {
   const params = useSearchParams();
   const userId = useRequireUser();
   useRequireManager(userId);
   const router = useRouter();
-  const [code, setCode] = useState(() => tidy(params.get('code') ?? ''));
+  const [code, setCode] = useState(() => tidyCode(params.get('code') ?? ''));
   const [preview, setPreview] = useState<Preview | null>(null);
   const [checked, setChecked] = useState<string | null>(null); // the code the preview belongs to
   const saved = useSavedClubs(userId);
@@ -59,6 +53,10 @@ function JoinForm() {
     return () => { live = false; clearTimeout(timer); };
   }, [userId, clean, valid]);
 
+  // no code in the link: the Join tab has the code field and the open lobbies
+  const noCode = !params.get('code');
+  useEffect(() => { if (noCode) router.replace('/games/new'); }, [noCode, router]);
+
   async function join() {
     if (!club) return;
     setErr(null);
@@ -74,7 +72,7 @@ function JoinForm() {
   }
 
 
-  if (!userId) return <><TopBar right={<CloseLink />} /><Loader /></>;
+  if (!userId || noCode) return <><TopBar back={TO_GAMES} /><Loader /></>;
 
   const shown = looking ? null : preview;
   const ready = shown && !shown.pending ? shown : null;
@@ -83,26 +81,13 @@ function JoinForm() {
 
   return (
     <>
-      <TopBar right={<CloseLink />} />
+      <TopBar back={TO_GAMES} />
       <main className="page" style={{ maxWidth: 980, paddingTop: 48 }}>
         <h1 className="title" style={{ marginBottom: 24 }}>Join game</h1>
         <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 32 }}>
           <div className="stack" style={{ gap: 16 }}>
-            <label htmlFor="code" className="lbl">Lobby code</label>
-            <label className="code-box" style={{ minHeight: 76, boxShadow: '4px 4px 0 var(--ink)', borderWidth: 3 }}>
-              <span className="code-pre code" style={{ fontSize: 30 }}>DRFT-</span>
-              <input
-                id="code"
-                className="code"
-                value={code}
-                onChange={(e) => setCode(tidy(e.target.value))}
-                placeholder="7K2Q"
-                autoComplete="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                style={{ fontSize: 40 }}
-              />
-            </label>
+            <span className="lbl">Lobby code</span>
+            <CodeBox big value={code} onChange={setCode} />
             <span className="muted" style={{ fontSize: 13 }}>Just the 4 characters after DRFT-. Codes never use 0, O, 1 or I.</span>
             {looking && <span className="row" style={{ color: 'var(--ink-2)', fontWeight: 700 }}><Icon name="clock" size={14} /> Looking for the game…</span>}
             {valid && shown && !shown.pending && <span className="row" style={{ color: 'var(--pitch)', fontWeight: 700 }}><Icon name="check" size={14} /> Game found</span>}
