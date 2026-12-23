@@ -6,7 +6,9 @@ import { useRequireUser } from '@/lib/hooks/useUser';
 import { asLook, type Look } from '@/lib/kit';
 import { HomeView } from './HomeView';
 import { Loader } from '@/components/ui';
-import { buildHome, type HClub, type HFixture, type HGame, type HMatch, type HomeModel, type HProfile } from './home-model';
+import { stopCounting } from '@/lib/first/steps';
+import { opened } from './opened';
+import { buildHome, type HClub, type HDare, type HFixture, type HGame, type HMatch, type HomeModel, type HProfile } from './home-model';
 
 const CLUB = 'id, game_id, name, short_code, owner_id, is_bot, manager_name, manager_look, draft_position, primary_color, secondary_color, club_look, formation, mentality, tactics, created_at';
 const GAME = 'id, name, mode, status, lobby_code, max_players, squad_size, pick_no, pick_deadline, created_at, started_at';
@@ -23,15 +25,17 @@ export default function Home() {
   useEffect(() => {
     if (!userId) return;
     const sb = createClient();
+    stopCounting();
     (async () => {
       const { data: prof } = await sb.from('profiles').select('display_name, manager_look, philosophy, is_staff').eq('id', userId).maybeSingle();
       const look = asLook(prof?.manager_look);
       if (!look) return router.replace('/manager?next=/games');
       setMe({ name: prof?.display_name ?? 'Manager', look, philosophy: prof?.philosophy ?? null, staff: !!prof?.is_staff });
 
-      const { data: mine } = await sb.from('clubs').select(CLUB).eq('owner_id', userId);
+      const [{ data: mine }, { data: played }] = await Promise.all([sb.from('clubs').select(CLUB).eq('owner_id', userId), sb.rpc('my_dares')]);
+      const dares = ((played ?? []) as HDare[]).filter((d) => !opened.has(d.code));
       const ids = [...new Set((mine ?? []).map((c) => c.game_id))];
-      if (!ids.length) return setModel(buildHome(userId, [], [], [], [], [], []));
+      if (!ids.length) return setModel(buildHome(userId, [], [], [], [], [], [], dares));
       const [g, c, f, m] = await Promise.all([
         sb.from('games').select(GAME).in('id', ids),
         sb.from('clubs').select(CLUB).in('game_id', ids),
@@ -40,7 +44,7 @@ export default function Home() {
       ]);
       const owners = [...new Set((c.data ?? []).map((x) => x.owner_id).filter(Boolean))] as string[];
       const { data: profs } = await sb.from('profiles').select('id, display_name, manager_look').in('id', owners);
-      setModel(buildHome(userId, (mine ?? []) as HClub[], (g.data ?? []) as HGame[], (c.data ?? []) as HClub[], (f.data ?? []) as HFixture[], (m.data ?? []) as HMatch[], (profs ?? []) as HProfile[]));
+      setModel(buildHome(userId, (mine ?? []) as HClub[], (g.data ?? []) as HGame[], (c.data ?? []) as HClub[], (f.data ?? []) as HFixture[], (m.data ?? []) as HMatch[], (profs ?? []) as HProfile[], dares));
     })();
   }, [userId, router]);
 
