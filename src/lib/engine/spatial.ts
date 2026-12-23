@@ -342,6 +342,26 @@ export const SPATIAL = {
     reach: [1.5, 0.5] as [number, number],
     /** A marker reads his man's movement this far ahead (s): standing, and running in behind. */
     markLead: [0.3, 0.9] as [number, number],
+    /** Keeping the ball or giving it up (spatial-0.16). */
+    ball: {
+      /** What still having the ball afterwards is worth on top of what the spot is worth, by tempo. */
+      keep: { slow: 0.012, normal: 0, fast: -0.004 } as Record<string, number>,
+      /** The same, per point of appetite for risk under balanced (a defensive side: 0.2). */
+      keepRisk: 0.015,
+      /** What each metre upfield is worth to a side that sits back, per point of risk under balanced. */
+      direct: 0.0008,
+      /** Closing down a carrier outside the pressing zone, by pressing. */
+      pressOut: { low: 0.4, mid: 0.6, high: 1 } as Record<string, number>,
+      /** A side that sits back clears it from this much further up (m), and with a man this much further off (m), per point of risk under balanced. */
+      clear: [40, 15] as [number, number],
+      /** Appetite for risk and runs of a side that sits back, in the first seconds after winning the ball, and how long (s) those last. */
+      breakOut: 1.3,
+      breakFor: 8,
+      /** How far up (m) a side that sits back still wants it away. */
+      sitTo: 60,
+      /** Focus without the ball (tackling, marking, reading the game): a side that gives the ball up gets this back for it. */
+      focus: { defensive: { defend: 1.12 }, balanced: { defend: 1 }, attacking: { defend: 0.95 } } as Record<Mentality, { defend: number }>,
+    },
   },
   restartDelay: { kickoff: 4, goal: 45, throw: [10, 20], goalkick: [18, 30], corner: [22, 34], freekick: [16, 32], penalty: [35, 50] } as Record<string, number | [number, number]>,
 };
@@ -559,6 +579,8 @@ export class SpatialMatch {
   private readonly pb: boolean;
   /** Every player decides off the ball too (spatial-0.15 and later). */
   private readonly br: boolean;
+  /** spatial-0.16: tactics decide how much a side wants the ball. */
+  private readonly b3: boolean;
   readonly events: MatchEvent[] = [];
   readonly score: [number, number] = [0, 0];
   readonly states = new Map<string, PlayerMatchState>();
@@ -628,6 +650,7 @@ export class SpatialMatch {
     this.v2 = this.opts.tactics !== 1;
     this.pb = this.opts.ball !== 1;
     this.br = this.pb && this.opts.brain !== 1;
+    this.b3 = this.br && this.opts.brain !== 2;
     this.rng = new Rng(opts.seed);
     this.stoppage = [this.rng.int(1, 4), this.rng.int(2, 6)];
     // separate stream so the day factor doesn't shift every later draw
@@ -839,7 +862,7 @@ export class SpatialMatch {
     // Mentality is also focus: a side set up to defend is switched on without
     // the ball (marking, tackling, reading the play); one set up to attack is
     // a little looser at the back.
-    const focus = this.v2 && this.poss !== o.st.team && DEF_FOCUS.has(attr) ? SPATIAL.mentality[this.tactics[o.st.team].mentality].defend : 1;
+    const focus = this.v2 && this.poss !== o.st.team && DEF_FOCUS.has(attr) ? (this.b3 ? SPATIAL.brain.ball.focus : SPATIAL.mentality)[this.tactics[o.st.team].mentality].defend : 1;
     return this.squash(raw(p, attr)) * fit * form * energy * conf * focus * this.splitMod(p) * this.teamFactor(o.st.team) * this.philMod(o.st.team, groupOf(attr));
   }
 
@@ -1377,7 +1400,7 @@ export class SpatialMatch {
     if (prev !== b.team) {
       this.beatMan = false;
       this.lastPass = null;
-      if (!opts.held) this.breakUntil[b.team] = this.t + 5;
+      if (!opts.held) this.breakUntil[b.team] = this.t + (this.b3 ? SPATIAL.brain.ball.breakFor : 5);
       this.lostAt[prev] = this.t;
       if (this.v2) this.caughtUpfield(prev, b);
     }
@@ -1533,7 +1556,7 @@ export class SpatialMatch {
     // What the ball is worth at a spot: under the decision model, what it really leads to (brain.worth).
     const val = this.br ? worth : value;
     const press = this.minDist(d, c.x, c.y);
-    const opts: { U: number; go: () => void; k?: string; dir?: number }[] = [];
+    const opts: { U: number; go: () => void; k?: string; dir?: number; keep?: number }[] = [];
     // Losing the ball costs more when few of us are behind it to stop a counter.
     let behind = 0;
     for (const m of this.teamBodies(t)) if (!this.isGk(m) && fx(t, m.x) < cx - 4) behind++;
@@ -1572,6 +1595,8 @@ export class SpatialMatch {
     const lossHere = lossAt(cx, cy);
     const offLine = this.offsideLine(t);
     const cdm = this.dm(c);
+    // Sitting back: how much he wants it away from his own goal rather than kept, which fades as the ball gets upfield.
+    const sit = this.b3 ? Math.max(0, 1 - ment.risk) * clamp((SPATIAL.brain.ball.sitTo - cx) / 20, 0, 1) : 0;
 
     // 1. Shoot
     const xgNow = cx > 66 && !this.isGk(c) ? this.shotXg(c, false) : 0;
@@ -1620,16 +1645,16 @@ export class SpatialMatch {
       const open = this.br && SPATIAL.brain.seeMarkers && kind !== 'cross' && vx > 60 ? this.openAt(t, fx(t, vx), plan.y) : 1;
       let U = plan.p * (val(vx, ty, kind === 'cross', open) * (kind === 'cross' ? 1 : numbers(tx, plan.dur + 0.5)) - recvRisk * lossAt(tx, ty)) - (1 - plan.p) * lossAt((cx + tx) / 2, (cy + ty) / 2);
       // Tempo: slow = favour safe, fast = favour forward.
-      if (tac.tempo === 'slow') U += 0.004 * (plan.p - 0.8);
+      if (tac.tempo === 'slow' && !this.b3) U += 0.004 * (plan.p - 0.8);
       if (tac.tempo === 'fast') U += 0.00008 * (tx - cx);
-      U += 0.00012 * (ment.risk - 1) * (tx - cx);
+      U += (sit ? SPATIAL.brain.ball.direct * sit : this.b3 && ment.risk < 1 ? 0 : 0.00012 * (ment.risk - 1)) * (tx - cx);
       // On the break, go forward quickly before the other side gets back.
       if (this.t < this.breakUntil[t]) U += 0.00008 * (ment.counter - 0.85) * 2 * (tx - cx);
       if (kind === 'cross' && tac.width === 'wide') U *= 1.1;
       if (kind === 'through' || kind === 'long') U = lean(U, cdm.through);
       else if (kind === 'cross') U = lean(U, cdm.cross * (0.85 + 0.15 * this.dm(m).box));
       else if (dist0 < 16) U = lean(U, cdm.safe);
-      opts.push({ U, go: () => this.executePass(c, m, kind, plan, overTop), k: (overTop ? 'over' : kind) + ':' + plan.p.toFixed(2) + '@' + Math.round(tx), dir: Math.atan2(plan.y - c.y, plan.x - c.x) });
+      opts.push({ U, go: () => this.executePass(c, m, kind, plan, overTop), k: (overTop ? 'over' : kind) + ':' + plan.p.toFixed(2) + '@' + Math.round(tx), dir: Math.atan2(plan.y - c.y, plan.x - c.x), keep: plan.p * (1 - recvRisk) });
       }
     }
 
@@ -1664,19 +1689,19 @@ export class SpatialMatch {
           const space = (px > W - 32 ? 0.7 : 1) * Math.min(this.minDist(d, ax, ay), this.minDist(d, (ax + c.x) / 2, (ay + c.y) / 2) + 1);
           const pLose = clamp(0.04 + 0.35 * Math.exp(-space / 3), 0.04, 0.4);
           const U = (1 - pLose) * val(px, py, false, px > 60 ? this.openAt(t, ax, ay) : 1) * numbers(px, len / 6) - pLose * lossHere;
-          opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay, this.br ? carryPace(px) : undefined), k: 'carry', dir: Math.atan2(ay - c.y, ax - c.x) });
+          opts.push({ U: lean(U, cdm.carry), go: () => this.startCarry(c, ax, ay, this.br ? carryPace(px) : undefined), k: 'carry', dir: Math.atan2(ay - c.y, ax - c.x), keep: 1 - pLose });
           // A clear run ahead of him: he can keep going for as long as nobody comes across.
           if (runLen > len + 3 && da === 0) {
             const qx = clamp(cx + Math.cos(a) * runLen, 2, W - 1.5);
             const qy = clamp(cy + Math.sin(a) * runLen, 1.5, H - 1.5);
             const Uq = (1 - pLose) * val(qx, qy, false, qx > 60 ? this.openAt(t, fx(t, qx), fy(t, qy)) : 1) * numbers(qx, runLen / 6) - pLose * lossHere;
-            opts.push({ U: lean(Uq, cdm.carry), go: () => this.startCarry(c, fx(t, qx), fy(t, qy), carryPace(qx), runLen / 6), k: 'run', dir: Math.atan2(fy(t, qy) - c.y, fx(t, qx) - c.x) });
+            opts.push({ U: lean(Uq, cdm.carry), go: () => this.startCarry(c, fx(t, qx), fy(t, qy), carryPace(qx), runLen / 6), k: 'run', dir: Math.atan2(fy(t, qy) - c.y, fx(t, qx) - c.x), keep: 1 - pLose });
           }
         } else {
           const o = blocker;
           const { pBeat, pFoul } = this.takeOnOdds(o, c);
           const U = pBeat * val(px, py, false, px > 60 ? this.openAt(t, ax, ay, o) : 1) * numbers(px, len / 5) + pFoul * val(cx, cy) * 1.15 - (1 - pBeat - pFoul) * lossHere * 1.2;
-          opts.push({ U: lean(U, cdm.carry), go: () => this.takeOn(c, o, ax, ay), k: 'takeon:' + pBeat.toFixed(2), dir: Math.atan2(ay - c.y, ax - c.x) });
+          opts.push({ U: lean(U, cdm.carry), go: () => this.takeOn(c, o, ax, ay), k: 'takeon:' + pBeat.toFixed(2), dir: Math.atan2(ay - c.y, ax - c.x), keep: pBeat + pFoul });
         }
       }
     }
@@ -1685,23 +1710,30 @@ export class SpatialMatch {
     if (this.br && !this.isGk(c)) {
       const pLose = clamp(0.04 + SPATIAL.brain.hold.lose * Math.exp(-press / 3), 0.04, 0.4);
       const U = (1 - pLose) * val(cx, cy, false, cx > 60 ? this.openAt(t, c.x, c.y) : 1) - pLose * lossHere;
-      opts.push({ U, go: () => { this.carry = null; this.decideAt = this.t + SPATIAL.brain.hold.time; }, k: 'hold' });
+      opts.push({ U, go: () => { this.carry = null; this.decideAt = this.t + SPATIAL.brain.hold.time; }, k: 'hold', keep: 1 - pLose });
     }
 
     // 4. Clear / long ball out of trouble
     // A side set up to defend (low appetite for risk) gets it away sooner,
     // under less pressure, instead of trying to play out from the back.
     const safety = this.v2 && !this.br ? Math.max(0, 1 - ment.risk) : 0;
-    if (cx < 28 + 40 * safety && press < 5 + 15 * safety) {
+    const early = SPATIAL.brain.ball.clear;
+    if (cx < 28 + 40 * safety + early[0] * sit && press < 5 + 15 * safety + early[1] * sit) {
       // A clearance lands around halfway as a 50-50: worth it only when keeping
       // the ball here is riskier than giving it up up there.
-      const U = 0.45 * val(50, H / 2) - 0.55 * (this.br ? lossAt(50, H / 2) : val(W - 50, H / 2) + SPATIAL.turnoverCost * 0.5) + SPATIAL.safetyFirst * safety;
-      opts.push({ U, go: () => this.clearance(c, c.x, c.y) });
+      const U = 0.45 * val(50, H / 2) - 0.55 * (this.br ? lossAt(50, H / 2) : val(W - 50, H / 2) + SPATIAL.turnoverCost * 0.5) + SPATIAL.safetyFirst * safety + (sit ? SPATIAL.brain.ball.direct * sit * (50 - cx) : 0);
+      opts.push({ U, go: () => this.clearance(c, c.x, c.y), k: 'clear', keep: 0.45 });
     }
 
     if (!opts.length) {
       this.decideAt = this.t + 0.5;
       return;
+    }
+    // Having it still is worth something in itself to a side that wants the ball, and less to one that plays without it.
+    if (this.b3) {
+      const K = SPATIAL.brain.ball;
+      const keep = K.keep[tac.tempo] - K.keepRisk * sit;
+      if (keep) for (const o of opts) o.U += keep * (o.keep ?? 0);
     }
     // Playing it behind him means turning first, with whoever is near closing in on him.
     if (this.br) for (const o of opts) {
@@ -3137,7 +3169,7 @@ export class SpatialMatch {
         ux /= n;
         uy /= n;
       }
-      jobs.push({ key: 'p', x: absX(ox + ux * 1.6), y: absY(oy + uy * 1.6), v: cThreat * (inZone ? B.press[tac.pressing] : B.pressOut), urgent: true });
+      jobs.push({ key: 'p', x: absX(ox + ux * 1.6), y: absY(oy + uy * 1.6), v: cThreat * (inZone ? B.press[tac.pressing] : this.b3 ? B.ball.pressOut[tac.pressing] : B.pressOut), urgent: true });
       // A second man: trap him against the line, or swarm him near our goal.
       const trap = Math.abs(oy - H / 2) > 22 || bx < 30 || tac.pressing === 'high';
       if (trap && inZone) jobs.push({ key: 'p2', x: absX(ox - 2), y: absY(oy + (oy > H / 2 ? -2.5 : 2.5)), v: cThreat * (ownThird ? B.press2Own : B.press2[tac.pressing]), urgent: true });
@@ -3328,7 +3360,9 @@ export class SpatialMatch {
   private brainAttack(t: 0 | 1, c: Body | null, ref: { x: number; y: number }) {
     const B = SPATIAL.brain;
     const tac = this.tactics[t];
-    const ment = this.ment(t);
+    let ment = this.ment(t);
+    // A side that sits back does so to break: for a few seconds after winning it, it goes with as many as anyone.
+    if (this.b3 && B.ball.breakOut && ment.risk < 1 && this.t < this.breakUntil[t]) ment = { ...ment, risk: B.ball.breakOut, runs: B.ball.breakOut };
     const d: 0 | 1 = t === 0 ? 1 : 0;
     const off = this.offsideLine(t);
     const rx = fx(t, ref.x);
