@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { FRAME_HEAD, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
-import { clock, describe } from '@/lib/engine/commentary';
+import { clock, describe, worthTelling } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { flightAt, flightPos, hasTrail } from '@/lib/engine/flight';
 import { buildPacing, goalReplays, HALFTIME_HOLD, MATCH_MINUTES, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
@@ -320,8 +320,9 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     const out: Line[] = [];
     // Fouls that lead to a set piece worth showing get a line even in midfield.
     const shownFouls = new Set(setPieceMoments(m.events, m.setPieces).map((sm) => sm.foul).filter(Boolean));
+    const told = worthTelling(m.events);
     for (const e of m.events) {
-      if (e.importance < 1 && !KEY.includes(e.kind) && !shownFouls.has(e)) continue;
+      if (!told.has(e) && !shownFouls.has(e)) continue;
       const raw = describe(m, e, rng);
       if (!raw) continue;
       const [lead, tail] = raw.split('|||');
@@ -462,7 +463,8 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
   const big = (playing || (!!live && !live.halftime && !live.paused && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 4;
   const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
-  const keyMoments = events.filter((e) => ['goal', 'yellow', 'red', 'sub', 'injury'].includes(e.kind) && seen(e)).reverse();
+  // a second yellow comes with its red: list the sending-off once
+  const keyMoments = events.filter((e) => ['goal', 'yellow', 'red', 'sub', 'injury'].includes(e.kind) && !(e.kind === 'yellow' && e.importance >= 3) && seen(e)).reverse();
   const moment = started && !done ? moments.find((sm) => vt >= sm.from && vt <= sm.to) ?? null : null;
   const shown = done && row.home_pens != null;
 

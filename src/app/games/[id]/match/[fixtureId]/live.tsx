@@ -398,7 +398,7 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, err, bus
         <div className="pad stack" style={{ gap: 16 }}>
           {withTalk && <TeamTalk m={m} side={side!} team={team} value={talk} onChange={setTalk} look={look} ready={readyBtn} />}
           <div className="row" style={{ justifyContent: 'space-between' }}>
-            <span className="muted" style={{ fontSize: 14 }}>{full ? 'Drag a sub onto a player to bring him on. Change shape, roles and game plan for the second half.' : 'Down to ten: you can change the game plan, not the shape.'}</span>
+            <span className="muted" style={{ fontSize: 14 }}>{full ? 'Drag a sub onto a player to bring him on. Change shape, roles and game plan for the second half.' : 'Down to ten: you can only change the mentality.'}</span>
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {MAX_SUBS}</span>
           </div>
           {full ? (
@@ -470,7 +470,7 @@ export function TeamManagement({ m, state, clubs, mySide, onConfirm, onCancel, b
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="muted" style={{ fontSize: 14 }}>{full
               ? 'The match is held for everyone while you decide. Drag a sub onto a player to bring him on, or change shape, roles and game plan.'
-              : 'Down to ten: you can change the game plan and roles, not the shape.'}</span>
+              : 'Down to ten: you can only change the mentality.'}</span>
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {MAX_SUBS}</span>
           </div>
           {full ? (

@@ -585,7 +585,7 @@ button.bar-chip { background: none; color: inherit; font: inherit; cursor: point
 }
 
 /* Set lineup: game plan card, then pitch and squad side by side at the same size */
-.game-plan { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: stretch; }
+.game-plan { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: stretch; }
 .plan-shape { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border: 0; border-right: 2px solid var(--ink); background: var(--card); color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
 .plan-shape:hover:not(:disabled) { background: var(--ground-2); }
 .plan-shape:disabled { cursor: default; }
@@ -599,7 +599,8 @@ button.bar-chip { background: none; color: inherit; font: inherit; cursor: point
 .lineup-aside { position: relative; min-width: 0; }
 .lineup-squad { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .lineup-squad .lineup-list { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
-@media (max-width: 1200px) { .plan-tactics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* by the panel's own width: the match screen shows it in a narrow column, where four across cut off the last options */
+@container (max-width: 1190px) { .plan-tactics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) {
   .game-plan { grid-template-columns: minmax(0, 1fr) auto; }
   .plan-shape { border-right: 0; border-bottom: 2px solid var(--ink); }

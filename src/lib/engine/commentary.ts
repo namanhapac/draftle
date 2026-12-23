@@ -13,6 +13,32 @@ export function clock(e: MatchEvent): string {
   return e.extra ? `${e.minute}+${e.extra}'` : `${e.minute}'`;
 }
 
+/** Match seconds of quiet kept around a routine tackle, interception or dribble line. */
+const ROUTINE_GAP = 100;
+
+/**
+ * Which events get a commentary line. A match has over a hundred routine tackles,
+ * interceptions and dribbles; shown one by one they push each other (and the shots)
+ * off the screen before anyone can read them. A routine one is kept only to fill a
+ * quiet spell, or when it is the dribble that sets up a shot.
+ */
+export function worthTelling(events: MatchEvent[]): Set<MatchEvent> {
+  const routine = (e: MatchEvent) => e.importance < 2 && (e.kind === 'tackle' || e.kind === 'interception' || e.kind === 'dribble');
+  const main = events.filter((e) => !routine(e) && (e.importance >= 1 || e.kind === 'kickoff' || e.kind === 'halftime' || e.kind === 'fulltime'));
+  const out = new Set(main);
+  let last = -Infinity, next = 0;
+  for (const e of events) {
+    if (!routine(e) || e.importance < 1) continue;
+    const t = e.t ?? 0;
+    while (next < main.length && (main[next].t ?? 0) <= t) last = Math.max(last, main[next++].t ?? 0);
+    const after = main[next];
+    const wait = after ? (after.t ?? 0) - t : Infinity;
+    const setsUp = e.kind === 'dribble' && !!after?.shot && after.team === e.team && wait <= 8;
+    if (setsUp || (t - last >= ROUTINE_GAP && wait >= ROUTINE_GAP / 4)) { out.add(e); last = t; }
+  }
+  return out;
+}
+
 export function describe(m: Match, e: MatchEvent, rng: Rng): string | null {
   const n = (id: string | undefined) => (id ? m.byId.get(id)?.shortName ?? id : 'someone');
   const team = (t: 0 | 1) => m.teams[t].name;
@@ -70,6 +96,13 @@ export function describe(m: Match, e: MatchEvent, rng: Rng): string | null {
   return null;
 }
 
+/** A save that went out for a corner: the keeper didn't hold it. */
+function behindForCorner(m: Match, e: MatchEvent): boolean {
+  const end = e.tEnd ?? e.t;
+  if (end == null) return false;
+  return m.events.some((x) => x.kind === 'corner' && x.team === e.team && x.t != null && x.t >= end && x.t - end < 3);
+}
+
 function shotLine(m: Match, e: MatchEvent, n: (id?: string) => string, rng: Rng): string {
   const s = e.shot!;
   const shooter = n(e.players[0]);
@@ -96,6 +129,7 @@ function shotLine(m: Match, e: MatchEvent, n: (id?: string) => string, rng: Rng)
       end += ` ${m.teams[0].short} ${m.score0At(e)}-${m.score1At(e)} ${m.teams[1].short}`;
       break;
     case 'saved':
+      if (behindForCorner(m, e)) { end = rng.pick([`🧤 ${keeper} turns it behind for a corner.`, `🧤 ${keeper} gets a hand to it and pushes it behind!`]); break; }
       end = s.xg >= 0.25 ? rng.pick([`🧤 Brilliant save from ${keeper}!`, `🧤 ${keeper} gets down well and keeps it out!`]) : rng.pick([`🧤 Straight at ${keeper}, who gathers comfortably.`, `🧤 ${keeper} saves.`]);
       break;
     case 'blocked':
