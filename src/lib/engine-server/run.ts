@@ -7,7 +7,7 @@ import type { Match } from '../engine/engine.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 /** Bump when engine changes would change results for the same seed. */
-export const ENGINE_VERSION = 'spatial-0.16';
+export const ENGINE_VERSION = 'spatial-0.17';
 
 /**
  * The next engine, for staff to try in games marked test_engine (see engine-for.ts).
@@ -23,16 +23,17 @@ export const UNMARKED_LIVE_ENGINE = 'spatial-0.13';
  * Engine options that recreate a stored match: 0.11 lined up set pieces the old way; 0.11 and 0.12 had
  * no tactic trade-offs; up to 0.13 the ball's outcome was drawn at the kick (0.14 has a physical ball);
  * up to 0.14 players off the ball took formula positions (0.15: every player decides); up to 0.15
- * tactics barely changed how much of the ball a side had.
+ * tactics barely changed how much of the ball a side had, and up to 0.16 neither did the players' skill.
  * No version means the live one.
  */
-export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 | 3 } {
+export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 | 3 | 4 } {
   const version = v ?? ENGINE_VERSION;
   const old = version === 'spatial-0.11' || version === 'spatial-0.12';
   const drawnBall = old || version === 'spatial-0.13';
   const formulaShape = drawnBall || version === 'spatial-0.14';
   const before16 = formulaShape || version === 'spatial-0.15';
-  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : before16 ? 2 : 3 };
+  const before17 = before16 || version === 'spatial-0.16';
+  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : before16 ? 2 : before17 ? 3 : 4 };
 }
 
 /**
@@ -45,7 +46,7 @@ export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics:
  */
 export function replayable(version: string, formations: string[]): boolean {
   void formations;
-  return version === ENGINE_VERSION || version === 'spatial-0.15' || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
+  return version === ENGINE_VERSION || version === 'spatial-0.16' || version === 'spatial-0.15' || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
 }
 
 export function newSeed(): number {

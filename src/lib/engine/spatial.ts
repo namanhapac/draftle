@@ -362,12 +362,35 @@ export const SPATIAL = {
       /** Focus without the ball (tackling, marking, reading the game): a side that gives the ball up gets this back for it. */
       focus: { defensive: { defend: 1.12 }, balanced: { defend: 1 }, attacking: { defend: 0.95 } } as Record<Mentality, { defend: number }>,
     },
+    // 0.17: how much skill on the ball tells. All of it is measured from a good first-division player (`at`, on the
+    // scale attributes have in play), so matches between such sides play as before.
+    tech: {
+      at: 13.9,
+      /** Passing error shrinks (grows) by this share per point of passing above (below) that. */
+      strike: 0.15,
+      /** Being closed down spoils his pass and his touch less (more) by this share per point of composure. */
+      calm: 0.12,
+      /** What each point of first touch adds to bringing a ball under control, on top of what it did. */
+      touch: 0.1,
+      /** How far off (log odds) he can be about whether a pass will get there, and how that shrinks per point of decisions and vision. */
+      misread: 0.25,
+      read: 0.15,
+      /**
+       * A side that is better on the ball, and at winning it back, than the other trusts itself to keep it and waits
+       * for its moment. What still having it is worth to that side, per point the two are apart, and at most.
+       * (Making the weaker side hurry it forward instead cost it too many matches.)
+       */
+      trust: 0.015,
+      trustMax: 0.02,
+    },
   },
   restartDelay: { kickoff: 4, goal: 45, throw: [10, 20], goalkick: [18, 30], corner: [22, 34], freekick: [16, 32], penalty: [35, 50] } as Record<string, number | [number, number]>,
 };
 
 type Attr = AnyAttr;
 const DEF_FOCUS = new Set<string>(['tackling', 'marking', 'anticipation', 'defending']);
+/** What keeping the ball and winning it back come down to. */
+const BALL_SKILL: Attr[] = ['passing', 'firstTouch', 'decisions', 'composure', 'tackling', 'marking', 'anticipation', 'acceleration'];
 const raw = (p: Player, k: AnyAttr) => attrOf(p.attrs, k);
 
 export interface Body {
@@ -587,6 +610,8 @@ export class SpatialMatch {
   private readonly br: boolean;
   /** spatial-0.16: tactics decide how much a side wants the ball. */
   private readonly b3: boolean;
+  /** Skill on the ball tells (0.17): see SPATIAL.brain.tech. */
+  private readonly b4: boolean;
   readonly events: MatchEvent[] = [];
   readonly score: [number, number] = [0, 0];
   readonly states = new Map<string, PlayerMatchState>();
@@ -657,6 +682,7 @@ export class SpatialMatch {
     this.pb = this.opts.ball !== 1;
     this.br = this.pb && this.opts.brain !== 1;
     this.b3 = this.br && this.opts.brain !== 2;
+    this.b4 = this.b3 && this.opts.brain !== 3;
     this.rng = new Rng(opts.seed);
     this.stoppage = [this.rng.int(1, 4), this.rng.int(2, 6)];
     // separate stream so the day factor doesn't shift every later draw
@@ -1620,6 +1646,8 @@ export class SpatialMatch {
     }
 
     // 2. Passes (ground, through, long, cross)
+    const TT = SPATIAL.brain.tech;
+    const misread = this.b4 && TT.misread ? TT.misread * clamp(Math.exp((TT.at - (this.e(c, 'decisions') + this.e(c, 'vision')) / 2) * TT.read), 0.4, 2) : 0;
     const wideFinal = cx > 78 && Math.abs(cy - H / 2) > 13;
     for (const m of this.teamBodies(t)) {
       if (m === c) continue;
@@ -1643,6 +1671,8 @@ export class SpatialMatch {
       const kind = vk;
       const plan = this.planPass(c, m, kind, overTop);
       if (!plan) continue;
+      // He sees roughly whether it will get there, not exactly: a good reader of the game is seldom far out.
+      if (misread) plan.p = sig(Math.log(plan.p / (1 - plan.p)) + misread * this.rng.normal());
       const tx = fx(t, plan.x);
       const ty = fy(t, plan.y);
       // A ball into space behind the line is worth more than the spot itself:
@@ -1742,7 +1772,7 @@ export class SpatialMatch {
     // Having it still is worth something in itself to a side that wants the ball, and less to one that plays without it.
     if (this.b3) {
       const K = SPATIAL.brain.ball;
-      const keep = K.keep[tac.tempo] - K.keepRisk * sit;
+      const keep = K.keep[tac.tempo] - K.keepRisk * sit + (this.b4 ? clamp(this.edge(t) * TT.trust, 0, TT.trustMax) : 0);
       if (keep) for (const o of opts) o.U += keep * (o.keep ?? 0);
     }
     // Playing it behind him means turning first, with whoever is near closing in on him.
@@ -4028,10 +4058,48 @@ export class SpatialMatch {
     return f;
   }
 
+  /** How far a pass strays, by the passer's skill (0.65 for a good first-division player). */
+  private sloppy(skill: number): number {
+    if (!this.b4) return 1.35 - skill / 20;
+    const T = SPATIAL.brain.tech;
+    return (1.35 - T.at / 20) * clamp(Math.exp((T.at - skill) * T.strike), 0.4, 2);
+  }
+
+  /** How many attribute points a side is better than the other at keeping the ball and winning it back, looked at once a minute. */
+  private edgeAt = -1;
+  private edgeNow = 0;
+  private edge(t: 0 | 1): number {
+    const min = Math.floor(this.t / 60);
+    if (min !== this.edgeAt) {
+      this.edgeAt = min;
+      const level = (side: 0 | 1) => {
+        const out = this.teamBodies(side).filter((b) => !this.isGk(b));
+        let sum = 0;
+        for (const b of out) for (const a of BALL_SKILL) sum += this.squash(raw(b.player, a));
+        return sum / (Math.max(1, out.length) * BALL_SKILL.length);
+      };
+      this.edgeNow = level(0) - level(1);
+    }
+    return t === 0 ? this.edgeNow : -this.edgeNow;
+  }
+
+  /** How much being closed down bothers him: 1 for a good first-division player, less for a calmer one. */
+  private calm(b: Body): number {
+    if (!this.b4) return 1;
+    const T = SPATIAL.brain.tech;
+    return clamp(Math.exp((T.at - this.e(b, 'composure')) * T.calm), 0.4, 2);
+  }
+
+  /** What his first touch is worth, on the scale the ball's difficulty is measured on. */
+  private touchSkill(b: Body): number {
+    const f = this.e(b, 'firstTouch');
+    return (f / 20) * 2.2 + (this.b4 ? (f - SPATIAL.brain.tech.at) * SPATIAL.brain.tech.touch : 0);
+  }
+
   /** Angle error (radians) and speed error (share) of a strike by this player. */
   private strikeError(c: Body, skill: number, lofted: boolean, extra = 1): { yaw: number; pace: number } {
-    const p = this.pressure01(c);
-    const s = (1.35 - skill / 20) * (1 + 0.6 * p) * extra;
+    const p = this.pressure01(c) * this.calm(c);
+    const s = this.sloppy(skill) * (1 + 0.6 * p) * extra;
     return { yaw: this.rng.normal() * SPATIAL.ball.passYaw * s * (lofted ? 1.5 : 1), pace: this.rng.normal() * SPATIAL.ball.passPace * s * (lofted ? 1.3 : 1) };
   }
 
@@ -4110,8 +4178,8 @@ export class SpatialMatch {
     if (pt) {
       const dr = this.minDist(d, r.x, r.y);
       const press = clamp((3 - dr) / 3, 0, 1);
-      const D = (pt.z > 0.6 ? (0.8 * pt.v) / 12 + 0.5 : (0.85 * pt.v) / 16) + press * 0.4;
-      if (!(this.br && SPATIAL.brain.crossFirst && kind === 'cross')) p *= sig(3 * ((this.e(m, 'firstTouch') / 20) * 2.2 - D) + SPATIAL.ball.control);
+      const D = (pt.z > 0.6 ? (0.8 * pt.v) / 12 + 0.5 : (0.85 * pt.v) / 16) + press * 0.4 * this.calm(m);
+      if (!(this.br && SPATIAL.brain.crossFirst && kind === 'cross')) p *= sig(3 * (this.touchSkill(m) - D) + SPATIAL.ball.control);
       // Out of play before he gets there.
       if (r.x <= 0.5 || r.x >= W - 0.5 || r.y <= 0.5 || r.y >= H - 0.5) p *= 0.3;
     }
@@ -4129,7 +4197,7 @@ export class SpatialMatch {
     }
     // How true he can strike it over that distance.
     const dist = hyp(x - c.x, y - c.y);
-    p *= 1 - dist * SPATIAL.passErrPerM * (1.35 - skill / 20) * (kind === 'through' ? 1.4 : 1) * (kind === 'long' || kind === 'cross' || overTop ? 1.5 : 1);
+    p *= 1 - dist * SPATIAL.passErrPerM * this.sloppy(skill) * (kind === 'through' ? 1.4 : 1) * (kind === 'long' || kind === 'cross' || overTop ? 1.5 : 1);
     return { p: clamp(p, 0.01, 0.995), dur: r.t };
   }
 
@@ -4619,9 +4687,8 @@ export class SpatialMatch {
     // Bringing it under control.
     const v = speedOf(b);
     const rel = Math.hypot(b.vx - o.vx, b.vy - o.vy, b.vz);
-    const D = (b.z > 0.6 ? (0.8 * v) / 12 + 0.5 : (0.7 * v + 0.3 * rel) / 16) + this.pressure01(o) * 0.4 + (prep ? 0 : 0.8) + (opp && k?.shot ? 0.8 : 0);
-    const S = this.e(o, 'firstTouch') / 20;
-    const pc = sig(3 * (S * 2.2 - D) + SPATIAL.ball.control);
+    const D = (b.z > 0.6 ? (0.8 * v) / 12 + 0.5 : (0.7 * v + 0.3 * rel) / 16) + this.pressure01(o) * 0.4 * this.calm(o) + (prep ? 0 : 0.8) + (opp && k?.shot ? 0.8 : 0);
+    const pc = sig(3 * (this.touchSkill(o) - D) + SPATIAL.ball.control);
     if (this.rng.chance(pc)) {
       if (k?.shot) this.resolveShot('blocked', o);
       if (k?.pass) {
