@@ -22,6 +22,19 @@ function lastGoalNet(m: MatchView, vt: number): { t: number; side: 1 | -1; y: nu
   return null;
 }
 
+/** Where the ball is heading in the quarter second before it goes dead at frame b, or null if b is where it really goes. */
+function deadBallEnd(m: MatchView, prev: ArrayLike<number>, a: ArrayLike<number>, b: ArrayLike<number>, vt: number): [number, number, number] | null {
+  if (a[5] === 3 || b[5] !== 3 || Math.hypot(b[1] - a[1], b[2] - a[2]) < 3) return null;
+  for (let i = m.flights.length - 1; i >= 0; i--) {
+    const f = m.flights[i];
+    if (f.t0 > vt) continue;
+    if (f.kind === 'shot' && f.outcome === 'goal' && f.t0 + f.dur > a[0]) return [f.x1 > 52.5 ? 105.8 : -0.8, f.y1, 0];
+    break;
+  }
+  if (prev[5] === 3) return [a[1], a[2], a[3]];
+  return [a[1] * 2 - prev[1], a[2] * 2 - prev[2], Math.max(0, a[3] * 2 - prev[3])];
+}
+
 export function Pitch({ m, vt, fi, colours, moment }: { m: MatchView; vt: number; fi: number; colours: string[]; moment?: SetPieceMoment | null }) {
   const F = m.frames;
   const a = F[fi], b = F[Math.min(F.length - 1, fi + 1)];
