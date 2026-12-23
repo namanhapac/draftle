@@ -9,7 +9,7 @@ import { playerLines, teamStats } from '../engine/stats.ts';
 import type { Match } from '../engine/engine.ts';
 import type { Mentality, TeamSheet } from '../engine/types.ts';
 import { TACTIC_OPTIONS } from './sheet.ts';
-import { matchKey, recall, remember } from './match-cache.ts';
+import { matchKey, recall, remember, stableJson } from './match-cache.ts';
 import { versionOpts } from './run.ts';
 
 export {
@@ -119,7 +119,7 @@ const REMEMBER_EVERY = 300;
  */
 export function runMatch(home: TeamSheet, away: TeamSheet, seed: number, changes: TimedChange[], version?: string, hooks: RunHooks = {}) {
   const list = changes.map((c, i) => ({ c, i, k: changeOrder(c) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i);
-  const sig = (n: number) => JSON.stringify(list.slice(0, n).map((x) => x.c));
+  const sig = (n: number) => stableJson(list.slice(0, n).map((x) => x.c));
   const outcomes: (string | null)[] = [];
   const key = hooks.cache ? matchKey(home, away, seed, version) : '';
   // From a remembered moment: the same changes in so far, and not past anything still to be done.

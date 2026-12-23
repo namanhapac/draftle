@@ -4,12 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { buildSheet, type FootballerRow } from '../src/lib/engine-server/sheet.ts';
 import { currentXI, availableSubs, runLive, runMatch, runToHalftime } from '../src/lib/engine-server/live.ts';
-import { buildReplay, replayFile, halftimeState, sideState, simulateReplay } from '../src/lib/engine-server/replay.ts';
+import { buildReplay, replayFile, halftimeState, replayKey, sideState, simulateReplay } from '../src/lib/engine-server/replay.ts';
 import { allChanges, type TimedChange } from '../src/lib/live-shared.ts';
 import { unpackReplay, liveRatings } from '../src/lib/engine/match-view.ts';
 import { buildPacing } from '../src/lib/engine/pacing.ts';
 import { ENGINE_VERSION } from '../src/lib/engine-server/run.ts';
-import { forgetAll } from '../src/lib/engine-server/match-cache.ts';
+import { forgetAll, matchKey } from '../src/lib/engine-server/match-cache.ts';
 
 const sql = readFileSync(new URL('../supabase/migrations/20261217100000_real_players.sql', import.meta.url), 'utf8');
 const pool: FootballerRow[] = [];
@@ -128,6 +128,11 @@ const greedy: TimedChange = { at: at20, half: 1, side: 'home', change: { formati
 const res4: (string | null)[] = [];
 runMatch(h, a, 7, [greedy], undefined, { results: res4 });
 check(!!res4[0], `six subs at once refused (${res4[0]})`);
+
+// the database hands objects back with their keys rearranged: still the same file, and the same remembered match
+const shuffle = (v: unknown): unknown => (Array.isArray(v) ? v.map(shuffle) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, shuffle(x)])) : v);
+const asInput = { home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: allChanges([first, second], htCh) };
+check(replayKey(asInput) === replayKey(shuffle(asInput) as typeof asInput) && matchKey(h, a, 7, 'x') === matchKey(shuffle(h) as typeof h, shuffle(a) as typeof a, 7, 'x'), 'names of replays and remembered matches ignore key order');
 
 // 5. carrying on from a remembered moment gives the same match as from kick-off, through a whole live match, on every engine
 const fingerprint = (m: ReturnType<typeof runMatch>) => JSON.stringify([m.events, m.score, m.flights, m.setPieces, m.slotLog, m.frames.length, [...m.frames[m.frames.length - 1]], m.frames.reduce((a, f) => a + f[1] * f[10] + f[2] * f[31], 0), m.possessionTime]);

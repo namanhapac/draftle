@@ -8,6 +8,7 @@ import { packReplay, type HalftimeSide, type HalftimeState } from '../engine/mat
 import type { TeamSheet } from '../engine/types.ts';
 import type { TimedChange } from '../live-shared.ts';
 import { availableSubs, currentXI, runMatch } from './live.ts';
+import { stableJson } from './match-cache.ts';
 
 /** Bump when the replay file changes shape, so stored files are rebuilt. */
 export const REPLAY_FORMAT = 3;
@@ -25,7 +26,7 @@ export interface ReplayInput {
 /** Stable name for a replay: same inputs, same file. */
 export function replayKey(r: ReplayInput): string {
   const h = createHash('sha256')
-    .update(JSON.stringify([REPLAY_FORMAT, r.version, r.seed, r.changes, !!r.withHalftime, r.home.name, r.away.name]))
+    .update(stableJson([REPLAY_FORMAT, r.version, r.seed, r.changes, !!r.withHalftime, r.home.name, r.away.name]))
     .digest('hex');
   return h.slice(0, 20);
 }

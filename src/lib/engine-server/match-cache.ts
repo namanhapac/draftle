@@ -4,7 +4,8 @@
 // server's memory only; a server without them plays the match from the start.
 import { createHash } from 'node:crypto';
 import { FORMATIONS } from '../engine/formations.ts';
-import type { SpatialMatch } from '../engine/spatial.ts';
+import { Rng } from '../engine/rng.ts';
+import { SpatialMatch } from '../engine/spatial.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 /** A match as it stood at one moment. */
@@ -12,7 +13,7 @@ export interface Snapshot {
   t: number;
   /** Where it stood: first half, exactly at the half-time whistle, or second half. */
   at: 'first' | 'whistle' | 'second';
-  /** The changes that had gone in, as written by signature(), and how each one went. */
+  /** The changes that had gone in, as stable JSON, and how each one went. */
   sig: string;
   results: (string | null)[];
   m: SpatialMatch;
@@ -27,6 +28,10 @@ const cache = new Map<string, Snapshot[]>();
 
 // Formation slots are compared by identity all over the engine: copies keep the originals.
 const shared = new Set<unknown>(Object.values(FORMATIONS).flat());
+
+function cannot(v: object): never {
+  throw new Error(`A ${v.constructor?.name} in the match state`);
+}
 
 /** A deep copy that keeps classes, and keeps two references to one thing as one thing. Throws on anything it can't copy. */
 function copy(v: unknown, seen: Map<unknown, unknown>, share: ReadonlySet<unknown>): unknown {
@@ -53,7 +58,10 @@ function copy(v: unknown, seen: Map<unknown, unknown>, share: ReadonlySet<unknow
   // only ever scratch space, looked up again when missing
   if (v instanceof WeakMap) return keep(new WeakMap());
   if (ArrayBuffer.isView(v)) return keep((v as Float32Array).slice());
-  const out = keep(Object.create(Object.getPrototypeOf(v)));
+  // Made the way the original was, so the engine runs as fast on the copy as on the original.
+  const out = keep((v instanceof SpatialMatch ? new SpatialMatch(v.teams[0], v.teams[1], v.opts)
+    : v instanceof Rng ? new Rng(1)
+    : Object.getPrototypeOf(v) === Object.prototype ? { ...v } : cannot(v)) as Record<string, unknown>);
   for (const k of Object.keys(v)) out[k] = copy((v as Record<string, unknown>)[k], seen, share);
   return out;
 }
@@ -64,8 +72,13 @@ function copyMatch(m: SpatialMatch, frames: Float32Array[]): SpatialMatch {
   return copy(m, new Map<unknown, unknown>([[m.frames, frames]]), share) as SpatialMatch;
 }
 
+/** JSON with keys in a set order: the database hands objects back with theirs rearranged. */
+export function stableJson(v: unknown): string {
+  return JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+}
+
 export function matchKey(home: TeamSheet, away: TeamSheet, seed: number, version: string | undefined): string {
-  return createHash('sha256').update(JSON.stringify([version, seed, home, away])).digest('hex');
+  return createHash('sha256').update(stableJson([version, seed, home, away])).digest('hex');
 }
 
 /** Keeps a copy of the match as it stands now. */
