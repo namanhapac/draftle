@@ -16,23 +16,49 @@ import { step } from '@/lib/first/steps';
 import { newRun, newSeed, saveRun, useRun, type Run } from '@/lib/first/store';
 import { portraitUrl } from '@/lib/portraits';
 
-interface Played { run: string; code: string; card: ResultCard; moments: Moment[]; m: ReplayMatch }
+interface Half { clubs: ResultCard['clubs']; moments: Moment[]; m: ReplayMatch }
+interface Played extends Half { run: string; code: string; card: ResultCard }
 
-// One request per finished draft, however often the screen is drawn again.
-let asked: { key: string; answer: Promise<Played> } | null = null;
-function play(run: Run): Promise<Played> {
+const readable = <T extends { replay: string }>(x: T) => ({ ...x, m: unpackReplay(Uint8Array.from(atob(x.replay), (c) => c.charCodeAt(0))) });
+
+// One request per finished draft, however often the screen is drawn again. The
+// first half comes as soon as it has been played, the whole match a little later.
+interface Asked { key: string; half: Promise<Half>; whole: Promise<Played> }
+let asked: Asked | null = null;
+function play(run: Run): Asked {
   const key = `${run.seed}:${run.picks.join('')}`;
-  if (asked?.key !== key) {
-    const answer = fetch('/api/first/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: run.seed, picks: run.picks, club: run.club }) })
-      .then(async (res) => {
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data) throw new Error(data?.error ?? 'The match could not be played');
-        return { ...data, m: unpackReplay(Uint8Array.from(atob(data.replay), (c) => c.charCodeAt(0))) } as Played;
-      });
-    asked = { key, answer };
-    answer.catch(() => { if (asked?.key === key) asked = null; });
-  }
-  return asked!.answer;
+  if (asked?.key === key) return asked;
+  const lines = (async () => {
+    const res = await fetch('/api/first/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: run.seed, picks: run.picks, club: run.club }) });
+    if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error ?? 'The match could not be played');
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    return async () => {
+      while (!text.includes('\n')) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error('The match could not be played');
+        text += value;
+      }
+      const end = text.indexOf('\n');
+      const data = JSON.parse(text.slice(0, end));
+      text = text.slice(end + 1);
+      if (data.error) throw new Error(data.error);
+      return data;
+    };
+  })();
+  const half = lines.then(async (next) => readable(await next()) as Half);
+  const whole = half.then(async () => { const d = readable(await (await lines)()); return { ...d, clubs: d.card.clubs } as Played; });
+  const mine = asked = { key, half, whole };
+  half.catch(() => {});
+  whole.catch(() => { if (asked === mine) asked = null; });
+  return mine;
+}
+/** Wakes the server while the last cards are being picked. */
+let woken = 0;
+function wake() {
+  if (Date.now() - woken < 300_000) return;
+  woken = Date.now();
+  void fetch('/api/first/play', { method: 'POST', body: '{"warm":true}' }).catch(() => {});
 }
 
 function Squad({ run, draft }: { run: Run; draft: Draft }) {
@@ -64,10 +90,12 @@ function DraftRound({ run, draft }: { run: Run; draft: Draft }) {
   const r = draft.mine.length;
   const [taken, setTaken] = useState<{ r: number; i: number; rival: number | null } | null>(null);
   const cur = taken?.r === r ? taken : null;
+  useEffect(() => { if (r >= 6) wake(); }, [r]);
   function take(i: number) {
     if (cur) return;
     const picks = [...run.picks, i];
     const rival = draftOf(run.seed, picks).his[r].i;
+    if (picks.length === ROUNDS.length) play({ ...run, picks }).whole.catch(() => {}); // the match screen shows what went wrong
     setTaken({ r, i, rival: null });
     setTimeout(() => setTaken({ r, i, rival }), 380);
     setTimeout(() => { if (picks.length === ROUNDS.length) step('drafted'); saveRun({ ...run, picks }); }, 950);
@@ -83,21 +111,25 @@ function DraftRound({ run, draft }: { run: Run; draft: Draft }) {
 
 function Match({ run, draft }: { run: Run; draft: Draft }) {
   const [on, setOn] = useState(false);
+  const [half, setHalf] = useState<Half | null>(null);
   const [played, setPlayed] = useState<Played | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
-  // the match is worked out while the team lines up, so kick-off is instant
+  // the match is played while the team lines up, and it can kick off once the first half is known
   useEffect(() => {
     let gone = false;
-    play(run).then((p) => { if (!gone) setPlayed(p); }, (e: Error) => { if (!gone) { setErr(e.message); setOn(false); } });
+    const p = play(run);
+    p.half.then((h) => { if (!gone && h.moments.length) setHalf(h); }, () => {});
+    p.whole.then((w) => { if (!gone) setPlayed(w); }, (e: Error) => { if (!gone) { setErr(e.message); setOn(false); setHalf(null); } });
     return () => { gone = true; };
   }, [run, tries]);
 
-  if (on && played) {
+  const show = played ?? half;
+  if (on && show) {
     return (
-      <Highlights m={played.m} moments={played.moments} clubs={played.card.clubs}
+      <Highlights m={show.m} moments={show.moments} clubs={show.clubs} more={!played}
         insteadOf={(id) => { const k = draft.his.findIndex((t) => t.card.id === id); return k < 0 ? null : draft.mine[k].card.name; }}
-        onDone={() => { step('finished'); saveRun({ ...run, result: { run: played.run, code: played.code, card: played.card } }); }} />
+        onDone={() => { if (!played) return; step('finished'); saveRun({ ...run, result: { run: played.run, code: played.code, card: played.card } }); }} />
     );
   }
   const k = kitColours(run.club.look);

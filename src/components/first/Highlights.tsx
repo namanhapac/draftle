@@ -26,8 +26,10 @@ function showAt(moments: Moment[], starts: number[], s: number) {
   return { k, m, vt: m.to, phase: 'hold' as const, over };
 }
 
-export function Highlights({ m, moments, clubs, insteadOf, onDone }: {
+export function Highlights({ m, moments, clubs, more, insteadOf, onDone }: {
   m: ReplayMatch; moments: Moment[]; clubs: [CardClub, CardClub];
+  /** The second half is still being played: these are the first half's moments. */
+  more: boolean;
   /** The card you took in the round where the rival took this player. */
   insteadOf: (id: string) => string | null; onDone: () => void;
 }) {
@@ -39,22 +41,25 @@ export function Highlights({ m, moments, clubs, insteadOf, onDone }: {
   const [s, setS] = useState(0);
   const done = useRef(onDone);
   useEffect(() => { done.current = onDone; });
-  const end = starts[moments.length] + END;
+  const [skipped, setSkipped] = useState(false);
+  const last = starts[moments.length];
+  const end = more ? Infinity : skipped ? 0 : last + END;
   const clock = useRef(0);
   useEffect(() => {
-    let raf = 0, last = performance.now();
+    let raf = 0, before = performance.now();
     const tick = (now: number) => {
-      clock.current += Math.min(0.5, (now - last) / 1000); // a hidden tab waits rather than skips
-      last = now;
+      clock.current += Math.min(0.5, (now - before) / 1000); // a hidden tab waits rather than skips
+      before = now;
+      if (more) clock.current = Math.min(clock.current, last - 0.05); // stay on the last moment until the next one is known
       setS(clock.current);
       if (clock.current >= end) return done.current();
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [end]);
+  }, [end, more, last]);
 
-  const now = moments.length ? showAt(moments, starts, s) : null;
+  const now = moments.length && !skipped ? showAt(moments, starts, s) : null;
   const frames = m.frames;
   const vt = now?.vt ?? 0;
   let fi = 0, hi = frames.length - 1;
@@ -98,7 +103,7 @@ export function Highlights({ m, moments, clubs, insteadOf, onDone }: {
       </div>
       <div className="fd-tick">
         <span><b className="mono">{mo && !now?.over ? `${mo.minute}'` : "90'"}</b> {text}</span>
-        <button type="button" className="btn small" onClick={onDone}><Icon name="skip" size={12} /> Skip</button>
+        <button type="button" className="btn small" onClick={() => setSkipped(true)}><Icon name="skip" size={12} /> Skip</button>
       </div>
     </div>
   );

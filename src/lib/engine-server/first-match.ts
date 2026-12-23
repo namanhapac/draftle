@@ -4,12 +4,13 @@ import type { createAdminClient } from '@/lib/supabase/admin';
 import { kitColours, legacyLook, type ClubDraft } from '../club-look.ts';
 import { BOT_LOOKS } from '../kit.ts';
 import { BUDGET, draftOf, FORMATION, ROUNDS, SLOT_ROUNDS, type Taken } from '../first/deal.ts';
-import { framesFor, momentsOf } from '../first/highlights.ts';
+import { framesFor, momentsOf, realSeconds, TARGET, type Moment } from '../first/highlights.ts';
+import { POOL } from '../first/pool.ts';
 import type { ResultCard } from '../first/card.ts';
 import { packReplay } from '../engine/match-view.ts';
 import { gzipSync } from 'node:zlib';
 import { buildSheet, type FootballerRow } from './sheet.ts';
-import { ENGINE_VERSION, newSeed, simulateWithMatch } from './run.ts';
+import { ENGINE_VERSION, newSeed, openMatch, resultOfRun } from './run.ts';
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -38,14 +39,34 @@ export async function overLimit(admin: Admin, address: string): Promise<{ asker:
   return { asker, over: (mine.count ?? 0) >= PER_HOUR || (all.count ?? 0) >= PER_DAY };
 }
 
-/** Plays a first match: works the draft out again from the seed and picks, simulates it, and stores it. */
-export async function playFirstMatch(admin: Admin, seed: number, picks: number[], club: ClubDraft, asker: string) {
+// The players on the cards, kept in the server's memory for ten minutes.
+let pool: { at: number; byId: Promise<Map<string, FootballerRow>> } | null = null;
+export function poolRows(admin: Admin): Promise<Map<string, FootballerRow>> {
+  if (!pool || Date.now() - pool.at > 600_000) {
+    const ids = [...new Set(Object.values(POOL).flatMap((tiers) => tiers.flat().map((c) => c.id)))];
+    const byId = (async () => {
+      const { data, error } = await admin.from('footballers')
+        .select('id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number').in('id', ids);
+      if (error) throw error;
+      return new Map((data as FootballerRow[]).map((r) => [r.id, r]));
+    })();
+    const mine = pool = { at: Date.now(), byId };
+    byId.catch(() => { if (pool === mine) pool = null; });
+  }
+  return pool.byId;
+}
+
+/** The first half, so the match can kick off while the second is still being played. */
+export interface FirstHalf { clubs: ResultCard['clubs']; moments: Moment[]; replay: string }
+
+/**
+ * Plays a first match: works the draft out again from the seed and picks, simulates it, and stores it.
+ * `atHalf` gets the first half's moments as soon as they are known; the whole match starts with the same ones.
+ */
+export async function playFirstMatch(admin: Admin, seed: number, picks: number[], club: ClubDraft, asker: string, atHalf: (h: FirstHalf) => Promise<void>) {
   const draft = draftOf(seed, picks);
   const ids = [...draft.mine, ...draft.his].map((t) => t.card.id);
-  const { data: rows, error } = await admin.from('footballers')
-    .select('id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number').in('id', ids);
-  if (error) throw error;
-  const byId = new Map((rows as FootballerRow[]).map((r) => [r.id, r]));
+  const byId = await poolRows(admin);
   const missing = ids.filter((id) => !byId.has(id));
   if (missing.length) throw new Error(`players not in the database: ${missing.join(', ')}`);
 
@@ -61,18 +82,25 @@ export async function playFirstMatch(admin: Admin, seed: number, picks: number[]
     c.taken.map((t) => byId.get(t.card.id)!),
   ));
   const matchSeed = newSeed();
-  const { match: m, result } = simulateWithMatch(sheets[0], sheets[1], matchSeed, ENGINE_VERSION);
-
-  const moments = momentsOf(m);
-  const replay = packReplay({
+  const m = openMatch(sheets[0], sheets[1], matchSeed);
+  const cardClubs = clubs.map(({ name, short, primary, secondary, look }) => ({ name, short, primary, secondary, look })) as ResultCard['clubs'];
+  const pack = (moments: Moment[]) => Buffer.from(packReplay({
     engine: ENGINE_VERSION, teams: m.teams, roster: m.roster, events: m.events.map((e) => ({ ...e, text: undefined })), flights: m.flights, setPieces: [],
     score: [m.score[0], m.score[1]], formations: [m.formationOf(0), m.formationOf(1)], keepers: [m.keeperOf(0), m.keeperOf(1)], slotLog: m.slotLog, formationLog: m.formationLog,
-  }, framesFor(m.frames, moments), m.frameStride, (b) => new Uint8Array(gzipSync(b, { level: 6 })));
+  }, framesFor(m.frames, moments), m.frameStride, (b) => new Uint8Array(gzipSync(b, { level: 6 })))).toString('base64');
+
+  m.runToHalftime();
+  const whistle = m.frames[m.frames.length - 1][0];
+  const first = momentsOf(m, TARGET / 2);
+  await atHalf({ clubs: cardClubs, moments: first, replay: pack(first) });
+  m.run();
+  const result = resultOfRun(m);
+  const moments = [...first, ...momentsOf(m, TARGET - first.reduce((a, x) => a + realSeconds(x), 0), whistle)];
 
   const nameOf = new Map([...draft.mine, ...draft.his].map((t) => [t.card.id, t.card.name]));
   const best = [...result.playerLines].filter((l) => l.team === 0).sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))[0];
   const card: ResultCard = {
-    clubs: clubs.map(({ name, short, primary, secondary, look }) => ({ name, short, primary, secondary, look })) as ResultCard['clubs'],
+    clubs: cardClubs,
     score: result.score,
     goals: moments.filter((x) => x.goal).map((x) => ({ id: x.shooter, name: nameOf.get(x.shooter) ?? '', minute: x.minute, team: x.team })),
     star: { id: best.id, name: nameOf.get(best.id) ?? '', role: ROUNDS[draft.mine.findIndex((t) => t.card.id === best.id)].role, rating: best.rating },
@@ -87,5 +115,5 @@ export async function playFirstMatch(admin: Admin, seed: number, picks: number[]
   const { data: run, error: insErr } = await admin.from('first_runs')
     .insert({ code: newCode(), seed, picks, card, match, asker }).select('id, code').single();
   if (insErr) throw insErr;
-  return { run: run.id as string, code: run.code as string, card, moments, replay: Buffer.from(replay).toString('base64') };
+  return { run: run.id as string, code: run.code as string, card, moments, replay: pack(moments) };
 }
