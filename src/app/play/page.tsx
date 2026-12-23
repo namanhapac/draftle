@@ -1,6 +1,7 @@
 'use client';
 // A first draft and match, before any account: eleven picks, the big chances, the result.
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Cards } from '@/components/first/Cards';
 import { Highlights } from '@/components/first/Highlights';
@@ -12,6 +13,7 @@ import { ReplayMatch, unpackReplay } from '@/lib/engine/match-view';
 import { draftOf, OPENER, ROUNDS, type Draft } from '@/lib/first/deal';
 import type { Moment } from '@/lib/first/highlights';
 import type { ResultCard } from '@/lib/first/card';
+import { dailyOpen } from '@/lib/first/daily';
 import { step } from '@/lib/first/steps';
 import { newRun, newSeed, saveRun, useRun, type Run } from '@/lib/first/store';
 import { portraitUrl, realId } from '@/lib/portraits';
@@ -29,7 +31,7 @@ function play(run: Run): Asked {
   const key = `${run.seed}:${run.picks.join('')}:${run.dare?.code ?? ''}`;
   if (asked?.key === key) return asked;
   const lines = (async () => {
-    const res = await fetch('/api/first/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: run.seed, picks: run.picks, club: run.club, dare: run.dare?.code }) });
+    const res = await fetch('/api/first/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: run.seed, picks: run.picks, club: run.club, dare: run.dare?.code, daily: run.daily }) });
     if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error ?? 'The match could not be played');
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let text = '';
@@ -178,8 +180,12 @@ function Outcome({ run }: { run: Run }) {
     <div className="fd-result">
       <ShareCard card={card} />
       <div className="fd-next">
+        {run.daily ? (
+          <Link href="/daily" className="btn primary large full"><Icon name="list" size={16} /> See the table</Link>
+        ) : <>
         <button type="button" className="btn primary large full" onClick={rematch}><Icon name="refresh" size={16} /> {run.dare ? 'Try again' : 'Draft again'}</button>
         <button type="button" className="btn dark large full" onClick={() => { step('keep'); router.push(`/keep?run=${id}`); }}><Icon name="check" size={16} /> Keep {card.clubs[0].name}</button>
+        </>}
         <button type="button" className="btn large full" onClick={share}><Icon name={sent ? 'check' : 'share'} size={16} /> {sent ? 'Link copied' : run.dare ? 'Dare them back' : 'Dare a friend'}</button>
       </div>
     </div>
@@ -188,7 +194,11 @@ function Outcome({ run }: { run: Run }) {
 
 export default function PlayPage() {
   const run = useRun();
-  useEffect(() => { if (run === null) saveRun(newRun(OPENER)); }, [run]); // came straight here
+  const router = useRouter();
+  useEffect(() => {
+    if (run === null) saveRun(newRun(OPENER)); // came straight here
+    else if (run?.daily && !run.result && !dailyOpen(run.daily, Date.now())) router.replace('/daily'); // yesterday's, never finished
+  }, [run, router]);
   const draft = useMemo(() => (run ? draftOf(run.seed, run.picks, run.dare?.picks) : null), [run]);
   return (
     <div className="album-wrap">

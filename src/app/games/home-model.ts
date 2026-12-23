@@ -1,5 +1,6 @@
 // Signed-in home: turns rows from Supabase into what the home page shows.
 import type { ResultCard } from '@/lib/first/card';
+import type { DailyRow } from '@/lib/first/daily';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { snake, tableFor, type Club as RoomClub, type Fixture as RoomFixture } from './[id]/types';
 
@@ -29,7 +30,9 @@ export interface UpNext {
   deadline: string | null; big?: string; cta: string; icon: 'play' | 'clock' | 'shirt' | 'user';
 }
 export interface Stats { played: number; won: number; titles: number; formation: string; tactic: string; possession: number | null; xg: number | null; xga: number | null }
-export interface HomeModel { rows: Row[]; upNext: UpNext | null; stats: Stats; trophies: { game: string }[] }
+/** Today's draft (UTC day), and your place once you have played it. */
+export interface HDaily { day: string; played: { place: string; players: number } | null }
+export interface HomeModel { daily: HDaily; rows: Row[]; upNext: UpNext | null; stats: Stats; trophies: { game: string }[] }
 
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
 const isToday = (iso: string | null) => !!iso && new Date(iso).toDateString() === new Date().toDateString();
@@ -50,7 +53,7 @@ export function tacticName(c: Pick<HClub, 'mentality' | 'tactics'>): string {
   return c.mentality === 'attacking' ? 'Attacking' : c.mentality === 'defensive' ? 'Defensive' : 'Balanced';
 }
 
-export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: HClub[], fixtures: HFixture[], matches: HMatch[], profiles: HProfile[], dares: HDare[] = []): HomeModel {
+export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: HClub[], fixtures: HFixture[], matches: HMatch[], profiles: HProfile[], dares: HDare[], today: string, table: DailyRow[]): HomeModel {
   const prof = new Map(profiles.map((p) => [p.id, p]));
   const gameById = new Map(games.map((g) => [g.id, g]));
   const mgr = (c: HClub): Mgr => c.is_bot || !c.owner_id
@@ -177,5 +180,6 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
   rows.sort((a, b) => b.sort - a.sort);
   const u = upNext as (UpNext & { rank?: number }) | null;
   if (u) delete u.rank;
-  return { rows, upNext: u, stats, trophies };
+  const mineToday = table.find((r) => r.me);
+  return { rows, upNext: u, stats, trophies, daily: { day: today, played: mineToday ? { place: ord(mineToday.place), players: mineToday.players } : null } };
 }

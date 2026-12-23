@@ -66,7 +66,8 @@ export interface FirstHalf { clubs: ResultCard['clubs']; moments: Moment[]; repl
  * With a dare the other side is that friend's saved draft instead of a rival.
  * `atHalf` gets the first half's moments as soon as they are known; the whole match starts with the same ones.
  */
-export async function playFirstMatch(admin: Admin, seed: number, picks: number[], club: ClubDraft, asker: string, dare: SharedRun | null, atHalf: (h: FirstHalf) => Promise<void>) {
+export async function playFirstMatch(admin: Admin, seed: number, picks: number[], club: ClubDraft, asker: string,
+  { dare, daily }: { dare: SharedRun | null; daily: { day: string; player: string; done: { id: string; code: string } | null } | null }, atHalf: (h: FirstHalf) => Promise<void>) {
   const draft = draftOf(seed, picks, dare?.picks);
   const ids = [...draft.mine, ...draft.his].map((t) => t.card.id);
   const byId = await poolRows(admin);
@@ -88,7 +89,8 @@ export async function playFirstMatch(admin: Admin, seed: number, picks: number[]
     { id: side ? 'away' : 'home', name: c.name, short_code: c.short, formation: FORMATION, starting_xi: xiOf(c.taken).map(idFor(side)), bench: [], mentality: 'balanced', tactics: {} },
     c.taken.map((t) => ({ ...byId.get(t.card.id)!, id: idFor(side)(t.card.id) })),
   ));
-  const matchSeed = newSeed();
+  // the same luck for everyone in the daily draft: the same picks always play the same match
+  const matchSeed = daily ? (seed * 48271) % 2 ** 31 : newSeed();
   const m = openMatch(sheets[0], sheets[1], matchSeed);
   const cardClubs = clubs.map(({ name, short, primary, secondary, look }) => ({ name, short, primary, secondary, look })) as ResultCard['clubs'];
   const pack = (moments: Moment[]) => Buffer.from(packReplay({
@@ -119,8 +121,10 @@ export async function playFirstMatch(admin: Admin, seed: number, picks: number[]
     events: result.events, stats: result.stats, lines: result.playerLines,
     clubs: clubs.map(({ taken, ...c }) => ({ ...c, left: Math.max(0, BUDGET - spent(taken)), xi: xiOf(taken), picks: taken.map((t) => ({ id: t.card.id, price: t.card.price })) })),
   };
+  const out = { card, moments, replay: pack(moments) };
+  if (daily?.done) return { run: daily.done.id, code: daily.done.code, ...out };
   const { data: run, error: insErr } = await admin.from('first_runs')
-    .insert({ code: newCode(), seed, picks, card, match, asker, dare_of: dare?.id ?? null }).select('id, code').single();
+    .insert({ code: newCode(), seed, picks, card, match, asker, dare_of: dare?.id ?? null, daily_on: daily?.day ?? null, owner_id: daily?.player ?? null }).select('id, code').single();
   if (insErr) throw insErr;
-  return { run: run.id as string, code: run.code as string, card, moments, replay: pack(moments) };
+  return { run: run.id as string, code: run.code as string, ...out };
 }

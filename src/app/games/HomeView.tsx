@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { TopBar } from '@/components/shell';
 import { SiteFooter } from '@/components/legal';
-import { Cards } from '@/components/first/Cards';
-import { draftOf, ROUNDS } from '@/lib/first/deal';
-import { newRun, newSeed, saveRun } from '@/lib/first/store';
+import { FirstPick } from '@/components/first/FirstPick';
+import { dailySeed } from '@/lib/first/daily';
+import { ROUNDS } from '@/lib/first/deal';
+import { newSeed } from '@/lib/first/store';
 import { Figurine } from '@/components/Figurine';
 import { ProfileMenu } from '@/components/ProfileMenu';
 import { Crest, Icon, Sprite } from '@/components/ui';
@@ -77,31 +78,18 @@ function UpNextCard({ u }: { u: NonNullable<HomeModel['upNext']> }) {
   );
 }
 
-/** Nothing is waiting: the next match starts right here, with its first pick. */
-function NextDraft() {
-  const router = useRouter();
-  const [seed] = useState(newSeed);
-  const { deals, most } = draftOf(seed, []);
-  const [taken, setTaken] = useState<{ i: number; rival: number | null } | null>(null);
-  useEffect(() => {
-    router.prefetch('/play');
-    return () => setTaken(null); // back from the draft: the cards are on the table again
-  }, [router]);
-  function take(i: number) {
-    if (taken) return;
-    setTaken({ i, rival: null });
-    setTimeout(() => setTaken({ i, rival: draftOf(seed, [i]).his[0].i }), 420);
-    setTimeout(() => { saveRun(newRun(seed, [i])); router.push('/play'); }, 1150);
-  }
+/** Nothing is waiting: today's draft, or a new match once you have played it, starts right here with its first pick. */
+function NextDraft({ daily }: { daily: string | null }) {
+  const [random] = useState(newSeed);
   return (
     <section aria-labelledby="up-next" className="stack" style={{ gap: 10 }}>
       <h2 id="up-next" className="lbl" style={{ margin: 0 }}>Up next</h2>
       <div className="panel dark home-deal">
         <div className="stack" style={{ gap: 12, alignItems: 'flex-start' }}>
-          <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>New match</span>
+          <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>{daily ? 'Today\'s draft · one try' : 'New match'}</span>
           <span className="px" style={{ fontSize: 40, lineHeight: 1.05 }}>Pick your {ROUNDS[0].ask}</span>
         </div>
-        <Cards cards={deals[0]} role={ROUNDS[0].role} most={most} taken={taken?.i ?? null} rival={taken?.rival ?? null} onTake={take} />
+        <FirstPick key={daily ?? random} seed={daily ? dailySeed(daily) : random} daily={daily ?? undefined} />
       </div>
     </section>
   );
@@ -136,7 +124,7 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
 
         <div className="grid-main home-cols">
           <div className="stack" style={{ gap: 36, minWidth: 0 }}>
-            {!model ? <div className="panel dark home-wait" aria-hidden="true" /> : model.upNext ? <UpNextCard u={model.upNext} /> : <NextDraft />}
+            {!model ? <div className="panel dark home-wait" aria-hidden="true" /> : model.upNext ? <UpNextCard u={model.upNext} /> : <NextDraft daily={model.daily.played ? null : model.daily.day} />}
 
             <section className="stack" style={{ gap: 14 }}>
               <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -223,6 +211,16 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
                 <Link href="/manager" className="btn full small"><Icon name="gear" size={12} /> Edit manager</Link>
               </div>
             </section>
+
+            {model && (model.daily.played || model.upNext) && (
+              <section className="panel shadow">
+                <div className="panel-head"><h2 className="title" style={{ fontSize: 22 }}>Today&apos;s draft</h2></div>
+                <div className="stack" style={{ gap: 14, padding: 18 }}>
+                  {model.daily.played && <span className="px" style={{ fontSize: 26, lineHeight: 1 }}>{model.daily.played.place} <span className="muted" style={{ fontSize: 18 }}>of {model.daily.played.players}</span></span>}
+                  <Link href="/daily" className="btn full small"><Icon name={model.daily.played ? 'list' : 'play'} size={12} /> {model.daily.played ? 'See the table' : 'Play'}</Link>
+                </div>
+              </section>
+            )}
 
             <section className="panel shadow">
               <div className="panel-head"><h2 className="title" style={{ fontSize: 22 }}>Your stats</h2></div>

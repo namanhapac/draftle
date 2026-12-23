@@ -227,6 +227,11 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 .fd-dare h1 { font-size: clamp(34px, 4.4vw, 58px); }
 .fd-dare p { font-size: clamp(16px, 1.8vw, 24px); color: var(--ink-2); }
 .fd-dare .album-stamp { align-self: center; }
+.fd-daily { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 620px); gap: 48px; align-items: start; justify-content: center; width: 100%; }
+.fd-table td { padding: 12px 10px; } .fd-table-go { width: 130px; }
+@media (max-width: 640px) { .fd-table-go { width: 58px; } .fd-table .btn span { display: none; } }
+ .fd-table tr[aria-current] td { background: #f2e2c8; }
+@media (max-width: 1000px) { .fd-daily { grid-template-columns: minmax(0, 620px); } }
 .fd-hud { display: flex; align-items: center; gap: 14px; padding: 10px 16px; background: var(--ink); color: var(--ground); }
 .fd-hud > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .fd-hud .lbl { color: var(--ground-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
