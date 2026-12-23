@@ -9,6 +9,7 @@ import { playerLines, teamStats } from '../engine/stats.ts';
 import type { Match } from '../engine/engine.ts';
 import type { Mentality, TeamSheet } from '../engine/types.ts';
 import { TACTIC_OPTIONS } from './sheet.ts';
+import { matchKey, recall, remember, stableJson } from './match-cache.ts';
 import { versionOpts } from './run.ts';
 
 export {
@@ -103,7 +104,12 @@ export interface RunHooks {
   stopAt?: number;
   /** Stop at the half-time whistle (pass first-half changes only). */
   untilHalftime?: boolean;
+  /** Carry on from the last moment this server remembers of the match, and remember more (live matches; the result is the same). */
+  cache?: boolean;
 }
+
+/** How often (match seconds) a live match is remembered along the way. */
+const REMEMBER_EVERY = 300;
 
 /**
  * Runs a match from its seed with managers' changes at any minute: the match
@@ -112,33 +118,75 @@ export interface RunHooks {
  * Changes that can't go in (say, no subs left) are skipped.
  */
 export function runMatch(home: TeamSheet, away: TeamSheet, seed: number, changes: TimedChange[], version?: string, hooks: RunHooks = {}) {
-  const m = newMatch(home, away, seed, version);
   const list = changes.map((c, i) => ({ c, i, k: changeOrder(c) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i);
+  const sig = (n: number) => stableJson(list.slice(0, n).map((x) => x.c));
+  const outcomes: (string | null)[] = [];
+  const key = hooks.cache ? matchKey(home, away, seed, version) : '';
+  // From a remembered moment: the same changes in so far, and not past anything still to be done.
+  const from = !hooks.cache ? null : recall(key, (s) => {
+    const n = s.results.length;
+    if (n > list.length || s.sig !== sig(n)) return false;
+    const beforeHalf = s.at !== 'second';
+    if ((hooks.onHalftime || hooks.untilHalftime) && !beforeHalf) return false;
+    const next = list[n]?.c;
+    if (hooks.stopAt != null && s.t > hooks.stopAt) return false;
+    if (!next) return true;
+    if (next.at === 'ht') return beforeHalf;
+    return s.t <= next.at && !(s.at === 'whistle' && list[n].k[0] === 0);
+  });
+  const m = from?.m ?? newMatch(home, away, seed, version);
+  if (from) outcomes.push(...from.results);
+  if (hooks.results) outcomes.forEach((r, n) => { hooks.results![list[n].i] = r; });
+  let whistleT = from?.at === 'whistle' ? from.t : -1;
+  const keep = () => {
+    if (hooks.cache) remember(key, m, !m.pastHalftime ? 'first' : m.t === whistleT ? 'whistle' : 'second', sig(outcomes.length), outcomes);
+  };
+  // Playing on, with a copy kept every few minutes and at the whistle.
+  const playTo = (sec: number) => {
+    if (!hooks.cache) { m.runUntilTime(sec); return; }
+    while (!m.isFinished && m.t < sec) {
+      m.runUntilTime(Math.min(sec, (Math.floor(m.t / REMEMBER_EVERY) + 1) * REMEMBER_EVERY));
+      keep();
+    }
+  };
+  const toWhistle = () => {
+    if (m.pastHalftime) return;
+    if (hooks.cache) {
+      // stop short of the earliest possible whistle, then go to it exactly
+      for (let t = (Math.floor(m.t / REMEMBER_EVERY) + 1) * REMEMBER_EVERY; t <= 45 * 60; t += REMEMBER_EVERY) if (!m.pastHalftime) { m.runUntilTime(t); keep(); }
+    }
+    m.runToHalftime();
+    whistleT = m.t;
+    keep();
+  };
   let htSeen = false;
   const halftime = () => {
     if (htSeen || !hooks.onHalftime) return;
     htSeen = true;
-    m.runToHalftime();
+    toWhistle();
     hooks.onHalftime(m);
   };
-  for (const { c, i, k } of list) {
+  for (const [n, { c, i, k }] of list.entries()) {
+    if (n < outcomes.length) continue;
     if (hooks.stopAt != null && k[0] !== 1 && (c.at as number) > hooks.stopAt) break;
     if (k[0] >= 1) halftime();
-    if (c.at === 'ht') m.runToHalftime();
-    else { m.runUntilTime(c.at); m.runToDeadBall(); }
-    if (m.isFinished) { if (hooks.results) hooks.results[i] = 'The match is over'; continue; }
+    if (c.at === 'ht') toWhistle();
+    else { playTo(c.at); m.runToDeadBall(); }
+    if (m.isFinished) { if (hooks.results) hooks.results[i] = 'The match is over'; outcomes.push('The match is over'); continue; }
     const problem = applyChange(m, c.side === 'home' ? 0 : 1, c.change);
+    outcomes.push(problem);
     if (hooks.results) hooks.results[i] = problem;
   }
-  if (hooks.stopAt != null) { m.runUntilTime(hooks.stopAt); m.runToDeadBall(); return m; }
-  if (hooks.untilHalftime) return m.runToHalftime();
+  if (hooks.stopAt != null) { playTo(hooks.stopAt); m.runToDeadBall(); return m; }
   halftime();
+  if (hooks.untilHalftime) { toWhistle(); return m; }
+  if (hooks.cache) playTo(Infinity);
   return m.run();
 }
 
 /** The match stopped at the half-time whistle with the first-half changes in (half-time ones not yet). */
-export function runToHalftime(home: TeamSheet, away: TeamSheet, seed: number, changes: TimedChange[], version?: string) {
-  return runMatch(home, away, seed, changes.filter((c) => changeOrder(c)[0] === 0), version, { untilHalftime: true });
+export function runToHalftime(home: TeamSheet, away: TeamSheet, seed: number, changes: TimedChange[], version?: string, cache = false) {
+  return runMatch(home, away, seed, changes.filter((c) => changeOrder(c)[0] === 0), version, { untilHalftime: true, cache });
 }
 
 export function resultOf(m: SpatialMatch) {

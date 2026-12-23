@@ -204,7 +204,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
   if (sim && (kept?.m !== sim || kept.phase !== live.phase)) setKept({ phase: live.phase, m: sim });
   const m = sim ?? (kept && kept.phase === live.phase ? kept.m : null);
   const frames = useMemo(() => m?.frames ?? [], [m]);
-  const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces) : null), [m, frames]);
+  const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces, m.firstHalfOnly) : null), [m, frames]);
   const htT = m?.events.find((e) => e.kind === 'halftime')?.t ?? 0;
   const replays = useMemo(() => (m ? goalReplays(m.events, frames, htT) : []), [m, frames, htT]);
   const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing, replays) : null), [frames, pacing, replays]);
@@ -371,7 +371,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   }, [frames]);
 
   // Fixed real length per speed (see pacing.ts); levels mark highlights.
-  const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces) : null), [m, frames]);
+  const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces, m.firstHalfOnly) : null), [m, frames]);
   const htT = useMemo(() => m?.events.find((e) => e.kind === 'halftime')?.t ?? null, [m]);
   const replays = useMemo(() => (m ? goalReplays(m.events, frames, htT) : []), [m, frames, htT]);
   const holdRef = useRef(0);

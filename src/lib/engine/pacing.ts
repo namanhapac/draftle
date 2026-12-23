@@ -99,7 +99,7 @@ export interface Pacing {
 }
 
 /** frames: the engine's recorded frames ([0] = match seconds, [5] = ball state, 3 = dead). */
-export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], setPieces?: SetPiece[]): Pacing {
+export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], setPieces?: SetPiece[], half = false): Pacing {
   const n = frames.length;
   const levels = new Uint8Array(n);
   const raw = new Float32Array(n);
@@ -138,7 +138,7 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], s
     }
   }
   const speeds = Object.keys(MATCH_MINUTES) as Speed[];
-  const budget = (s: Speed) => Math.max(10, MATCH_MINUTES[s] * 60 - HALFTIME_HOLD);
+  const budget = (s: Speed) => Math.max(10, MATCH_MINUTES[s] * 60 - HALFTIME_HOLD) / (half ? 2 : 1); // a first half on its own gets half the time
   const k = {} as Record<Speed, number>;
   const weights = {} as Record<Speed, Float32Array>;
   for (const s of speeds) {
