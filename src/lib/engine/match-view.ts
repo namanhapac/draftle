@@ -21,6 +21,8 @@ export interface MatchView {
   readonly setPieces: SetPiece[];
   readonly score: [number, number];
   readonly byId: Map<string, Player>;
+  /** The first half only (a live match before half-time). */
+  readonly firstHalfOnly?: boolean;
   teamOf(id: string): 0 | 1;
   /** Formation at the end of the replay. */
   formationOf(team: 0 | 1): string;
@@ -68,6 +70,8 @@ export interface ReplayHeader {
   formationLog: { t: number; team: 0 | 1; formation: string }[];
   /** Only in the replay that plays the first half of a live match. */
   ht?: HalftimeState | null;
+  /** The first half only. */
+  half?: boolean;
   frameCount: number;
   stride: number;
 }
@@ -153,6 +157,8 @@ export class ReplayMatch implements MatchView {
   readonly score: [number, number];
   readonly byId = new Map<string, Player>();
   readonly ht: HalftimeState | null;
+  /** The first half only. */
+  readonly firstHalfOnly: boolean;
   readonly engine: string;
   private side = new Map<string, 0 | 1>();
   private formations: [string, string];
@@ -175,6 +181,7 @@ export class ReplayMatch implements MatchView {
     this.slotLog = h.slotLog;
     this.formationLog = h.formationLog;
     this.ht = h.ht ?? null;
+    this.firstHalfOnly = !!h.half;
     this.engine = h.engine;
     h.teams.forEach((t, i) => t.players.forEach((p) => { this.byId.set(p.id, p); this.side.set(p.id, i as 0 | 1); }));
   }

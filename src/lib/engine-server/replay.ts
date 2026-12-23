@@ -10,7 +10,7 @@ import type { TimedChange } from '../live-shared.ts';
 import { availableSubs, currentXI, runMatch } from './live.ts';
 
 /** Bump when the replay file changes shape, so stored files are rebuilt. */
-export const REPLAY_FORMAT = 2;
+export const REPLAY_FORMAT = 3;
 
 export interface ReplayInput {
   home: TeamSheet;
@@ -18,7 +18,7 @@ export interface ReplayInput {
   seed: number;
   version: string;
   changes: TimedChange[];
-  /** Add the half-time state (squads, subs left, talk lines) for a live match's first half. */
+  /** A live match's first half: stops just after the whistle, and adds the half-time state (squads, subs left, talk lines). */
   withHalftime?: boolean;
 }
 
@@ -37,23 +37,27 @@ export interface Simulated { m: SpatialMatch; ht: HalftimeState | null }
  * The match a replay shows, simulated from its inputs in one run (the half-time
  * state is read at the whistle on the way). results gets each change's outcome.
  */
-export function simulateReplay(r: ReplayInput, results?: (string | null)[]): Simulated {
+export function simulateReplay(r: ReplayInput, results?: (string | null)[], cache = false): Simulated {
   let ht: HalftimeState | null = null;
   const m = runMatch(r.home, r.away, r.seed, r.changes, r.version, {
     results,
+    cache,
+    untilHalftime: r.withHalftime,
     onHalftime: r.withHalftime ? (at) => { ht = halftimeState(at, r.seed); } : undefined,
   });
+  // the clock stops at the whistle: a few seconds more, so the replay reaches it
+  if (r.withHalftime) m.runUntilTime(m.t + 5);
   return { m, ht };
 }
 
 /** Simulates (unless already done) and packs the replay file. */
 export function buildReplay(r: ReplayInput, sim?: Simulated): Uint8Array {
   const s = sim ?? simulateReplay(r);
-  return replayFile(s.m, r.version, r.withHalftime ? s.ht : null);
+  return replayFile(s.m, r.version, r.withHalftime ? s.ht : null, r.withHalftime);
 }
 
 /** Packs a simulated match. */
-export function replayFile(m: SpatialMatch, version: string, ht: HalftimeState | null = null): Uint8Array {
+export function replayFile(m: SpatialMatch, version: string, ht: HalftimeState | null = null, half = false): Uint8Array {
   return packReplay({
     engine: version,
     teams: m.teams,
@@ -67,6 +71,7 @@ export function replayFile(m: SpatialMatch, version: string, ht: HalftimeState |
     slotLog: m.slotLog,
     formationLog: m.formationLog,
     ht,
+    half,
   }, m.frames, m.frameStride, (b) => new Uint8Array(gzipSync(b, { level: 6 })));
 }
 

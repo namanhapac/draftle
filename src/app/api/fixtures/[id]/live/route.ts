@@ -108,7 +108,8 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const [sheets, engine] = await Promise.all([loadSheets(admin, fixture), engineFor(admin, fixture.game_id)]);
         const seed = newSeed();
         // the first half's replay is stored before any screen asks for it
-        await storeReplay(admin, fixture.game_id, id, inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half', engine_version: engine }, 'first')!);
+        const input = inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half', engine_version: engine }, 'first')!;
+        await storeReplay(admin, fixture.game_id, id, input, simulateReplay(input, undefined, true));
         await update({
           phase: 'first_half', seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
           ht_home_ready: false, ht_away_ready: false, speed: 'normal', anchor_vt: 0,
@@ -165,7 +166,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (body.change && !talksOn) delete body.change.talk;
         if (side && body.change !== undefined) {
           if (body.change) {
-            const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE);
+            const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE, true);
             const problem = applyChange(check, side === 'home' ? 0 : 1, body.change);
             if (problem) return err(problem, 400);
           }
@@ -205,7 +206,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
           else await update({ managing: side });
           // the team as it will be when the change goes in (the next stoppage from here)
           const at = Math.max(vt, ...lastAts(live.changes, live.phase));
-          const m = runMatch(live.home_sheet!, live.away_sheet!, Number(live.seed), allChanges(live.changes, live.ht_changes), live.engine_version ?? UNMARKED_LIVE_ENGINE, { stopAt: at });
+          const m = runMatch(live.home_sheet!, live.away_sheet!, Number(live.seed), allChanges(live.changes, live.ht_changes), live.engine_version ?? UNMARKED_LIVE_ENGINE, { stopAt: at, cache: true });
           if (m.isFinished) return err('The match is over');
           return NextResponse.json({ ok: true, at, minute: Math.ceil(m.currentMinute), team: sideState(m, mine, Number(live.seed), false) });
         }
@@ -222,13 +223,15 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const next = { ...live, changes: list };
         const input = inputFromLive(next, half === 1 ? 'first' : 'final')!;
         const results: (string | null)[] = [];
-        const sim = simulateReplay(input, results);
+        const sim = simulateReplay(input, results, true);
         // the new change is the last in-play one; in-play changes come first in the list
         const problem = results[list.length - 1];
         if (problem !== null && problem !== undefined) return err(problem, 400);
         if (results.length < list.length) return err('The match is over', 400);
-        await storeReplay(admin, fixture.game_id, id, input, sim);
-        if (half === 2) await storeMatch(admin, fixture as FixtureRef, next, live.ht_changes ?? {}, sim.m);
+        await Promise.all([
+          storeReplay(admin, fixture.game_id, id, input, sim),
+          half === 2 ? storeMatch(admin, fixture as FixtureRef, next, live.ht_changes ?? {}, sim.m) : null,
+        ]);
         // play on, unless the other manager is holding the match
         const resume = !live.paused || live.paused_by === side || live.paused_by === null;
         const ok = await update({
@@ -265,7 +268,7 @@ async function teamTalksOn(admin: Admin, gameId: string) {
 
 /** A bot manager gives the in-character talk that suits the score best. */
 function addBotTalks(live: LiveRow, changes: HalftimeChanges, homeHuman: boolean, awayHuman: boolean) {
-  const ht = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE);
+  const ht = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE, true);
   const fit = (tone: TalkTone, diff: number) => SPATIAL.momentum.talk[diff > 0 ? 'ahead' : diff < 0 ? 'behind' : 'level'][tone];
   for (const [side, t, isHuman] of [['home', 0, homeHuman], ['away', 1, awayHuman]] as const) {
     if (isHuman || changes[side]?.talk) continue;
@@ -299,11 +302,10 @@ async function storeMatch(admin: Admin, fixture: FixtureRef, live: LiveRow, chan
 /** Plays out the match with both sides' changes, stores it, and restarts the clock at half-time. */
 async function startSecondHalf(admin: Admin, fixture: FixtureRef, live: LiveRow, changes: HalftimeChanges, now: number) {
   const input = inputFromLive({ ...live, ht_changes: changes, phase: 'second_half' }, 'final')!;
-  const sim = simulateReplay(input);
+  const sim = simulateReplay(input, undefined, true);
   const htT = sim.m.events.find((e) => e.kind === 'halftime')?.t ?? 0;
-  await storeMatch(admin, fixture, live, changes, sim.m);
-  // the second half's replay (the whole match with the changes), from this run
-  await storeReplay(admin, fixture.game_id, fixture.id, input, sim);
+  // the match, and the second half's replay (the whole match with the changes), from this run
+  await Promise.all([storeMatch(admin, fixture, live, changes, sim.m), storeReplay(admin, fixture.game_id, fixture.id, input, sim)]);
   await admin.from('live_matches').update({
     phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null, managing: null,
     phase_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(),

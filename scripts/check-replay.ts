@@ -9,6 +9,7 @@ import { allChanges, type TimedChange } from '../src/lib/live-shared.ts';
 import { unpackReplay, liveRatings } from '../src/lib/engine/match-view.ts';
 import { buildPacing } from '../src/lib/engine/pacing.ts';
 import { ENGINE_VERSION } from '../src/lib/engine-server/run.ts';
+import { forgetAll } from '../src/lib/engine-server/match-cache.ts';
 
 const sql = readFileSync(new URL('../supabase/migrations/20261217100000_real_players.sql', import.meta.url), 'utf8');
 const pool: FootballerRow[] = [];
@@ -83,7 +84,16 @@ check(late.mentalityOf(1) === 'attacking', 'the new game plan holds for the rest
 const built = buildReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: [] });
 check(unpackReplay(built).score.join() === base.score.join(), 'buildReplay simulates the same match');
 const one = unpackReplay(buildReplay({ home: h, away: a, seed, version: ENGINE_VERSION, changes: [], withHalftime: true }));
-check(one.score.join() === m.score.join() && JSON.stringify(one.ht) === JSON.stringify(r.ht), 'one-run first-half replay matches');
+const whistle = m.events.find((e) => e.kind === 'halftime')!.t!;
+const until = (x: { events: typeof m.events }) => JSON.stringify(x.events.filter((e) => (e.t ?? 0) <= whistle).map((e) => [e.t, e.kind, e.team, e.players]));
+const lastFrame = one.frames[one.frames.length - 1][0];
+check(one.firstHalfOnly && until(one) === until(m) && JSON.stringify(one.ht) === JSON.stringify(r.ht) && lastFrame > whistle && lastFrame < whistle + 10, `first-half replay: same first half, half-time state, and stops ${(lastFrame - whistle).toFixed(0)} s after the whistle`);
+// the first half takes about as long to watch on its own as inside the whole match
+for (const speed of ['slow', 'normal', 'fast'] as const) {
+  const real = (x: typeof one, half: boolean) => { const p = buildPacing(x.events, x.frames, x.setPieces, half); let sum = 0; for (let i = 0; i + 1 < x.frames.length && x.frames[i][0] < whistle; i++) sum += (x.frames[i + 1][0] - x.frames[i][0]) / p.rate(i, speed); return sum; };
+  const alone = real(one, true), whole = real(r, false);
+  check(alone < whole * 1.35 && alone > whole * 0.65, `first half on ${speed}: ${alone.toFixed(0)} s on its own, ${whole.toFixed(0)} s inside the whole match`);
+}
 
 // 4. team management button: changes in either half, at any minute
 const at20 = 20 * 60;
@@ -118,6 +128,46 @@ const greedy: TimedChange = { at: at20, half: 1, side: 'home', change: { formati
 const res4: (string | null)[] = [];
 runMatch(h, a, 7, [greedy], undefined, { results: res4 });
 check(!!res4[0], `six subs at once refused (${res4[0]})`);
+
+// 5. carrying on from a remembered moment gives the same match as from kick-off, through a whole live match, on every engine
+const fingerprint = (m: ReturnType<typeof runMatch>) => JSON.stringify([m.events, m.score, m.flights, m.setPieces, m.slotLog, m.frames.length, [...m.frames[m.frames.length - 1]], m.frames.reduce((a, f) => a + f[1] * f[10] + f[2] * f[31], 0), m.possessionTime]);
+for (const version of ['spatial-0.13', ENGINE_VERSION]) {
+  forgetAll();
+  const times: string[] = [];
+  let same = true;
+  const both = (what: string, run: (cache: boolean) => [ReturnType<typeof runMatch>, unknown]) => {
+    let t = performance.now();
+    const [c, cx] = run(true);
+    times.push(`${what} ${Math.round(performance.now() - t)}`);
+    t = performance.now();
+    const [p, px] = run(false);
+    times[times.length - 1] += `/${Math.round(performance.now() - t)}`;
+    if (fingerprint(c) !== fingerprint(p) || JSON.stringify(cx) !== JSON.stringify(px)) { same = false; times[times.length - 1] += ' DIFFERS'; }
+  };
+  const sim = (changes: TimedChange[], withHalftime: boolean) => (cache: boolean): [ReturnType<typeof runMatch>, unknown] => {
+    const res: (string | null)[] = [];
+    const s = simulateReplay({ home: h, away: a, seed: 21, version, changes, withHalftime }, res, cache);
+    return [s.m, [s.ht, res]];
+  };
+  const upTo = (changes: TimedChange[], stopAt: number) => (cache: boolean): [ReturnType<typeof runMatch>, unknown] => [runMatch(h, a, 21, changes, version, { stopAt, cache }), 0];
+  const xiAt = (changes: TimedChange[], stopAt: number) => { const m = runMatch(h, a, 21, changes, version, { stopAt }); return { xi: currentXI(m, 0), subs: availableSubs(m, 0) }; };
+  const c1At = xiAt([], 1330);
+  const c1: TimedChange = { at: 1330, half: 1, side: 'home', change: { formation: '4-3-3', xi: [...c1At.xi.slice(0, 10), c1At.subs[0]], mentality: 'attacking', tactics: { tempo: 'fast' } } };
+  both('kick-off', sim([], true));
+  both('open at 22', upTo([], 1330));
+  both('change at 22', sim([c1], true));
+  both('half-time check', (cache) => [runToHalftime(h, a, 21, [c1], version, cache), 0]);
+  const htC = { home: { xi: currentXI(runToHalftime(h, a, 21, [c1], version), 0), formation: '4-4-2', mentality: 'balanced', tactics: { tempo: 'slow' } } };
+  both('second half', sim(allChanges([c1], htC), false));
+  both('open at 70', upTo(allChanges([c1], htC), at70));
+  const c2At = xiAt(allChanges([c1], htC), at70);
+  const c2: TimedChange = { at: at70, half: 2, side: 'home', change: { formation: '4-4-2', xi: [...c2At.xi.slice(0, 9), c2At.subs[0], c2At.xi[10]], mentality: 'defensive', tactics: {} } };
+  const bad: TimedChange = { at: at70, half: 2, side: 'away', change: { xi: [], mentality: 'defensive', tactics: {} } };
+  both('refused change', sim(allChanges([c1, bad], htC), false));
+  both('change at 70', sim(allChanges([c1, c2], htC), false));
+  both('same again', sim(allChanges([c1, c2], htC), false));
+  check(same, `${version}: remembered and from kick-off give the same match (ms, remembered/from kick-off: ${times.join(', ')})`);
+}
 
 if (fails) { console.log(`${fails} check(s) failed`); process.exit(1); }
 console.log('all checks passed');
