@@ -117,8 +117,8 @@ export interface MatchOptions {
   tactics?: 1 | 2;
   /** The ball (spatial-0.14): 1 = outcomes drawn at the kick, for older matches; 2 = physical ball (default). */
   ball?: 1 | 2;
-  /** Off the ball (spatial-0.15): 1 = shape formulas, for older matches; 2 = every player decides (needs ball 2); 3 = and tactics decide how much a side wants the ball (spatial-0.16); 4 = and so does its players' skill on the ball (spatial-0.17, default). */
-  brain?: 1 | 2 | 3 | 4;
+  /** Off the ball (spatial-0.15): 1 = shape formulas, for older matches; 2 = every player decides (needs ball 2); 3 = and tactics decide how much a side wants the ball (spatial-0.16); 4 = and so does its players' skill on the ball (spatial-0.17); 5 = and players settle on the ball, a deep side guards its box and keepers stay home (spatial-0.18, default). */
+  brain?: 1 | 2 | 3 | 4 | 5;
 }
 
 export type EventKind =

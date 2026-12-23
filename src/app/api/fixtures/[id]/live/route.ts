@@ -6,7 +6,7 @@ import { engineFor } from '@/lib/engine-server/engine-for';
 import { newSeed, UNMARKED_LIVE_ENGINE } from '@/lib/engine-server/run';
 import { shootout } from '@/lib/engine-server/penalties';
 import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
-import { sideState, simulateReplay, type Simulated } from '@/lib/engine-server/replay';
+import { prepareReplay, sideState, simulateReplay, takePrepared, type Simulated } from '@/lib/engine-server/replay';
 import { allChanges, LIVE_SERVER_COLUMNS, type TimedChange } from '@/lib/live-shared';
 import { SPATIAL } from '@/lib/engine/spatial';
 import { botTalk, type TalkTone } from '@/lib/engine/talks';
@@ -27,7 +27,10 @@ export const maxDuration = 300;
 // manager's team as it will be at the next stoppage; 'change' puts a change in
 // there, re-simulates the rest of the match and plays on; 'cancel' closes it.
 //
-// POST { action: 'ready' | 'unready' | 'play' | 'pause' | 'speed' | 'halftime' | 'ht_ready' | 'finish'
+// 'ht_prepare' plays the second half out with the changes a manager has on screen, so it is
+// ready when they press Ready. It saves nothing and tells the browser nothing.
+//
+// POST { action: 'ready' | 'unready' | 'play' | 'pause' | 'speed' | 'halftime' | 'ht_prepare' | 'ht_ready' | 'finish'
 //        | 'manage' | 'change' | 'cancel', ... }
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -154,6 +157,21 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (!live || live.phase !== 'first_half') return NextResponse.json({ ok: true });
         if (now - Date.parse(live.phase_at) < 30_000) return err('Too early for half-time');
         await update({ phase: 'halftime', phase_at: iso(now) }, { phase: 'first_half' });
+        return NextResponse.json({ ok: true });
+      }
+
+      case 'ht_prepare': {
+        if (!side || !live || live.phase !== 'halftime') return NextResponse.json({ ok: true });
+        // Worth doing only for the last one still choosing: before that, the other manager's changes aren't in.
+        const waiting = side === 'home' ? human(away) && !live.ht_away_ready : human(home) && !live.ht_home_ready;
+        if (waiting) return NextResponse.json({ ok: true });
+        const talksOn = await teamTalksOn(admin, fixture.game_id);
+        if (body.change && !talksOn) delete body.change.talk;
+        const changes: HalftimeChanges = { ...((live.ht_changes as HalftimeChanges | null) ?? {}), [side]: body.change ?? null };
+        after(() => {
+          if (talksOn) addBotTalks(live, changes, human(home), human(away));
+          prepareReplay(inputFromLive({ ...live, ht_changes: changes, phase: 'second_half' }, 'final')!);
+        });
         return NextResponse.json({ ok: true });
       }
 
@@ -309,10 +327,11 @@ async function storeMatch(admin: Admin, fixture: FixtureRef, live: LiveRow, chan
 /** Plays out the match with both sides' changes, stores it, and restarts the clock at half-time. */
 async function startSecondHalf(admin: Admin, fixture: FixtureRef, live: LiveRow, changes: HalftimeChanges, now: number) {
   const input = inputFromLive({ ...live, ht_changes: changes, phase: 'second_half' }, 'final')!;
-  const sim = simulateReplay(input, undefined, true);
+  const done = takePrepared(input);
+  const sim = done?.sim ?? simulateReplay(input, undefined, true);
   const htT = sim.m.events.find((e) => e.kind === 'halftime')?.t ?? 0;
   // the match, and the second half's replay (the whole match with the changes), from this run
-  await Promise.all([storeMatch(admin, fixture, live, changes, sim.m), storeReplay(admin, fixture.game_id, fixture.id, input, sim)]);
+  await Promise.all([storeMatch(admin, fixture, live, changes, sim.m), storeReplay(admin, fixture.game_id, fixture.id, input, sim, done?.file)]);
   await admin.from('live_matches').update({
     phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null, managing: null,
     phase_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(),

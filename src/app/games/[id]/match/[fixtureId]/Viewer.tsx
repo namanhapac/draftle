@@ -264,7 +264,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
         onManage: manageable && !manage.open ? openManage : undefined,
         managing: live.paused ? (live.managing && live.managing === mySide ? 'you' : managingName) : null,
         panel: live.phase === 'halftime'
-          ? <Halftime m={m} ht={m.ht} live={live} talksOn={talksOn} look={look} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} />
+          ? <Halftime m={m} ht={m.ht} live={live} talksOn={talksOn} look={look} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} onChoosing={(change) => void act('ht_prepare', { change }, true)} />
           : manage.open && mySide
             ? <TeamManagement key={manage.state?.at ?? 'loading'} m={m} state={manage.state} clubs={clubs} mySide={mySide} busy={manage.busy} err={manage.err} onConfirm={confirmManage} onCancel={closeManage} />
             : null,

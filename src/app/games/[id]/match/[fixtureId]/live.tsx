@@ -1,7 +1,7 @@
 'use client';
 // Pieces of the live match page: the shared clock, who is watching, the
 // pre-match ready-up, the half-time team talk and the two line-ups.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { roleFit, slotLabel } from '@/lib/engine/formations';
@@ -346,7 +346,9 @@ function useSquad(m: MatchView, team: 0 | 1) {
 }
 
 /** Half-time: both managers can make subs and change shape and plan, then ready up. */
-export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, err, busy, talksOn = true, look = null }: {
+export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosing, err, busy, talksOn = true, look = null }: {
+  /** Told what is on screen once the manager has stopped changing it, so the second half can be made ready. */
+  onChoosing?: (change: HalftimeChange | null) => void;
   talksOn?: boolean; look?: Look | null; m: MatchView; ht: HalftimeState | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
   onReady: (change: HalftimeChange | null) => void; err: string | null; busy: boolean;
 }) {
@@ -376,8 +378,19 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, err, bus
   const incoming = cur && start ? cur.xi.filter((id) => !start.xi.includes(id)).length : 0;
   const full = start?.xi.length === 11;
   const withTalk = talksOn && !!side;
+  const change = useMemo<HalftimeChange | null>(() => (plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, talk } : talk ? { talk } : null), [plan, talk]);
+  const choosing = !!mySide && !meReady && !!side && incoming <= subsLeft;
+  const tell = useRef(onChoosing);
+  useEffect(() => { tell.current = onChoosing; });
+  // the other manager readying up can make it worth preparing again
+  const otherReady = readyOf(team === 0 ? 1 : 0);
+  useEffect(() => {
+    if (!choosing) return;
+    const t = setTimeout(() => tell.current?.(change), 1200);
+    return () => clearTimeout(t);
+  }, [choosing, change, otherReady]);
   const readyBtn = (
-    <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, talk } : talk ? { talk } : null)}><Icon name="check" /> Ready for the second half</button>
+    <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(change)}><Icon name="check" /> Ready for the second half</button>
   );
 
   return (

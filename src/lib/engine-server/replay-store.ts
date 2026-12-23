@@ -24,9 +24,9 @@ async function upload(admin: Admin, path: string, file: Uint8Array) {
  * Stores the replay for these inputs, built from an already simulated match
  * when there is one. Called when a match is played so the first viewer never waits.
  */
-export async function storeReplay(admin: Admin, gameId: string, fixtureId: string, input: ReplayInput, sim?: Simulated) {
+export async function storeReplay(admin: Admin, gameId: string, fixtureId: string, input: ReplayInput, sim?: Simulated, file?: Uint8Array) {
   try {
-    await upload(admin, pathOf(gameId, fixtureId, replayKey(input)), buildReplay(input, sim));
+    await upload(admin, pathOf(gameId, fixtureId, replayKey(input)), file ?? buildReplay(input, sim));
   } catch (e) {
     // the replay route builds it on demand if this failed
     console.error('storing replay failed', fixtureId, e);
