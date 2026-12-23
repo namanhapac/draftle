@@ -13,6 +13,8 @@ export interface Run {
   picks: number[];
   club: ClubDraft;
   dare?: Dare;
+  /** The day (UTC) when this is the daily draft. */
+  daily?: string;
   /** Set once the match has been watched. */
   result: { run: string; code: string; card: ResultCard } | null;
 }
