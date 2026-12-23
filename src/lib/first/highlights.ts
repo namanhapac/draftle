@@ -15,7 +15,7 @@ export const RATE = { move: 2.6, shot: 1.15 };
 export const HOLD = { goal: 2.2, miss: 0.7, cut: 0.7 };
 const SHOT_LEAD = 2;
 const MOVE = { min: 7, max: 14 };
-const TARGET = 80;
+export const TARGET = 80;
 
 export const realSeconds = (m: Moment) =>
   HOLD.cut + (m.at - SHOT_LEAD - m.from) / RATE.move + (m.to - m.at + SHOT_LEAD) / RATE.shot + (m.goal ? HOLD.goal : HOLD.miss);
@@ -23,14 +23,15 @@ export const realSeconds = (m: Moment) =>
 /** Match seconds per real second at t inside a moment. */
 export const rateAt = (m: Moment, t: number) => (t < m.at - SHOT_LEAD ? RATE.move : RATE.shot);
 
-export function momentsOf(m: MatchView): Moment[] {
+/** The goals and best chances from `since` on (match seconds), up to `target` real seconds of them. */
+export function momentsOf(m: MatchView, target = TARGET, since = 0): Moment[] {
   const frames = m.frames;
   const indexAt = (t: number) => {
     let lo = 0, hi = frames.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (frames[mid][0] <= t) lo = mid; else hi = mid - 1; }
     return lo;
   };
-  const all = m.events.filter((e) => e.shot && e.t != null).map((e) => {
+  const all = m.events.filter((e) => e.shot && e.t != null && e.t >= since).map((e) => {
     const at = e.t!;
     // the move: back to when the side won the ball or play restarted
     let j = indexAt(at);
@@ -48,7 +49,7 @@ export function momentsOf(m: MatchView): Moment[] {
   let time = picked.reduce((a, x) => a + realSeconds(x.mo), 0);
   for (const x of all.filter((y) => !y.mo.goal).sort((a, b) => b.xg - a.xg)) {
     const s = realSeconds(x.mo);
-    if (time + s > TARGET) break;
+    if (time + s > target) break;
     if (picked.some((p) => x.mo.from < p.mo.to && x.mo.to > p.mo.from)) continue;
     picked.push(x);
     time += s;
