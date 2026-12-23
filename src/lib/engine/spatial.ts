@@ -392,6 +392,8 @@ export const SPATIAL = {
       cutBias: 1,
       /** What still having the ball afterwards is worth to any side, on top of `ball.keep`. */
       keep: 0.008,
+      /** Share of the usual foul chance per challenge: longer spells mean more challenges, and fouls had gone from 21 to 30 a match (the Premier League has about 22). */
+      foul: 0.7,
     },
     // 0.18: guarding the box. Ten men sat in front of goal and a third of the shots still came with nobody within 3 m: men
     // stood off as if each were the last one. Half of it comes from a deep line, half from a defensive mentality.
@@ -2417,7 +2419,7 @@ export class SpatialMatch {
     for (const o of this.teamBodies(def.team)) if (o !== def && !this.isGk(o) && hyp(o.x - att.x, o.y - att.y) < 5) cover++;
     const D = 0.55 * this.e(def, this.isGk(def) ? 'goalkeeping' : 'tackling') + 0.25 * this.e(def, 'acceleration') + 0.2 * this.e(def, 'marking') + 1.2 * Math.min(2, cover);
     const A = 0.5 * this.e(att, 'dribbling') + 0.3 * this.e(att, 'acceleration') + 0.2 * this.e(att, 'firstTouch');
-    const pFoul = SPATIAL.foulPerChallenge * (1 + (raw(def.player, 'aggression') - 10) / 30 + (12 - raw(def.player, 'composure')) / 40) * (inBox(fx(att.team, att.x), fy(att.team, att.y)) ? 0.25 : 1);
+    const pFoul = SPATIAL.foulPerChallenge * (this.b5 ? SPATIAL.brain.settle.foul : 1) * (1 + (raw(def.player, 'aggression') - 10) / 30 + (12 - raw(def.player, 'composure')) / 40) * (inBox(fx(att.team, att.x), fy(att.team, att.y)) ? 0.25 : 1);
     const pBeat = sig((A - D) * 0.18 - SPATIAL.tackleBias) * (1 - pFoul);
     return { pBeat, pFoul };
   }
