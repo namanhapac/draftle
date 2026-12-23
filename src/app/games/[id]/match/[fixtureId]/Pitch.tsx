@@ -35,8 +35,13 @@ export function Pitch({ m, vt, fi, colours, moment }: { m: MatchView; vt: number
   // (the engine puts it straight back on the centre spot).
   const goalIn = m.flights.length ? lastGoalNet(m, vt) : null;
   const inNet = goalIn && !fp && a[5] === 3;
-  const bx = fp ? fp.x : inNet ? (goalIn.side === 1 ? 105.8 : -0.8) : lerp(1);
-  const by = fp ? fp.y : inNet ? goalIn.y : lerp(2), bz = fp ? fp.z : inNet ? 0 : lerp(3);
+  // When the ball goes dead the engine puts it on the restart spot in the very next frame.
+  // Drawing the way there sent every goal flying back to the centre circle instead of into
+  // the net: the ball finishes its own path instead, and a goal ends in the net.
+  const end = !fp && !inNet ? deadBallEnd(m, F[Math.max(0, fi - 1)], a, b, vt) : null;
+  const to = (i: 1 | 2 | 3) => a[i] + (end![i - 1] - a[i]) * k;
+  const bx = fp ? fp.x : inNet ? (goalIn.side === 1 ? 105.8 : -0.8) : end ? to(1) : lerp(1);
+  const by = fp ? fp.y : inNet ? goalIn.y : end ? to(2) : lerp(2), bz = fp ? fp.z : inNet ? 0 : end ? to(3) : lerp(3);
   const trail = fl && hasTrail(fl) && fu > 0.05 ? [0.05, 0.1, 0.15].map((d) => flightPos(fl, fu - d)) : [];
   // The ball turns as it moves: a seam drawn at an angle that follows its path.
   const spin = ((bx * 47 + by * 31) % 360 + 360) % 360;
