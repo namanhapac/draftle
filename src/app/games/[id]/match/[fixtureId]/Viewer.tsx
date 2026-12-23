@@ -770,6 +770,19 @@ function lastGoalNet(m: MatchView, vt: number): { t: number; side: 1 | -1; y: nu
   return null;
 }
 
+/** Where the ball is heading in the quarter second before it goes dead at frame b, or null if b is where it really goes. */
+function deadBallEnd(m: MatchView, prev: ArrayLike<number>, a: ArrayLike<number>, b: ArrayLike<number>, vt: number): [number, number, number] | null {
+  if (a[5] === 3 || b[5] !== 3 || Math.hypot(b[1] - a[1], b[2] - a[2]) < 3) return null;
+  for (let i = m.flights.length - 1; i >= 0; i--) {
+    const f = m.flights[i];
+    if (f.t0 > vt) continue;
+    if (f.kind === 'shot' && f.outcome === 'goal' && f.t0 + f.dur > a[0]) return [f.x1 > 52.5 ? 105.8 : -0.8, f.y1, 0];
+    break;
+  }
+  if (prev[5] === 3) return [a[1], a[2], a[3]];
+  return [a[1] * 2 - prev[1], a[2] * 2 - prev[2], Math.max(0, a[3] * 2 - prev[3])];
+}
+
 function Pitch({ m, vt, fi, colours, moment }: { m: MatchView; vt: number; fi: number; colours: string[]; moment?: SetPieceMoment | null }) {
   const F = m.frames;
   const a = F[fi], b = F[Math.min(F.length - 1, fi + 1)];
@@ -783,8 +796,13 @@ function Pitch({ m, vt, fi, colours, moment }: { m: MatchView; vt: number; fi: n
   // (the engine puts it straight back on the centre spot).
   const goalIn = m.flights.length ? lastGoalNet(m, vt) : null;
   const inNet = goalIn && !fp && a[5] === 3;
-  const bx = fp ? fp.x : inNet ? (goalIn.side === 1 ? 105.8 : -0.8) : lerp(1);
-  const by = fp ? fp.y : inNet ? goalIn.y : lerp(2), bz = fp ? fp.z : inNet ? 0 : lerp(3);
+  // When the ball goes dead the engine puts it on the restart spot in the very next frame.
+  // Drawing the way there sent every goal flying back to the centre circle instead of into
+  // the net: the ball finishes its own path instead, and a goal ends in the net.
+  const end = !fp && !inNet ? deadBallEnd(m, F[Math.max(0, fi - 1)], a, b, vt) : null;
+  const to = (i: 1 | 2 | 3) => a[i] + (end![i - 1] - a[i]) * k;
+  const bx = fp ? fp.x : inNet ? (goalIn.side === 1 ? 105.8 : -0.8) : end ? to(1) : lerp(1);
+  const by = fp ? fp.y : inNet ? goalIn.y : end ? to(2) : lerp(2), bz = fp ? fp.z : inNet ? 0 : end ? to(3) : lerp(3);
   const trail = fl && hasTrail(fl) && fu > 0.05 ? [0.05, 0.1, 0.15].map((d) => flightPos(fl, fu - d)) : [];
   // The ball turns as it moves: a seam drawn at an angle that follows its path.
   const spin = ((bx * 47 + by * 31) % 360 + 360) % 360;
