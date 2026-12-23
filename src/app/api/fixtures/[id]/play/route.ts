@@ -3,8 +3,8 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { playBotFixtures, playFixture } from '@/lib/engine-server/play-fixture';
 
-// Bot matches can run back to back, so allow a minute.
-export const maxDuration = 60;
+// Bot matches can run back to back, a few seconds each, so allow five minutes.
+export const maxDuration = 300;
 
 // Plays a fixture on the server so nobody can tamper with the result.
 // Any manager in the game can trigger it; replaying returns the stored match.

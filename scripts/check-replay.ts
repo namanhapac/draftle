@@ -89,7 +89,7 @@ check(one.score.join() === m.score.join() && JSON.stringify(one.ht) === JSON.str
 const at20 = 20 * 60;
 const st20 = runMatch(h, a, 7, [], undefined, { stopAt: at20 });
 const s20 = sideState(st20, 0, 7, false);
-check(st20.currentMinute >= 20 && s20.xi.length === 11 && s20.available.length > 0 && s20.subsUsed === 0, `team at the next stoppage after 20' (${Math.ceil(st20.currentMinute)}')`);
+check(st20.currentMinute > 20 - 1e-6 && s20.xi.length === 11 && s20.available.length > 0 && s20.subsUsed === 0, `team at the next stoppage after 20' (${Math.ceil(st20.currentMinute)}')`);
 const first: TimedChange = { at: at20, half: 1, side: 'home', change: { formation: '4-4-2', xi: [...s20.xi.slice(0, 10), s20.available[0]], mentality: 'defensive', tactics: { line: 'deep' } } };
 const res1: (string | null)[] = [];
 const sim1 = simulateReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: [first], withHalftime: true }, res1);

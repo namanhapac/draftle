@@ -4,8 +4,8 @@ import { createClient } from '@/lib/supabase/server';
 import { inputFromLive, inputFromMatch, replayLink, type ReplayPart } from '@/lib/engine-server/replay-store';
 import { LIVE_SERVER_COLUMNS, type LiveRow } from '@/lib/live-shared';
 
-// Building a replay that isn't stored yet simulates the match once (about a second).
-export const maxDuration = 30;
+// Building a replay that isn't stored yet simulates the match once (a few seconds).
+export const maxDuration = 60;
 
 // The replay file for a match: a short-lived link to download it. The server
 // simulates every match; the browser only draws the frames in this file.
