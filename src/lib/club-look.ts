@@ -236,10 +236,10 @@ export const kitColours = (l: ClubLook) => ({ primary: l.home.c1, secondary: l.a
 
 const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
 const two = () => { const a = pick(CLUB_COLOURS); let b = pick(CLUB_COLOURS); while (b === a) b = pick(CLUB_COLOURS); return [a, b]; };
-const WORDS = ['North', 'Old', 'Royal', 'Port', 'East', 'Bridge', 'Red', 'Iron', 'West', 'Kings', 'Sutton', 'Castle'];
-const NOUNS = ['Rovers', 'Athletic', 'United', 'City', 'Wanderers', 'Albion', 'Dynamo', 'Sporting', 'Town', 'Rangers', 'Villa', 'Harriers'];
-const NICKS = ['The Gulls', 'The Smiths', 'The Saints', 'The Foxes', 'The Mariners', 'The Owls', 'The Hornets', 'The Lions', 'The Magpies', 'The Bees'];
-const GROUNDS = ['The Riverside', 'Old Mill Lane', 'The Furnace', 'Harbour Park', 'The Den', 'Kingsmeadow', 'Station Road', 'Gasworks Lane', 'The Shed'];
+export const WORDS = ['North', 'Old', 'Royal', 'Port', 'East', 'Bridge', 'Red', 'Iron', 'West', 'Kings', 'Sutton', 'Castle'];
+export const NOUNS = ['Rovers', 'Athletic', 'United', 'City', 'Wanderers', 'Albion', 'Dynamo', 'Sporting', 'Town', 'Rangers', 'Villa', 'Harriers'];
+export const NICKS = ['The Gulls', 'The Smiths', 'The Saints', 'The Foxes', 'The Mariners', 'The Owls', 'The Hornets', 'The Lions', 'The Magpies', 'The Bees'];
+export const GROUNDS = ['The Riverside', 'Old Mill Lane', 'The Furnace', 'Harbour Park', 'The Den', 'Kingsmeadow', 'Station Road', 'Gasworks Lane', 'The Shed'];
 
 export const randomNames = () => { const w = pick(WORDS), n = pick(NOUNS); return { name: `${w} ${n}`, short: (w.slice(0, 2) + n[0]).toUpperCase(), nick: pick(NICKS) }; };
 export const randomCrest = () => { const [cc1, cc2] = two(); return { shape: pick(CREST_SHAPES)[0], pattern: pick(CREST_PATTERNS)[0], emblem: pick(EMBLEMS)[0], cc1, cc2, cc3: pick(['#E9A426', '#F6EEDC', '#22201C', '#C42E24']) }; };

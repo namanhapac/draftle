@@ -5,7 +5,7 @@ import { Icon } from './ui';
 
 /** Address people can write to about their data. Set it to show the contact line. */
 export const CONTACT_EMAIL: string | null = null;
-export const LEGAL_UPDATED = '18 December 2026';
+export const LEGAL_UPDATED = '23 December 2026';
 
 export function LegalPage({ title, children }: { title: string; children: React.ReactNode }) {
   return (

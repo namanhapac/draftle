@@ -1,9 +1,12 @@
 'use client';
 import { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Steps, TopBar } from '@/components/shell';
 import { Icon } from '@/components/ui';
+import { ShareCard } from '@/components/first/ShareCard';
+import { useRun } from '@/lib/first/store';
 
 const BUST = ['....####....', '...######...', '...######...', '...######...', '...######...', '....####....', '.....##.....', '.....##.....', '..########..', '.##########.', '############', '############', '############', '############'];
 
@@ -27,6 +30,10 @@ function YouSticker() {
 function LoginForm() {
   const params = useSearchParams();
   const next = params.get('next')?.startsWith('/') ? params.get('next')! : '/games';
+  // keeping the club from a first match: the page is about that club
+  const keep = next.startsWith('/keep');
+  const run = useRun();
+  const club = keep ? run?.result?.card.clubs[0] ?? null : null;
   const router = useRouter();
   const linkFailed = params.get('error') === 'auth';
   const [mode, setMode] = useState<'signin' | 'signup'>(params.get('mode') === 'signin' || linkFailed ? 'signin' : 'signup');
@@ -54,7 +61,7 @@ function LoginForm() {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { emailRedirectTo: callback() },
+        options: { emailRedirectTo: callback(), ...(keep ? { data: { first_run: new URLSearchParams(next.split('?')[1]).get('run') } } : {}) },
       });
       if (error) setErr(error.message);
       else if (data.session) router.replace(next);
@@ -91,19 +98,25 @@ function LoginForm() {
 
   return (
     <div className="album-wrap">
-      <TopBar border={false} back={{ href: '/', label: 'Back' }} />
+      <TopBar border={false} back={{ href: keep && club ? '/play' : '/', label: 'Back' }} />
       <main className="album auth">
         <div className="album-pages">
           <section className="album-left auth-left">
             <span className="album-stamp">Season 26/27</span>
-            <div className="auth-slot"><YouSticker /></div>
-            <p className="px auth-line">Football&apos;s next<br /><span>Special One...?</span></p>
+            {club && run?.result ? (
+              <div className="fd-keep"><ShareCard card={run.result.card} /></div>
+            ) : (
+              <>
+                <div className="auth-slot"><YouSticker /></div>
+                <p className="px auth-line">Football&apos;s next<br /><span>Special One...?</span></p>
+              </>
+            )}
           </section>
 
           <section className="album-right auth-right">
             <div className="auth-form">
-              {mode === 'signup' && <Steps at={0} next={params.get('next')} />}
-              <h1 className={`px auth-title${mode === 'signup' ? ' long' : ''}`}>{mode === 'signup' ? 'Create account' : 'Sign in'}</h1>
+              {mode === 'signup' && !keep && <Steps at={0} next={params.get('next')} />}
+              <h1 className={`px auth-title${mode === 'signup' || keep ? ' long' : ''}`}>{keep ? `Keep ${club?.name ?? 'your club'}` : mode === 'signup' ? 'Create account' : 'Sign in'}</h1>
               {tabs}
               {sent ? (
                 <div className="panel shadow pad stack">
@@ -132,6 +145,7 @@ function LoginForm() {
                     </button>
                     {err && <p className="err" role="alert" style={{ margin: 0 }}>{err}</p>}
                   </form>
+                  {club && <Link href="/play" className="btn full"><Icon name="back" size={14} /> Not now</Link>}
                 </>
               )}
             </div>

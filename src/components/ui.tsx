@@ -124,7 +124,7 @@ export function Logo({ size, as: Tag = 'span', className }: { size?: number; as?
   return (
     <Tag className={className} style={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: u(0.35), padding: `${u(0.3)} ${u(0.45)}`, margin: 0, background: 'var(--ink)', color: 'var(--card)', borderRadius: 4, lineHeight: 1, fontSize: size ?? 'inherit' }}>
       <Sprite src="/brand/ball.png" w={30} h={30} style={{ width: u(0.9), height: u(0.9) }} />
-      <span className="px" style={{ fontSize: '1em', letterSpacing: '.02em', lineHeight: 1 }}>DRAF-TLE</span>
+      <span className="px" style={{ fontSize: '1em', letterSpacing: '.02em', lineHeight: 1, whiteSpace: 'nowrap' }}>DRAF-TLE</span>
     </Tag>
   );
 }
@@ -169,7 +169,7 @@ export function Shirt({ primary, text, size = 32 }: { primary: string; text: str
 export const initials = (name: string) =>
   name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
-const LINE_COLOUR = { GK: '#E9A426', DEF: '#1D3557', MID: '#13563B', FWD: '#C42E24' } as const;
+export const LINE_COLOUR = { GK: '#E9A426', DEF: '#1D3557', MID: '#13563B', FWD: '#C42E24' } as const;
 
 /** A player's face: their pixel portrait when we have one, else a shirt badge.
  * Small sizes use the square face icon, large ones the card portrait (4:5). */
