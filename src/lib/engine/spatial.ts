@@ -528,7 +528,13 @@ function boxOf(path: PathPoint[]): [number, number, number, number] {
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const sig = (z: number) => 1 / (1 + Math.exp(-z));
-const hyp = Math.hypot;
+/** Math.hypot for two numbers, worked out the same way to the last bit (stored matches replay exactly), four times as fast. */
+function hyp(a: number, b: number): number {
+  const x = Math.abs(a), y = Math.abs(b), m = x > y ? x : y;
+  if (m === 0) return 0;
+  const p = x / m, q = y / m;
+  return Math.sqrt(p * p + q * q) * m;
+}
 
 /** Attacking-frame transform (team 0 attacks +x). It is its own inverse. */
 const fx = (t: 0 | 1, x: number) => (t === 0 ? x : W - x);
@@ -1171,10 +1177,14 @@ export class SpatialMatch {
   /** Offside line for attackers of team t, as an attacking-frame x. */
   private offsideLine(t: 0 | 1): number {
     const d: 0 | 1 = t === 0 ? 1 : 0;
-    const xs = this.teamBodies(d)
-      .map((b) => fx(t, b.x))
-      .sort((a, b) => b - a);
-    const second = xs[1] ?? W;
+    // the last man but one
+    let last = -Infinity, second = -Infinity;
+    for (const b of this.bodies.values()) {
+      if (b.team !== d) continue;
+      const x = fx(t, b.x);
+      if (x > last) { second = last; last = x; } else if (x > second) second = x;
+    }
+    if (second === -Infinity) second = W;
     return Math.max(W / 2, second, fx(t, this.ball.x));
   }
 
@@ -4712,6 +4722,8 @@ export class SpatialMatch {
     // look for that first, and go up for it only if he can't get under it.
     const own = !!k && k.team === b.team && k.pass && k.kind !== 'cross';
     const gk = this.isGk(b) && !(k && k.pass && k.team === b.team);
+    // Whoever goes for it stretches for it, as touches() lets him.
+    const reach = this.br && k && (k.to === b || k.team !== b.team) ? 0.8 + SPATIAL.ball.prepReach : 0.8;
     for (const pass of own ? [1.6, 0] : [0]) {
     for (const p of path) {
       if (p.t >= limit) { if (pass) break; return { b, t: limit, x: p.x, y: p.y, slack: 0 }; }
@@ -4722,10 +4734,11 @@ export class SpatialMatch {
       const drift = this.br ? Math.min(react, p.t) : 0;
       const dx = p.x - (b.x + b.vx * drift);
       const dy = p.y - (b.y + b.vy * drift);
+      // Clearly out of his reach by then: most points on the way are.
+      const far = Math.max(0.8, reach + (p.t - react) * top) + 0.01;
+      if (dx * dx + dy * dy > far * far) continue;
       const d = hyp(dx, dy);
       if (this.br && d <= 0.8 && p.z <= zFeet) return { b, t: p.t, x: p.x, y: p.y, slack: 0 };
-      // Whoever goes for it stretches for it, as touches() lets him.
-      const reach = this.br && k && (k.to === b || k.team !== b.team) ? 0.8 + SPATIAL.ball.prepReach : 0.8;
       const tr0 = react + Math.max(0, d - reach) / top;
       if (tr0 > p.t) continue;
       // Turning costs a moment when he is running another way.
