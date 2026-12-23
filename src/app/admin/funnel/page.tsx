@@ -8,8 +8,8 @@ import { Loader } from '@/components/ui';
 import { STEPS, type Step } from '@/lib/first/steps';
 
 const NAMES: Record<Step, string> = {
-  landed: 'Opened the landing page', picked: 'Took a first card', drafted: 'Finished the draft', kicked_off: 'Kicked off', finished: 'Saw the result',
-  rematch: 'Drafted again', shared: 'Shared the result', keep: 'Tapped Keep', kept: 'Kept the club',
+  landed: 'Opened the landing page', dared: 'Opened a dare', picked: 'Took a first card', drafted: 'Finished the draft', kicked_off: 'Kicked off', finished: 'Saw the result',
+  rematch: 'Drafted again', shared: 'Dared a friend', keep: 'Tapped Keep', kept: 'Kept the club',
 };
 const DAYS = [1, 7, 30] as const;
 

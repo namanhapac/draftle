@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { overLimit, playFirstMatch, poolRows } from '@/lib/engine-server/first-match';
 import { draftOf } from '@/lib/first/deal';
+import { canDare, sharedRun } from '@/lib/first/shared';
 import { asClubLook, GROUNDS, NICKS, NOUNS, WORDS } from '@/lib/club-look';
 
 export const maxDuration = 60;
@@ -12,6 +13,7 @@ const made = (name: string) => { const [w, n, ...rest] = name.split(' '); return
 const Body = z.object({
   seed: z.number().int().min(0).max(1_000_000),
   picks: z.array(z.number().int().min(0).max(2)).length(11),
+  dare: z.string().optional(), // the shared code of the friend's match
   club: z.object({
     name: z.string().refine(made), short: z.string().regex(/^[A-Z]{3}$/), nick: z.string().refine((s) => NICKS.includes(s)),
     ground: z.string().refine((s) => GROUNDS.includes(s)), est: z.string().regex(/^1[89]\d\d$/), look: z.unknown(),
@@ -31,11 +33,13 @@ export async function POST(req: Request) {
   const body = Body.safeParse(json);
   const look = body.success ? asClubLook(body.data.club.look) : null;
   if (!body.success || !look) return NextResponse.json({ error: 'That draft could not be read' }, { status: 400 });
-  const { seed, picks, club } = body.data;
+  const { seed, picks, club, dare: code } = body.data;
   try { draftOf(seed, picks); } catch { return NextResponse.json({ error: 'That draft is not allowed' }, { status: 400 }); }
 
   const admin = createAdminClient();
   try {
+    const dare = code ? await sharedRun(code) : null;
+    if (code && (!dare || dare.seed !== seed || !canDare(dare))) return NextResponse.json({ error: 'That dare is gone' }, { status: 404 });
     const { asker, over } = await overLimit(admin, req.headers.get('x-real-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? 'local');
     if (over) return NextResponse.json({ error: 'That is a lot of matches. Try again in an hour.' }, { status: 429 });
     const enc = new TextEncoder();
@@ -43,7 +47,7 @@ export async function POST(req: Request) {
       async start(out) {
         const line = (x: unknown) => { try { out.enqueue(enc.encode(JSON.stringify(x) + '\n')); } catch { /* the visitor left */ } };
         try {
-          line(await playFirstMatch(admin, seed, picks, { ...club, look }, asker, async (h) => {
+          line(await playFirstMatch(admin, seed, picks, { ...club, look }, asker, dare, async (h) => {
             line(h);
             await new Promise((r) => setTimeout(r, 25)); // lets it leave before the second half keeps the server busy
           }));

@@ -41,5 +41,9 @@ export const PORTRAITS = new Set<string>([
   'gianluigi-donnarumma-1999', 'alisson-1992', 'gabriel-1997', 'nicolo-barella-1997', 'moises-caicedo-2001', 'enzo-fernandez-2001', 'frenkie-de-jong-1997', 'pau-cubarsi-2007', 'rayan-cherki-2003', 'desire-doue-2005', 'serhou-guirassy-1996',
 ]);
 
-export const portraitUrl = (id: string) => (PORTRAITS.has(id) ? `/portraits/${id}.png` : null);
-export const figUrl = (id: string) => (PORTRAITS.has(id) ? `/portraits/${id}-fig.png` : null);
+/** In a dare both sides can have the same player; the second one's id ends in this. */
+export const TWIN = '~2';
+export const realId = (id: string) => (id.endsWith(TWIN) ? id.slice(0, -TWIN.length) : id);
+
+export const portraitUrl = (id: string) => (PORTRAITS.has(realId(id)) ? `/portraits/${realId(id)}.png` : null);
+export const figUrl = (id: string) => (PORTRAITS.has(realId(id)) ? `/portraits/${realId(id)}-fig.png` : null);

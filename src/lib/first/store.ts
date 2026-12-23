@@ -3,12 +3,16 @@
 import { useSyncExternalStore } from 'react';
 import { randomDraft, type ClubDraft } from '../club-look';
 import { draftOf } from './deal';
-import type { ResultCard } from './card';
+import type { CardClub, ResultCard } from './card';
+
+/** A friend's finished draft to beat: their picks from the same cards. */
+export interface Dare { code: string; club: CardClub; picks: number[] }
 
 export interface Run {
   seed: number;
   picks: number[];
   club: ClubDraft;
+  dare?: Dare;
   /** Set once the match has been watched. */
   result: { run: string; code: string; card: ResultCard } | null;
 }
@@ -22,7 +26,7 @@ function load(): Run | null {
     read = true;
     try {
       const r = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Run | null;
-      if (r?.club?.look) { draftOf(r.seed, r.picks); run = r; }
+      if (r?.club?.look) { draftOf(r.seed, r.picks, r.dare?.picks); run = r; }
     } catch { run = null; }
   }
   return run;
@@ -38,5 +42,5 @@ const sub = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; 
 export const useRun = () => useSyncExternalStore<Run | null | undefined>(sub, load, () => undefined);
 
 /** A new draft: your club carries over to a rematch. */
-export const newRun = (seed: number, picks: number[] = []): Run => ({ seed, picks, club: load()?.club ?? randomDraft(), result: null });
+export const newRun = (seed: number, picks: number[] = [], dare?: Dare): Run => ({ seed, picks, club: load()?.club ?? randomDraft(), dare, result: null });
 export const newSeed = () => 1 + Math.floor(Math.random() * 999_999);

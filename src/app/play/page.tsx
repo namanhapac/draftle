@@ -14,7 +14,7 @@ import type { Moment } from '@/lib/first/highlights';
 import type { ResultCard } from '@/lib/first/card';
 import { step } from '@/lib/first/steps';
 import { newRun, newSeed, saveRun, useRun, type Run } from '@/lib/first/store';
-import { portraitUrl } from '@/lib/portraits';
+import { portraitUrl, realId } from '@/lib/portraits';
 
 interface Half { clubs: ResultCard['clubs']; moments: Moment[]; m: ReplayMatch }
 interface Played extends Half { run: string; code: string; card: ResultCard }
@@ -26,10 +26,10 @@ const readable = <T extends { replay: string }>(x: T) => ({ ...x, m: unpackRepla
 interface Asked { key: string; half: Promise<Half>; whole: Promise<Played> }
 let asked: Asked | null = null;
 function play(run: Run): Asked {
-  const key = `${run.seed}:${run.picks.join('')}`;
+  const key = `${run.seed}:${run.picks.join('')}:${run.dare?.code ?? ''}`;
   if (asked?.key === key) return asked;
   const lines = (async () => {
-    const res = await fetch('/api/first/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: run.seed, picks: run.picks, club: run.club }) });
+    const res = await fetch('/api/first/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seed: run.seed, picks: run.picks, club: run.club, dare: run.dare?.code }) });
     if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error ?? 'The match could not be played');
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let text = '';
@@ -94,7 +94,7 @@ function DraftRound({ run, draft }: { run: Run; draft: Draft }) {
   function take(i: number) {
     if (cur) return;
     const picks = [...run.picks, i];
-    const rival = draftOf(run.seed, picks).his[r].i;
+    const rival = draftOf(run.seed, picks, run.dare?.picks).his[r].i;
     if (picks.length === ROUNDS.length) play({ ...run, picks }).whole.catch(() => {}); // the match screen shows what went wrong
     setTaken({ r, i, rival: null });
     setTimeout(() => setTaken({ r, i, rival }), 380);
@@ -104,7 +104,7 @@ function DraftRound({ run, draft }: { run: Run; draft: Draft }) {
     <>
       <ol className="fd-lines" aria-label={`Pick ${r + 1} of 11`}>{ROUNDS.map((_, i) => <li key={i} data-done={i < r} />)}</ol>
       <h1 className="px fd-ask">Pick your {ROUNDS[r].ask}</h1>
-      <Cards key={r} cards={draft.deals[r]} role={ROUNDS[r].role} most={draft.most} taken={cur?.i ?? null} rival={cur?.rival ?? null} onTake={take} />
+      <Cards key={r} cards={draft.deals[r]} role={ROUNDS[r].role} most={draft.most} taken={cur?.i ?? null} rival={cur?.rival ?? null} rivalTag={run.dare ? 'They took' : undefined} onTake={take} />
     </>
   );
 }
@@ -128,7 +128,11 @@ function Match({ run, draft }: { run: Run; draft: Draft }) {
   if (on && show) {
     return (
       <Highlights m={show.m} moments={show.moments} clubs={show.clubs} more={!played}
-        insteadOf={(id) => { const k = draft.his.findIndex((t) => t.card.id === id); return k < 0 ? null : draft.mine[k].card.name; }}
+        insteadOf={(id) => {
+          const k = draft.his.findIndex((t) => t.card.id === realId(id));
+          if (k < 0) return null;
+          return draft.mine[k].card.id === realId(id) ? 'You both took him.' : `You took ${draft.mine[k].card.name} instead.`;
+        }}
         onDone={() => { if (!played) return; step('finished'); saveRun({ ...run, result: { run: played.run, code: played.code, card: played.card } }); }} />
     );
   }
@@ -158,13 +162,13 @@ function Outcome({ run }: { run: Run }) {
   const { card, code, run: id } = run.result!;
   function rematch() {
     step('rematch');
-    saveRun(newRun(newSeed()));
+    saveRun(run.dare ? newRun(run.seed, [], run.dare) : newRun(newSeed()));
     window.scrollTo(0, 0);
   }
   async function share() {
     step('shared');
     const url = `${window.location.origin}/r/${code}`;
-    const text = `${card.clubs[0].name} ${card.score[0]}-${card.score[1]} ${card.clubs[1].name}`;
+    const text = `${card.clubs[0].name} ${card.score[0]}-${card.score[1]} ${card.clubs[1].name}. Same cards, beat my team.`;
     if (navigator.share) {
       try { await navigator.share({ title: 'DRAF-TLE', text, url }); return; } catch (e) { if ((e as Error).name === 'AbortError') return; }
     }
@@ -174,9 +178,9 @@ function Outcome({ run }: { run: Run }) {
     <div className="fd-result">
       <ShareCard card={card} />
       <div className="fd-next">
-        <button type="button" className="btn primary large full" onClick={rematch}><Icon name="refresh" size={16} /> Draft again</button>
+        <button type="button" className="btn primary large full" onClick={rematch}><Icon name="refresh" size={16} /> {run.dare ? 'Try again' : 'Draft again'}</button>
         <button type="button" className="btn dark large full" onClick={() => { step('keep'); router.push(`/keep?run=${id}`); }}><Icon name="check" size={16} /> Keep {card.clubs[0].name}</button>
-        <button type="button" className="btn large full" onClick={share}><Icon name={sent ? 'check' : 'share'} size={16} /> {sent ? 'Link copied' : 'Share result'}</button>
+        <button type="button" className="btn large full" onClick={share}><Icon name={sent ? 'check' : 'share'} size={16} /> {sent ? 'Link copied' : run.dare ? 'Dare them back' : 'Dare a friend'}</button>
       </div>
     </div>
   );
@@ -185,7 +189,7 @@ function Outcome({ run }: { run: Run }) {
 export default function PlayPage() {
   const run = useRun();
   useEffect(() => { if (run === null) saveRun(newRun(OPENER)); }, [run]); // came straight here
-  const draft = useMemo(() => (run ? draftOf(run.seed, run.picks) : null), [run]);
+  const draft = useMemo(() => (run ? draftOf(run.seed, run.picks, run.dare?.picks) : null), [run]);
   return (
     <div className="album-wrap">
       <TopBar border={false} back={{ href: '/', label: 'Back' }} />

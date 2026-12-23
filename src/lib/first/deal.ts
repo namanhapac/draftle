@@ -57,8 +57,12 @@ export function dealOf(seed: number): FirstCard[][] {
 const cheapest = (deal: FirstCard[]) => Math.min(...deal.map((c) => c.price));
 const spent = (t: Taken[]) => t.reduce((a, x) => a + x.card.price, 0);
 
-/** Plays the draft up to the picks made so far. Throws on a pick that isn't allowed. */
-export function draftOf(seed: number, picks: number[]): Draft {
+/**
+ * Plays the draft up to the picks made so far. Throws on a pick that isn't allowed.
+ * In a dare the other side is a friend's finished draft from the same cards (`theirs`),
+ * so both can have the same player.
+ */
+export function draftOf(seed: number, picks: number[], theirs?: number[]): Draft {
   const deals = dealOf(seed);
   const mine: Taken[] = [], his: Taken[] = [];
   const keep = (r: number) => deals.slice(r + 1).reduce((a, d) => a + cheapest(d), 0);
@@ -66,6 +70,11 @@ export function draftOf(seed: number, picks: number[]): Draft {
     const deal = deals[r];
     if (!deal?.[i]) throw new Error('No such card');
     if (deal[i].price > BUDGET - spent(mine) - keep(r)) throw new Error('Too dear');
+    if (theirs) {
+      mine.push({ card: deal[i], i });
+      his.push({ card: deal[theirs[r]], i: theirs[r] });
+      return;
+    }
     // he can pay for either: mostly a coin toss, leaning to the better card, so a first match is winnable
     const rng = new Rng(seed * 104729 + r * 31 + i + 1);
     const rest = [0, 1, 2].filter((k) => k !== i);

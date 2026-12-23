@@ -1,5 +1,5 @@
 /** The steps a new player goes through, in order (public.first_steps). */
-export const STEPS = ['landed', 'picked', 'drafted', 'kicked_off', 'finished', 'rematch', 'shared', 'keep', 'kept'] as const;
+export const STEPS = ['landed', 'dared', 'picked', 'drafted', 'kicked_off', 'finished', 'rematch', 'shared', 'keep', 'kept'] as const;
 export type Step = (typeof STEPS)[number];
 
 /** Counts a step once per tab. Never blocks or fails the page. */
