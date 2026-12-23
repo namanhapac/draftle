@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { FRAME_HEAD, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
-import { clock, describe } from '@/lib/engine/commentary';
+import { clock, describe, worthTelling } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { flightAt, flightPos, hasTrail } from '@/lib/engine/flight';
 import { buildPacing, goalReplays, HALFTIME_HOLD, MATCH_MINUTES, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
@@ -321,8 +321,9 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     const out: Line[] = [];
     // Fouls that lead to a set piece worth showing get a line even in midfield.
     const shownFouls = new Set(setPieceMoments(m.events, m.setPieces).map((sm) => sm.foul).filter(Boolean));
+    const told = worthTelling(m.events);
     for (const e of m.events) {
-      if (e.importance < 1 && !KEY.includes(e.kind) && !shownFouls.has(e)) continue;
+      if (!told.has(e) && !shownFouls.has(e)) continue;
       const raw = describe(m, e, rng);
       if (!raw) continue;
       const [lead, tail] = raw.split('|||');

@@ -161,22 +161,29 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (!live || live.phase !== 'halftime') return err('It is not half-time');
         const expired = now - Date.parse(live.phase_at) > HALFTIME_LIMIT * 1000;
         if (!side && !expired) return err('Only the managers can restart the match', 403);
-        const changes: HalftimeChanges = { ...(live.ht_changes ?? {}) };
         const talksOn = await teamTalksOn(admin, fixture.game_id);
         if (body.change && !talksOn) delete body.change.talk;
-        if (side && body.change !== undefined) {
-          if (body.change) {
-            const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE, true);
-            const problem = applyChange(check, side === 'home' ? 0 : 1, body.change);
-            if (problem) return err(problem, 400);
-          }
-          changes[side] = body.change;
+        if (side && body.change) {
+          const check = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE, true);
+          const problem = applyChange(check, side === 'home' ? 0 : 1, body.change);
+          if (problem) return err(problem, 400);
         }
-        const patch: Record<string, unknown> = { ht_changes: changes };
-        if (side) patch[`ht_${side}_ready`] = true;
-        await update(patch, { phase: 'halftime' });
-        const homeOk = (side === 'home' || live.ht_home_ready || !human(home));
-        const awayOk = (side === 'away' || live.ht_away_ready || !human(away));
+        // Both managers often ready up in the same second. Save on top of the newest row and
+        // only if the other manager hasn't readied since it was read, or one would overwrite
+        // the other's changes and both would think the other is still to come.
+        const other = side === 'home' ? 'away' : 'home';
+        let changes: HalftimeChanges = {}, homeOk = false, awayOk = false, saved = false;
+        for (let i = 0; i < 5 && !saved; i++) {
+          const { data: cur, error } = await admin.from('live_matches').select('phase, ht_changes, ht_home_ready, ht_away_ready').eq('fixture_id', id).single();
+          if (error) throw error;
+          if (cur.phase !== 'halftime') return NextResponse.json({ ok: true, resumed: true });
+          changes = { ...((cur.ht_changes as HalftimeChanges | null) ?? {}) };
+          if (side && body.change !== undefined) changes[side] = body.change;
+          homeOk = side === 'home' || cur.ht_home_ready || !human(home);
+          awayOk = side === 'away' || cur.ht_away_ready || !human(away);
+          saved = !side || await update({ ht_changes: changes, [`ht_${side}_ready`]: true }, { phase: 'halftime', [`ht_${other}_ready`]: cur[`ht_${other}_ready`] });
+        }
+        if (!saved) return err('Could not save your changes. Try again.');
         if (!(homeOk && awayOk) && !expired) return NextResponse.json({ ok: true, waiting: true });
         if (talksOn) addBotTalks(live, changes, human(home), human(away));
         await startSecondHalf(admin, fixture as FixtureRef, live, changes, now);
