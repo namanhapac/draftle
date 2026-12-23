@@ -13,6 +13,8 @@ export default function Privacy() {
         <li><strong>Account details.</strong> Your email address and password (stored hashed by our sign-in provider). If you sign in with Google, we receive your name, email address and profile picture from Google. We do not get your Google password or access to anything else in your Google account.</li>
         <li><strong>Profile.</strong> Your display name and the favourite team you choose.</li>
         <li><strong>Game data.</strong> The games you create or join, your clubs (names, colours, crests), draft picks, lineups, tactics, fixtures and match results. Other managers in the same game can see this.</li>
+        <li><strong>First matches.</strong> If you play before making an account, we keep the teams, the result and a scrambled form of your IP address (to limit how many matches one address can start). The result card stays, so shared links keep working; the rest is deleted after 14 days unless you keep the club.</li>
+        <li><strong>Step counts.</strong> We count how many visits reach each step of a first match. A visit is a random number that lasts until you close the tab and is not linked to you or your account.</li>
         <li><strong>Payments.</strong> If you buy a paid plan, our payment provider handles your payment details. We only keep your plan and a customer reference.</li>
         <li><strong>Technical data.</strong> Our hosting provider keeps standard server logs, such as IP address, browser type and request times, for security and troubleshooting.</li>
       </ul>
@@ -25,10 +27,10 @@ export default function Privacy() {
         <li>To process payments and give you the plan you paid for.</li>
         <li>To keep the service secure and fix problems.</li>
       </ul>
-      <p>We do not sell your data, show ads, or use advertising or analytics trackers.</p>
+      <p>We do not sell your data, show ads, or use advertising or third-party analytics trackers.</p>
 
       <h2>Cookies</h2>
-      <p>We only use cookies needed to keep you signed in. There are no advertising or tracking cookies.</p>
+      <p>We only use cookies needed to keep you signed in. Your first draft is saved in your browser until you replace it. There are no advertising or tracking cookies.</p>
 
       <h2>Who processes data for us</h2>
       <ul>
