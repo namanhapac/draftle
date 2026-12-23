@@ -113,7 +113,7 @@ const at70 = 70 * 60;
 const pre70 = runMatch(h, a, 7, allChanges([first], htCh), undefined, { stopAt: at70 });
 const s70 = sideState(pre70, 0, 7, false);
 check(s70.subsUsed === 1 && s70.mentality === 'balanced', 'team at 70\' carries the first-half and half-time changes');
-const second: TimedChange = { at: at70, half: 2, side: 'home', change: { formation: s70.formation, xi: [...s70.xi.slice(0, 10), s70.available[0]], mentality: 'attacking', tactics: {} } };
+const second: TimedChange = { at: at70, half: 2, side: 'home', change: { formation: s70.formation, xi: [...s70.xi.slice(0, -1), s70.available[0]], mentality: 'attacking', tactics: {} } };
 const res2: (string | null)[] = [];
 const full = simulateReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: allChanges([first, second], htCh) }, res2);
 check(res2.every((x) => x === null), 'every change goes in');
