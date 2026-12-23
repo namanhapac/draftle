@@ -30,7 +30,7 @@ export function Highlights({ m, moments, clubs, more, insteadOf, onDone }: {
   m: ReplayMatch; moments: Moment[]; clubs: [CardClub, CardClub];
   /** The second half is still being played: these are the first half's moments. */
   more: boolean;
-  /** The card you took in the round where the rival took this player. */
+  /** For a goal against you: what you did in the round where the other side took the scorer. */
   insteadOf: (id: string) => string | null; onDone: () => void;
 }) {
   const starts = useMemo(() => {
@@ -96,7 +96,7 @@ export function Highlights({ m, moments, clubs, more, insteadOf, onDone }: {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {face && <img src={face} alt="" className="px-img" />}
             <span className={`px${goal.team ? ' riv' : ''}`}>GOAL</span>
-            <p>{name(goal.shooter)}, {goal.minute}&apos;{instead ? `. You took ${instead} instead.` : ''}</p>
+            <p>{name(goal.shooter)}, {goal.minute}&apos;{instead ? `. ${instead}` : ''}</p>
           </div>
         )}
         {(!now || now.over) && <div className="fd-goal"><span className="px">Full-time</span></div>}

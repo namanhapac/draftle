@@ -14,9 +14,9 @@ export function CardArt({ id, name, role }: { id: string; name: string; role: st
   );
 }
 
-export function Cards({ cards, role, most, taken, rival, onTake }: {
+export function Cards({ cards, role, most, taken, rival, rivalTag = 'Rival takes', onTake }: {
   cards: FirstCard[]; role: string; /** The most this pick may cost. */ most: number;
-  taken: number | null; rival: number | null; onTake: (i: number) => void;
+  taken: number | null; rival: number | null; rivalTag?: string; onTake: (i: number) => void;
 }) {
   return (
     <div className="fd-cards">
@@ -31,7 +31,7 @@ export function Cards({ cards, role, most, taken, rival, onTake }: {
             <span className="fd-sub mono"><span>{role}</span><span>£{p.price}M</span></span>
             <span className="fd-take"><Icon name={dear ? 'x' : 'plus'} size={12} /> {dear ? 'Too dear' : 'Take'}</span>
             {taken === i && <span className="fd-tag px you">Yours</span>}
-            {rival === i && <span className="fd-tag px riv">Rival takes</span>}
+            {rival === i && <span className={`fd-tag px riv${taken === i ? ' too' : ''}`}>{rivalTag}</span>}
           </button>
         );
       })}

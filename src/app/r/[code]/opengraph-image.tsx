@@ -5,7 +5,7 @@ import { ImageResponse } from 'next/og';
 import { initials, lineOf, LINE_COLOUR } from '@/components/ui';
 import { asClubLook, crestGrid, legacyLook } from '@/lib/club-look';
 import { scorers, type CardClub } from '@/lib/first/card';
-import { sharedCard } from '@/lib/first/shared';
+import { sharedRun } from '@/lib/first/shared';
 import { PORTRAITS } from '@/lib/portraits';
 
 export const alt = 'DRAF-TLE result';
@@ -23,7 +23,7 @@ function crest(c: CardClub) {
 }
 
 export default async function Image({ params }: { params: Promise<{ code: string }> }) {
-  const card = await sharedCard((await params).code);
+  const card = (await sharedRun((await params).code))?.card;
   const [digits, px, pxExt, ui, uiExt, ball, star] = await Promise.all([
     asset('digits.ttf'), asset('pixelify-700.woff'), asset('pixelify-ext-700.woff'), asset('instrument-700.woff'), asset('instrument-ext-700.woff'),
     png('brand/ball.png'), card && PORTRAITS.has(card.star.id) ? png(`portraits/${card.star.id}.png`) : null,
@@ -70,7 +70,7 @@ export default async function Image({ params }: { params: Promise<{ code: string
           <span style={{ fontSize: 128, lineHeight: 1, padding: '0 8px' }}>{card.score[0]}-{card.score[1]}</span>
           {side(card.clubs[1], 1)}
         </div>
-        <span style={{ fontSize: 38, color: RED, lineHeight: 1 }}>Can you do better?</span>
+        <span style={{ fontSize: 38, color: RED, lineHeight: 1 }}>Beat my team</span>
       </div>
     </div>,
   );

@@ -7,6 +7,8 @@ import { BUDGET, draftOf, FORMATION, ROUNDS, SLOT_ROUNDS, type Taken } from '../
 import { framesFor, momentsOf, realSeconds, TARGET, type Moment } from '../first/highlights.ts';
 import { POOL } from '../first/pool.ts';
 import type { ResultCard } from '../first/card.ts';
+import type { SharedRun } from '../first/shared.ts';
+import { realId, TWIN } from '../portraits.ts';
 import { packReplay } from '../engine/match-view.ts';
 import { gzipSync } from 'node:zlib';
 import { buildSheet, type FootballerRow } from './sheet.ts';
@@ -61,10 +63,11 @@ export interface FirstHalf { clubs: ResultCard['clubs']; moments: Moment[]; repl
 
 /**
  * Plays a first match: works the draft out again from the seed and picks, simulates it, and stores it.
+ * With a dare the other side is that friend's saved draft instead of a rival.
  * `atHalf` gets the first half's moments as soon as they are known; the whole match starts with the same ones.
  */
-export async function playFirstMatch(admin: Admin, seed: number, picks: number[], club: ClubDraft, asker: string, atHalf: (h: FirstHalf) => Promise<void>) {
-  const draft = draftOf(seed, picks);
+export async function playFirstMatch(admin: Admin, seed: number, picks: number[], club: ClubDraft, asker: string, dare: SharedRun | null, atHalf: (h: FirstHalf) => Promise<void>) {
+  const draft = draftOf(seed, picks, dare?.picks);
   const ids = [...draft.mine, ...draft.his].map((t) => t.card.id);
   const byId = await poolRows(admin);
   const missing = ids.filter((id) => !byId.has(id));
@@ -72,14 +75,18 @@ export async function playFirstMatch(admin: Admin, seed: number, picks: number[]
 
   const [rName, rShort, rPrimary, rSecondary] = rivalOf(seed);
   const mineK = kitColours(club.look);
+  const both = new Set(draft.mine.map((t) => t.card.id).filter((id) => draft.his.some((t) => t.card.id === id)));
   const xiOf = (t: Taken[]) => SLOT_ROUNDS.map((r) => t[r].card.id);
   const clubs = [
     { name: club.name, short: club.short, primary: mineK.primary, secondary: mineK.secondary, look: club.look, ground: club.ground || null, nick: club.nick || null, est: Number(club.est) || null, manager: null as string | null, managerLook: null as unknown, taken: draft.mine },
+    dare ? { ...dare.card.clubs[0], ground: null, nick: null, est: null, manager: null, managerLook: null as unknown, taken: draft.his } :
     { name: rName, short: rShort, primary: rPrimary, secondary: rSecondary, look: legacyLook(rPrimary, rSecondary), ground: null, nick: null, est: null, manager: 'Robo Gaffer', managerLook: BOT_LOOKS[seed % BOT_LOOKS.length] as unknown, taken: draft.his },
   ];
-  const sheets = clubs.map((c) => buildSheet(
-    { id: c.short, name: c.name, short_code: c.short, formation: FORMATION, starting_xi: xiOf(c.taken), bench: [], mentality: 'balanced', tactics: {} },
-    c.taken.map((t) => byId.get(t.card.id)!),
+  // the engine tells players apart by id, so a player both sides have gets a second one
+  const idFor = (side: number) => (id: string) => (side === 1 && both.has(id) ? id + TWIN : id);
+  const sheets = clubs.map((c, side) => buildSheet(
+    { id: side ? 'away' : 'home', name: c.name, short_code: c.short, formation: FORMATION, starting_xi: xiOf(c.taken).map(idFor(side)), bench: [], mentality: 'balanced', tactics: {} },
+    c.taken.map((t) => ({ ...byId.get(t.card.id)!, id: idFor(side)(t.card.id) })),
   ));
   const matchSeed = newSeed();
   const m = openMatch(sheets[0], sheets[1], matchSeed);
@@ -102,7 +109,7 @@ export async function playFirstMatch(admin: Admin, seed: number, picks: number[]
   const card: ResultCard = {
     clubs: cardClubs,
     score: result.score,
-    goals: moments.filter((x) => x.goal).map((x) => ({ id: x.shooter, name: nameOf.get(x.shooter) ?? '', minute: x.minute, team: x.team })),
+    goals: moments.filter((x) => x.goal).map((x) => ({ id: x.shooter, name: nameOf.get(realId(x.shooter)) ?? '', minute: x.minute, team: x.team })),
     star: { id: best.id, name: nameOf.get(best.id) ?? '', role: ROUNDS[draft.mine.findIndex((t) => t.card.id === best.id)].role, rating: best.rating },
     xi: draft.mine.map((t) => t.card.name),
   };
@@ -113,7 +120,7 @@ export async function playFirstMatch(admin: Admin, seed: number, picks: number[]
     clubs: clubs.map(({ taken, ...c }) => ({ ...c, left: Math.max(0, BUDGET - spent(taken)), xi: xiOf(taken), picks: taken.map((t) => ({ id: t.card.id, price: t.card.price })) })),
   };
   const { data: run, error: insErr } = await admin.from('first_runs')
-    .insert({ code: newCode(), seed, picks, card, match, asker }).select('id, code').single();
+    .insert({ code: newCode(), seed, picks, card, match, asker, dare_of: dare?.id ?? null }).select('id, code').single();
   if (insErr) throw insErr;
   return { run: run.id as string, code: run.code as string, card, moments, replay: pack(moments) };
 }
