@@ -1,4 +1,5 @@
 // Signed-in home: turns rows from Supabase into what the home page shows.
+import type { ResultCard } from '@/lib/first/card';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { snake, tableFor, type Club as RoomClub, type Fixture as RoomFixture } from './[id]/types';
 
@@ -12,6 +13,9 @@ export interface HMatch {
 }
 export interface HProfile { id: string; display_name: string; manager_look: unknown }
 
+/** A friend's match against one of your saved teams (my_dares). */
+export interface HDare { code: string; card: ResultCard }
+
 export interface Mgr { name: string; look: Look | null; me: boolean; bot: boolean; onClock?: boolean }
 export interface Row {
   gameId: string; game: string; mode: HGame['mode']; kind: 'live' | 'lobby' | 'done';
@@ -19,7 +23,9 @@ export interface Row {
   managers: Mgr[]; when: string; pos: string; champion: boolean; sort: number;
 }
 export interface UpNext {
-  gameId: string; game: string; tag: string; title: string; managers: Mgr[];
+  href: string; game: string; tag: string; title: string; managers: Mgr[];
+  /** A dare: the friend's club, and its code to remember that you opened it. */
+  dare?: { code: string; club: ResultCard['clubs'][0] };
   deadline: string | null; big?: string; cta: string; icon: 'play' | 'clock' | 'shirt' | 'user';
 }
 export interface Stats { played: number; won: number; titles: number; formation: string; tactic: string; possession: number | null; xg: number | null; xga: number | null }
@@ -44,7 +50,7 @@ export function tacticName(c: Pick<HClub, 'mentality' | 'tactics'>): string {
   return c.mentality === 'attacking' ? 'Attacking' : c.mentality === 'defensive' ? 'Defensive' : 'Balanced';
 }
 
-export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: HClub[], fixtures: HFixture[], matches: HMatch[], profiles: HProfile[]): HomeModel {
+export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: HClub[], fixtures: HFixture[], matches: HMatch[], profiles: HProfile[], dares: HDare[] = []): HomeModel {
   const prof = new Map(profiles.map((p) => [p.id, p]));
   const gameById = new Map(games.map((g) => [g.id, g]));
   const mgr = (c: HClub): Mgr => c.is_bot || !c.owner_id
@@ -54,6 +60,8 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
   const matchBy = new Map(matches.map((m) => [m.fixture_id, m]));
 
   const rows: Row[] = [];
+  // what waits for you, first things first: your pick, a draft, a match, a friend's dare, a lobby.
+  // With none of these, home deals the first cards of a new match.
   let upNext: (UpNext & { rank: number }) | null = null;
   const offer = (u: UpNext, rank: number) => { if (!upNext || rank < upNext.rank) upNext = { ...u, rank }; };
   let played = 0, won = 0;
@@ -118,7 +126,8 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
 
     if (g.status === 'lobby') {
       rows.push({ ...base, kind: 'lobby', home: me.name, suffix: 'lobby', when: `${inGame.length} / ${g.max_players} seats`, pos: '–', sort: 2e13 + Date.parse(g.created_at) });
-      offer({ gameId: g.id, game: g.name, tag: 'Lobby', title: `${inGame.length} / ${g.max_players} seats`, managers, deadline: null, big: g.lobby_code, cta: 'Open lobby', icon: 'user' }, 3);
+      // a lobby nobody has started in two days no longer comes first
+      if (Date.now() - Date.parse(g.created_at) < 2 * 86400_000) offer({ href: `/games/${g.id}`, game: g.name, tag: 'Lobby', title: `${inGame.length} / ${g.max_players} seats`, managers, deadline: null, big: g.lobby_code, cta: 'Open lobby', icon: 'user' }, 4);
     } else if (g.status === 'drafting') {
       const n = inGame.length || 1;
       const onClock = inGame.find((c) => c.draft_position === snake(g.pick_no, n));
@@ -126,7 +135,7 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
       const total = n * g.squad_size;
       rows.push({ ...base, kind: 'live', home: me.name, suffix: 'draft', when: myPick ? 'Your pick' : `${isToday(g.started_at) ? 'Today, ' : ''}pick ${g.pick_no + 1}`, pos: '–', sort: 3e13 + Date.parse(g.started_at ?? g.created_at) });
       offer({
-        gameId: g.id, game: g.name, tag: `Draft live · pick ${g.pick_no + 1} / ${total}`, title: myPick ? 'Your pick' : `${onClock?.name ?? ''} on the clock`,
+        href: `/games/${g.id}`, game: g.name, tag: `Draft live · pick ${g.pick_no + 1} / ${total}`, title: myPick ? 'Your pick' : `${onClock?.name ?? ''} on the clock`,
         managers: managers.map((m, i) => ({ ...m, onClock: inGame[i].id === onClock?.id })), deadline: g.pick_deadline, cta: myPick ? 'Pick now' : 'Open draft', icon: myPick ? 'play' : 'clock',
       }, myPick ? 0 : 1);
     } else {
@@ -138,12 +147,22 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
       rows.push({ ...base, kind: g.status === 'finished' ? 'done' : 'live', ...head, when, pos, sort: (g.status === 'finished' ? 1e13 : 3e13) + Date.parse(lastPlayed?.played_at ?? g.started_at ?? g.created_at) });
       if (g.status === 'in_season' && nextFx) {
         offer({
-          gameId: g.id, game: g.name, tag: nextFx.stage === 'final' ? 'Final' : nextFx.stage === 'semi' ? 'Semi-final' : `Matchday ${nextFx.matchday}`,
+          href: `/games/${g.id}`, game: g.name, tag: nextFx.stage === 'final' ? 'Final' : nextFx.stage === 'semi' ? 'Semi-final' : `Matchday ${nextFx.matchday}`,
           title: `${name(nextFx.home_club_id)} vs ${name(nextFx.away_club_id)}`,
           managers: inGame.filter((c) => c.id === nextFx.home_club_id || c.id === nextFx.away_club_id).map(mgr), deadline: null, cta: 'Set lineup', icon: 'shirt',
         }, 2);
       }
     }
+  }
+
+  if (dares[0]) {
+    const { code, card } = dares[0];
+    const [them, you] = card.clubs, [a, b] = card.score;
+    offer({
+      href: `/r/${code}`, game: you.name, tag: 'Dare', managers: [], deadline: null, dare: { code, club: them },
+      title: a > b ? `${them.name} beat you ${a}-${b}` : a < b ? `You beat ${them.name} ${b}-${a}` : `${them.name} drew ${a}-${b} with you`,
+      cta: 'Take them on', icon: 'play',
+    }, 3);
   }
 
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);

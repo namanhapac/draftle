@@ -4,10 +4,14 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { TopBar } from '@/components/shell';
 import { SiteFooter } from '@/components/legal';
+import { Cards } from '@/components/first/Cards';
+import { draftOf, ROUNDS } from '@/lib/first/deal';
+import { newRun, newSeed, saveRun } from '@/lib/first/store';
 import { Figurine } from '@/components/Figurine';
 import { ProfileMenu } from '@/components/ProfileMenu';
 import { Crest, Icon, Sprite } from '@/components/ui';
 import { philosophyName, shortName, type Look } from '@/lib/kit';
+import { opened } from './opened';
 import type { HomeModel, Mgr, Row } from './home-model';
 
 const MODE: Record<string, [string, string]> = { league: ['League', 'var(--ink)'], tournament: ['Tournament', 'var(--pitch)'], quick: ['Quick game', 'var(--navy)'] };
@@ -51,6 +55,7 @@ function UpNextCard({ u }: { u: NonNullable<HomeModel['upNext']> }) {
           <span style={{ color: 'var(--muted)' }}>{u.game}</span>
         </div>
         <div className="row home-next-mgrs" style={{ gap: 14, flexWrap: 'nowrap' }}>
+          {u.dare && <Crest primary={u.dare.club.primary} secondary={u.dare.club.secondary} look={u.dare.club.look} size={72} />}
           {u.managers.slice(0, 6).map((m, i) => (
             <span key={i} className="stack" style={{ gap: 6, alignItems: 'center' }}>
               <Figurine look={m.look} size={48} frame={false} label={m.name}
@@ -65,8 +70,38 @@ function UpNextCard({ u }: { u: NonNullable<HomeModel['upNext']> }) {
           ) : u.big ? (
             <span className="px" style={{ fontSize: 34, lineHeight: 1, color: 'var(--gold)', textAlign: 'center' }}>{u.big}</span>
           ) : null}
-          <Link href={`/games/${u.gameId}`} className="btn primary large" style={{ justifyContent: 'center' }}><Icon name={u.icon} size={14} /> {u.cta}</Link>
+          <Link href={u.href} onClick={() => { if (u.dare) opened.add(u.dare.code); }} className="btn primary large" style={{ justifyContent: 'center' }}><Icon name={u.icon} size={14} /> {u.cta}</Link>
         </div>
+      </div>
+    </section>
+  );
+}
+
+/** Nothing is waiting: the next match starts right here, with its first pick. */
+function NextDraft() {
+  const router = useRouter();
+  const [seed] = useState(newSeed);
+  const { deals, most } = draftOf(seed, []);
+  const [taken, setTaken] = useState<{ i: number; rival: number | null } | null>(null);
+  useEffect(() => {
+    router.prefetch('/play');
+    return () => setTaken(null); // back from the draft: the cards are on the table again
+  }, [router]);
+  function take(i: number) {
+    if (taken) return;
+    setTaken({ i, rival: null });
+    setTimeout(() => setTaken({ i, rival: draftOf(seed, [i]).his[0].i }), 420);
+    setTimeout(() => { saveRun(newRun(seed, [i])); router.push('/play'); }, 1150);
+  }
+  return (
+    <section aria-labelledby="up-next" className="stack" style={{ gap: 10 }}>
+      <h2 id="up-next" className="lbl" style={{ margin: 0 }}>Up next</h2>
+      <div className="panel dark home-deal">
+        <div className="stack" style={{ gap: 12, alignItems: 'flex-start' }}>
+          <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>New match</span>
+          <span className="px" style={{ fontSize: 40, lineHeight: 1.05 }}>Pick your {ROUNDS[0].ask}</span>
+        </div>
+        <Cards cards={deals[0]} role={ROUNDS[0].role} most={most} taken={taken?.i ?? null} rival={taken?.rival ?? null} onTake={take} />
       </div>
     </section>
   );
@@ -99,9 +134,9 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
       <main className="page" style={{ paddingTop: 44 }}>
         <h1 className="title" style={{ fontSize: 56, marginBottom: 28, overflowWrap: 'anywhere' }}>{greeting()}, {shortName(name)}</h1>
 
-        <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 32 }}>
+        <div className="grid-main home-cols">
           <div className="stack" style={{ gap: 36, minWidth: 0 }}>
-            {model?.upNext && <UpNextCard u={model.upNext} />}
+            {!model ? <div className="panel dark home-wait" aria-hidden="true" /> : model.upNext ? <UpNextCard u={model.upNext} /> : <NextDraft />}
 
             <section className="stack" style={{ gap: 14 }}>
               <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -114,21 +149,13 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
                       ))}
                     </div>
                   )}
-                  {rows.length > 0 && (
-                    <>
-                      <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join</Link>
-                      <Link href="/games/new?tab=new" className="btn primary"><Icon name="plus" size={14} /> New game</Link>
-                    </>
-                  )}
+                  <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join</Link>
+                  <Link href="/games/new?tab=new" className="btn"><Icon name="plus" size={14} /> New game</Link>
                 </div>
               </div>
 
               {model === null ? null : rows.length === 0 ? (
-                <div className="empty stack" style={{ alignItems: 'center', gap: 16, padding: 48 }}>
-                  <Sprite src="trophy.png" w={70} h={80} />
-                  <Link href="/games/new?tab=new" className="btn primary large"><Icon name="play" size={16} /> Start your first draft</Link>
-                  <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join a game</Link>
-                </div>
+                <div className="empty">No games yet</div>
               ) : (
                 <div className="panel shadow" style={{ overflow: 'hidden' }}>
                   <table className="t home-table">
