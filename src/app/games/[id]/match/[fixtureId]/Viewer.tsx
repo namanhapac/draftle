@@ -464,7 +464,8 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
   const big = (playing || (!!live && !live.halftime && !live.paused && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 4;
   const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
-  const keyMoments = events.filter((e) => ['goal', 'yellow', 'red', 'sub', 'injury'].includes(e.kind) && seen(e)).reverse();
+  // a second yellow comes with its red: list the sending-off once
+  const keyMoments = events.filter((e) => ['goal', 'yellow', 'red', 'sub', 'injury'].includes(e.kind) && !(e.kind === 'yellow' && e.importance >= 3) && seen(e)).reverse();
   const moment = started && !done ? moments.find((sm) => vt >= sm.from && vt <= sm.to) ?? null : null;
   const shown = done && row.home_pens != null;
 
