@@ -25,12 +25,13 @@ export const UNMARKED_LIVE_ENGINE = 'spatial-0.13';
  * up to 0.14 players off the ball took formula positions (0.15: every player decides).
  * No version means the live one.
  */
-export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 } {
+export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 | 3 } {
   const version = v ?? ENGINE_VERSION;
   const old = version === 'spatial-0.11' || version === 'spatial-0.12';
   const drawnBall = old || version === 'spatial-0.13';
   const formulaShape = drawnBall || version === 'spatial-0.14';
-  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : 2 };
+  const before16 = formulaShape || version === 'spatial-0.15';
+  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : before16 ? 2 : 3 };
 }
 
 /**
