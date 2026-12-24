@@ -118,6 +118,8 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
         const i = t.findIndex((r) => r.club.id === me.id);
         pos = i >= 0 ? ord(i + 1) : '–';
         champion = g.status === 'finished' && i === 0;
+        // a quick game that ends level has no winner
+        if (g.mode === 'quick' && g.status === 'finished' && t[0] && t[1] && t[0].pts === t[1].pts) { champion = false; pos = 'Draw'; }
       }
       if (g.status === 'finished' && champion) trophies.push({ game: g.name });
     }

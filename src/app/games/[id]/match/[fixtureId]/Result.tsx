@@ -76,6 +76,8 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
   let hero: Hero | null = null;
   if (fixture.stage === 'final') hero = { club: winner, label: 'Champions', trophy: true };
   else if (fixture.stage === 'semi') hero = { club: winner, label: 'Into the final', trophy: false };
+  // a quick game is one match: level at full time is a draw, whatever the table order says
+  else if (game.mode === 'quick') hero = { club: winner, label: winner ? 'Winner' : 'Draw', trophy: !!winner };
   else if (seasonOver && game.mode !== 'tournament') hero = { club: tAfter?.rows[0]?.club ?? null, label: 'Champions', trophy: true };
   else if (clubs.length === 2) hero = { club: winner, label: winner ? 'Winner' : 'Draw', trophy: !!winner };
 
