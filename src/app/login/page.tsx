@@ -7,6 +7,7 @@ import { Steps, TopBar } from '@/components/shell';
 import { Icon } from '@/components/ui';
 import { ShareCard } from '@/components/first/ShareCard';
 import { useRun } from '@/lib/first/store';
+import { tidyCode } from '@/components/CodeBox';
 
 const BUST = ['....####....', '...######...', '...######...', '...######...', '...######...', '....####....', '.....##.....', '.....##.....', '..########..', '.##########.', '############', '############', '############', '############'];
 
@@ -58,10 +59,13 @@ function LoginForm() {
     setErr(null);
     setBusy(true);
     if (mode === 'signup') {
+      // the email link always goes home, so what they signed up for goes on the account (see after-sign-in)
+      const query = new URLSearchParams(next.split('?')[1]);
+      const invite = next.startsWith('/join?') ? tidyCode(query.get('code') ?? '') : '';
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { emailRedirectTo: callback(), ...(keep ? { data: { first_run: new URLSearchParams(next.split('?')[1]).get('run') } } : {}) },
+        options: { emailRedirectTo: callback(), ...(keep ? { data: { first_run: query.get('run') } } : invite ? { data: { invite } } : {}) },
       });
       if (error) setErr(error.message);
       else if (data.session) router.replace(next);
