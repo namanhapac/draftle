@@ -81,6 +81,9 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
   else if (seasonOver && game.mode !== 'tournament') hero = { club: tAfter?.rows[0]?.club ?? null, label: 'Champions', trophy: true };
   else if (clubs.length === 2) hero = { club: winner, label: winner ? 'Winner' : 'Draw', trophy: !!winner };
 
+  // a league or tournament is played again from its last match
+  const quick = game.mode === 'quick';
+  const canAgain = again.can && (quick || hero?.label === 'Champions');
   const myId = clubs.find((c) => c.owner_id === userId)?.id;
   const them = clubs.find((c) => c.id !== myId);
   const playing = fixtures.filter((f) => f.id !== fixture.id && isLive(d.lives?.find((l) => l.fixture_id === f.id)));
@@ -109,11 +112,11 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
 
       {playing.length > 0 && <MatchList title="Still being played" game={game} clubs={clubs} list={playing} lives={d.lives ?? []} />}
 
-      {again.asked && them && <p style={{ textAlign: 'center', fontWeight: 700, margin: 0 }} role="status">{them.name} want a rematch</p>}
+      {quick && again.asked && them && <p style={{ textAlign: 'center', fontWeight: 700, margin: 0 }} role="status">{them.name} want a rematch</p>}
       <div className="row" style={{ justifyContent: 'center', gap: 12 }}>
         <button className="btn" onClick={onBack}><Icon name="play" /> Match</button>
-        <Link className={again.can ? 'btn' : 'btn primary'} href={`/games/${gameId}`}><Icon name="arrow" /> Back to game</Link>
-        {again.can && <button className="btn primary" onClick={again.go} disabled={again.busy}><Icon name="ball" /> {again.asked ? 'Accept rematch' : 'Rematch'}</button>}
+        <Link className={canAgain ? 'btn' : 'btn primary'} href={`/games/${gameId}`}><Icon name="arrow" /> Back to game</Link>
+        {canAgain && <button className="btn primary" onClick={again.go} disabled={again.busy}><Icon name="ball" /> {quick ? (again.asked ? 'Accept rematch' : 'Rematch') : again.asked ? 'Join the next one' : 'Play again'}</button>}
       </div>
       {again.error && <p role="alert" style={{ textAlign: 'center', color: 'var(--red)', margin: 0 }}>{again.error}</p>}
     </div>

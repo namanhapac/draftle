@@ -53,7 +53,7 @@ export function tacticName(c: Pick<HClub, 'mentality' | 'tactics'>): string {
   return c.mentality === 'attacking' ? 'Attacking' : c.mentality === 'defensive' ? 'Defensive' : 'Balanced';
 }
 
-export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: HClub[], fixtures: HFixture[], matches: HMatch[], profiles: HProfile[], dares: HDare[], today: string, table: DailyRow[]): HomeModel {
+export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: HClub[], fixtures: HFixture[], matches: HMatch[], profiles: HProfile[], dares: HDare[], today: string, table: DailyRow[], again: string[] = []): HomeModel {
   const prof = new Map(profiles.map((p) => [p.id, p]));
   const gameById = new Map(games.map((g) => [g.id, g]));
   const mgr = (c: HClub): Mgr => c.is_bot || !c.owner_id
@@ -150,10 +150,11 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
         ? day(lastPlayed?.played_at ?? null)
         : nextFx ? `Next: ${nextFx.stage === 'final' ? 'Final' : nextFx.stage === 'semi' ? 'Semi' : `matchday ${nextFx.matchday} of ${totalDays}`}` : 'Waiting on other games';
       rows.push({ ...base, kind: g.status === 'finished' ? 'done' : 'live', ...head, when, pos, sort: (g.status === 'finished' ? 1e13 : 3e13) + Date.parse(lastPlayed?.played_at ?? g.started_at ?? g.created_at) });
-      // the other manager is waiting in a rematch you have not said yes to
-      if (g.rematch_id && !gameById.has(g.rematch_id) && Date.now() - Date.parse(lastPlayed?.played_at ?? g.created_at) < 2 * 86400_000) {
+      // another manager is waiting in the lobby of the next one
+      if (again.includes(g.id) && Date.now() - Date.parse(lastPlayed?.played_at ?? g.created_at) < 2 * 86400_000) {
         const them = inGame.find((c) => c.id !== me.id);
-        if (them) offer({ href: `/games/${g.id}`, game: g.name, tag: 'Rematch', title: `${them.name} want a rematch`, managers, deadline: null, cta: 'Open', icon: 'ball' }, 1.5);
+        if (g.mode !== 'quick') offer({ href: `/games/${g.id}`, game: g.name, tag: 'Play again', title: 'The next one is waiting for you', managers, deadline: null, cta: 'Open', icon: 'ball' }, 1.5);
+        else if (them) offer({ href: `/games/${g.id}`, game: g.name, tag: 'Rematch', title: `${them.name} want a rematch`, managers, deadline: null, cta: 'Open', icon: 'ball' }, 1.5);
       }
       if (g.status === 'in_season' && nextFx) {
         offer({

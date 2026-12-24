@@ -186,9 +186,12 @@ export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub
             <button className="btn primary large" onClick={onInvite}><Icon name="share" size={16} /> Invite friends</button>
           </span>
         ) : isHost ? (
-          <button className="btn primary large" disabled={starting} onClick={start} style={{ minWidth: 220 }}>
-            <Icon name="play" /> {fill && clubs.length < game.max_players ? 'Start with bots' : 'Start draft'}
-          </button>
+          <span className="row" style={{ gap: 14 }}>
+            {awaited && <span className="row" role="status" style={{ gap: 8, fontWeight: 700 }}><Icon name="clock" /> Waiting for {awaited}</span>}
+            <button className="btn primary large" disabled={starting} onClick={start} style={{ minWidth: 220 }}>
+              <Icon name="play" /> {fill && clubs.length < game.max_players ? 'Start with bots' : 'Start draft'}
+            </button>
+          </span>
         ) : (
           <span className="row" style={{ gap: 8, fontWeight: 700 }}><Icon name="clock" /> Waiting for the host to start</span>
         )}
