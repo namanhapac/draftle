@@ -6,7 +6,11 @@ import { createClient } from '@/lib/supabase/client';
 import { Icon } from '@/components/ui';
 import { isLive, LIVE_LITE, type LiveLite } from './types';
 import { takenTo } from './taken';
+import { useMoveOn } from './useMoveOn';
 
+interface Room {
+  clubs: { id: string; owner_id: string | null; is_bot: boolean }[]; open: { id: string; home_club_id: string; away_club_id: string }[]; lives: LiveLite[];
+}
 interface Mine { id: string; them: string; meReady: boolean; themReady: boolean; live?: LiveLite }
 
 /**
@@ -18,6 +22,9 @@ export function MyMatch({ gameId, fixtureId, userId, ownPage }: { gameId: string
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
   const [mine, setMine] = useState<Mine | null>(null);
+  const [room, setRoom] = useState<Room>({ clubs: [], open: [], lives: [] });
+  // from any match page, including the one that is standing still
+  useMoveOn(gameId, room.clubs, room.open, room.lives);
 
   useEffect(() => {
     let asked = 0;
@@ -29,6 +36,7 @@ export function MyMatch({ gameId, fixtureId, userId, ownPage }: { gameId: string
         supabase.from('live_matches').select(LIVE_LITE).eq('game_id', gameId),
       ]);
       if (n !== asked || !clubs || !open) return;
+      setRoom({ clubs, open, lives: (lives ?? []) as LiveLite[] });
       const me = clubs.find((c) => c.owner_id === userId);
       const f = me && open.find((x) => x.home_club_id === me.id || x.away_club_id === me.id);
       if (!f || f.id === fixtureId || f.matchday !== open[0].matchday) return setMine(null);

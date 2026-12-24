@@ -1,17 +1,15 @@
 import { after, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
-import { finishFixture, loadSheets, playBotFixtures, type FixtureRef } from '@/lib/engine-server/play-fixture';
+import { loadSheets, playBotFixtures, type FixtureRef } from '@/lib/engine-server/play-fixture';
+import { addBotTalks, finishLive, startSecondHalf, storeMatch, teamTalksOn } from '@/lib/engine-server/live-steps';
 import { engineFor } from '@/lib/engine-server/engine-for';
 import { newSeed, UNMARKED_LIVE_ENGINE } from '@/lib/engine-server/run';
-import { shootout } from '@/lib/engine-server/penalties';
 import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
-import { prepareReplay, sideState, simulateReplay, takePrepared, type Simulated } from '@/lib/engine-server/replay';
+import { prepareReplay, sideState, simulateReplay } from '@/lib/engine-server/replay';
 import { allChanges, LIVE_SERVER_COLUMNS, type TimedChange } from '@/lib/live-shared';
-import { SPATIAL } from '@/lib/engine/spatial';
-import { botTalk, type TalkTone } from '@/lib/engine/talks';
 import {
-  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, RESUME_COUNTDOWN, resultOf, runMatch, runToHalftime,
+  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, RESUME_COUNTDOWN, runMatch, runToHalftime,
   type HalftimeChange, type HalftimeChanges, type LiveRow,
 } from '@/lib/engine-server/live';
 
@@ -34,7 +32,6 @@ export const maxDuration = 300;
 // POST { action: 'ready' | 'unready' | 'play' | 'pause' | 'speed' | 'halftime' | 'ht_prepare' | 'ht_ready' | 'finish'
 //        | 'manage' | 'change' | 'cancel', ... }
 
-type Admin = ReturnType<typeof createAdminClient>;
 const err = (error: string, status = 409) => NextResponse.json({ error }, { status });
 
 export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/live'>) {
@@ -201,7 +198,8 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
           if (error) throw error;
           if (cur.phase !== 'halftime') return NextResponse.json({ ok: true, resumed: true });
           changes = { ...((cur.ht_changes as HalftimeChanges | null) ?? {}) };
-          if (side && body.change !== undefined) changes[side] = body.change;
+          // once ready, what they confirmed stands ("Restart the match" sends no changes)
+          if (side && body.change !== undefined && !cur[`ht_${side}_ready`]) changes[side] = body.change;
           homeOk = side === 'home' || cur.ht_home_ready || !human(home);
           awayOk = side === 'away' || cur.ht_away_ready || !human(away);
           saved = !side || await update({ ht_changes: changes, [`ht_${side}_ready`]: true }, { phase: 'halftime', [`ht_${other}_ready`]: cur[`ht_${other}_ready`] });
@@ -275,11 +273,9 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
       case 'finish': {
         if (!live || live.phase !== 'second_half') return NextResponse.json({ ok: true });
         if (now - Date.parse(live.phase_at) < 20_000) return err('Too early for full-time');
-        const { data: match } = await admin.from('matches').select('home_score, away_score, home_pens, away_pens').eq('fixture_id', id).maybeSingle();
-        if (!match) return err('Match not stored', 500);
-        if (!(await update({ phase: 'done', phase_at: iso(now) }, { phase: 'second_half' }))) return NextResponse.json({ ok: true });
-        await finishFixture(admin, fixture as FixtureRef, match);
-        after(() => playBotFixtures(admin, fixture.game_id));
+        const ended = await finishLive(admin, fixture as FixtureRef, now);
+        if (ended === 'not stored') return err('Match not stored', 500);
+        if (!ended) return NextResponse.json({ ok: true });
         return NextResponse.json({ ok: true, done: true });
       }
     }
@@ -290,55 +286,8 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
   }
 }
 
-/** Whether the game uses half-time team talks (a lobby setting, on by default). */
-async function teamTalksOn(admin: Admin, gameId: string) {
-  const { data } = await admin.from('games').select('team_talks').eq('id', gameId).maybeSingle();
-  return data?.team_talks !== false;
-}
-
-/** A bot manager gives the in-character talk that suits the score best. */
-function addBotTalks(live: LiveRow, changes: HalftimeChanges, homeHuman: boolean, awayHuman: boolean) {
-  const ht = runToHalftime(live.home_sheet!, live.away_sheet!, Number(live.seed), live.changes ?? [], live.engine_version ?? UNMARKED_LIVE_ENGINE, true);
-  const fit = (tone: TalkTone, diff: number) => SPATIAL.momentum.talk[diff > 0 ? 'ahead' : diff < 0 ? 'behind' : 'level'][tone];
-  for (const [side, t, isHuman] of [['home', 0, homeHuman], ['away', 1, awayHuman]] as const) {
-    if (isHuman || changes[side]?.talk) continue;
-    const talk = botTalk(ht.teams[t].philosophy, ht.score[t] - ht.score[t === 0 ? 1 : 0], fit);
-    if (talk) changes[side] = { ...(changes[side] ?? {}), talk };
-  }
-}
-
 /** Changes made in this half so far: a new one can't go in before them. */
 function lastAts(changes: TimedChange[] | null | undefined, phase: string): number[] {
   const half = phase === 'first_half' ? 1 : 2;
   return (changes ?? []).filter((c) => c.at !== 'ht' && (c.half ?? 2) === half).map((c) => c.at as number);
-}
-
-/** Stores the match as it now stands (score, events, ratings), with every change made. */
-async function storeMatch(admin: Admin, fixture: FixtureRef, live: LiveRow, changes: HalftimeChanges, m: Simulated['m']) {
-  const seed = Number(live.seed);
-  const res = resultOf(m);
-  const [hs, as] = res.score;
-  const knockout = fixture.stage === 'semi' || fixture.stage === 'final';
-  const pens = knockout && hs === as ? shootout(live.home_sheet!, live.away_sheet!, seed) : null;
-  const { error } = await admin.from('matches').upsert({
-    fixture_id: fixture.id, game_id: fixture.game_id, seed, engine_version: live.engine_version ?? UNMARKED_LIVE_ENGINE,
-    home_sheet: live.home_sheet, away_sheet: live.away_sheet, ht_changes: changes, changes: live.changes ?? [],
-    home_score: hs, away_score: as, home_pens: pens?.score[0] ?? null, away_pens: pens?.score[1] ?? null,
-    events: res.events, stats: pens ? { ...res.stats, shootout: pens.kicks } : res.stats, player_lines: res.playerLines,
-  });
-  if (error) throw error;
-}
-
-/** Plays out the match with both sides' changes, stores it, and restarts the clock at half-time. */
-async function startSecondHalf(admin: Admin, fixture: FixtureRef, live: LiveRow, changes: HalftimeChanges, now: number) {
-  const input = inputFromLive({ ...live, ht_changes: changes, phase: 'second_half' }, 'final')!;
-  const done = takePrepared(input);
-  const sim = done?.sim ?? simulateReplay(input, undefined, true);
-  const htT = sim.m.events.find((e) => e.kind === 'halftime')?.t ?? 0;
-  // the match, and the second half's replay (the whole match with the changes), from this run
-  await Promise.all([storeMatch(admin, fixture, live, changes, sim.m), storeReplay(admin, fixture.game_id, fixture.id, input, sim, done?.file)]);
-  await admin.from('live_matches').update({
-    phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null, managing: null,
-    phase_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(),
-  }).eq('fixture_id', fixture.id).eq('phase', 'halftime');
 }

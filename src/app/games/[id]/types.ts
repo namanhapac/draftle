@@ -9,6 +9,8 @@ export interface Game {
   id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished';
   host_id: string; lobby_code: string; min_players: number; max_players: number; squad_size: number; budget_m: number;
   draft_type: string; pick_seconds: number; pick_no: number; pick_deadline: string | null; draft_starts_at?: string | null; is_public?: boolean; region?: string | null; legs?: number; knockout?: string; fill_bots?: boolean; bot_level?: string; team_talks?: boolean; test_engine?: boolean;
+  /** The rematch of this quick game, and the game this one is a rematch of. */
+  rematch_id?: string | null; rematch_of?: string | null;
 }
 export interface Club {
   id: string; name: string; short_code: string; owner_id: string | null; draft_position: number | null; budget_left_m: number;
@@ -26,8 +28,8 @@ export interface Fixture {
 export interface SquadPlayer { id: string; name: string; short_name: string; nation: string; roles: string[]; attrs: Player['attrs']; overall: number | null; kit_number: number | null }
 
 /** The bits of a live match the game room needs (see live_matches). */
-export interface LiveLite { fixture_id: string; phase: 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done'; home_ready: boolean; away_ready: boolean; phase_at: string }
-export const LIVE_LITE = 'fixture_id, phase, home_ready, away_ready, phase_at';
+export interface LiveLite { fixture_id: string; phase: 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done'; home_ready: boolean; away_ready: boolean; phase_at: string; paused: boolean; speed: 'slow' | 'normal' | 'fast'; anchor_at: string | null }
+export const LIVE_LITE = 'fixture_id, phase, home_ready, away_ready, phase_at, paused, speed, anchor_at';
 export const isLive = (l?: LiveLite) => !!l && (l.phase === 'first_half' || l.phase === 'halftime' || l.phase === 'second_half');
 
 export const CLUB_COLUMNS =

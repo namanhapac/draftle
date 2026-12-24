@@ -70,3 +70,32 @@ export function timedFromHalftime(c: HalftimeChanges | null | undefined): TimedC
 export function allChanges(inPlay: TimedChange[] | null | undefined, ht: HalftimeChanges | null | undefined): TimedChange[] {
   return [...(inPlay ?? []), ...timedFromHalftime(ht)];
 }
+
+// ---------------------------------------------------------------- matches left standing
+
+// A match can hold up other people: the next matchday waits for all of them. So when another
+// manager in the game is waiting, a match that nobody moves on moves on by itself. A match
+// that holds nobody up (a quick game, or you against bots) can stay paused for as long as you like.
+
+/** Seconds a match that others wait for can stay paused before it plays on. */
+export const PAUSE_LIMIT = 300;
+/** Seconds after the half-time clock runs out before it restarts without the managers (their own screens go first). */
+export const HALFTIME_GRACE = 20;
+/** Real seconds a half can take at most, goal replays included. An open screen reports the whistle well before. */
+export const HALF_LIMIT: Record<LiveSpeed, number> = { slow: 600, normal: 360, fast: 240 };
+
+/** The part of a live match that says when it is due to move on. */
+export type LiveClock = Pick<LiveRow, 'phase' | 'paused' | 'speed' | 'anchor_at' | 'phase_at'>;
+
+/** When a match that others wait for moves on by itself (ms), or null while it isn't being played. */
+export function movesOnAt(l: LiveClock): number | null {
+  if (l.phase === 'halftime') return Date.parse(l.phase_at) + (HALFTIME_LIMIT + HALFTIME_GRACE) * 1000;
+  if (l.phase !== 'first_half' && l.phase !== 'second_half') return null;
+  const from = Date.parse(l.anchor_at ?? l.phase_at);
+  return from + (l.paused ? PAUSE_LIMIT : HALF_LIMIT[l.speed]) * 1000;
+}
+
+/** Whether another person in the game waits for this match: anyone managing a club that isn't in it. */
+export function holdsUpOthers(clubs: { id: string; owner_id: string | null; is_bot: boolean }[], f: { home_club_id: string; away_club_id: string }): boolean {
+  return clubs.some((c) => !!c.owner_id && !c.is_bot && c.id !== f.home_club_id && c.id !== f.away_club_id);
+}

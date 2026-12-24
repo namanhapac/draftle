@@ -3,6 +3,7 @@
 
 import type { Match as ChainMatch } from './engine.ts';
 import type { SpatialMatch } from './spatial.ts';
+import { ratingsAt } from './ratings.ts';
 type Match = ChainMatch | SpatialMatch;
 
 export interface TeamStats {
@@ -70,13 +71,12 @@ export function teamStats(m: Match): [TeamStats, TeamStats] {
   return s;
 }
 
-/** Player ratings out of 10, built from what each player actually did. */
+/** Every player's match in numbers, with his rating (see ratings.ts). */
 export function playerLines(m: Match): PlayerLine[] {
   const out: PlayerLine[] = [];
   const goals = new Map<string, number>();
   const assists = new Map<string, number>();
   const xg = new Map<string, number>();
-  const conceded = [0, 0];
   for (const e of m.events) {
     if (!e.shot) continue;
     const shooter = e.players[0];
@@ -84,47 +84,18 @@ export function playerLines(m: Match): PlayerLine[] {
     if (e.shot.outcome === 'goal') {
       goals.set(shooter, (goals.get(shooter) ?? 0) + 1);
       if (e.shot.assist) assists.set(e.shot.assist, (assists.get(e.shot.assist) ?? 0) + 1);
-      conceded[e.team === 0 ? 1 : 0]++;
     }
   }
-  const result = [Math.sign(m.score[0] - m.score[1]), Math.sign(m.score[1] - m.score[0])];
+  const ratings = ratingsAt(m);
   const endMinute = 90;
   for (const st of m.states.values()) {
     const p = m.byId.get(st.id)!;
     const c = m.counters.get(st.id)!;
     const minutes = st.appeared ? (st.minutesOff ?? endMinute) - st.minutesOn : 0;
-    const g = goals.get(st.id) ?? 0;
-    const a = assists.get(st.id) ?? 0;
-    let rating: number | null = null;
-    if (st.appeared) {
-      const isGk = p.roles[0] === 'GK';
-      const isDef = ['CB', 'LB', 'RB'].includes(p.roles[0]);
-      let r = 6.3;
-      r += g * (isDef ? 1.2 : 1.0);
-      r += a * 0.6;
-      r += c.keyPasses * 0.12;
-      r += (c.onTarget - g) * 0.08;
-      r -= Math.max(0, c.shots - c.onTarget - 2) * 0.05;
-      r += (c.tackles + c.interceptions) * (isDef ? 0.07 : 0.05);
-      r -= c.fouls * 0.06;
-      r += c.saves * 0.22;
-      if (isGk || isDef) {
-        const ga = conceded[st.team];
-        r += ga === 0 ? 0.5 : -0.25 * ga;
-      }
-      r += result[st.team] * 0.25;
-      // Booked or sent off.
-      for (const e of m.events) {
-        if (e.players[0] !== st.id) continue;
-        if (e.kind === 'yellow') r -= 0.3;
-        if (e.kind === 'red') r -= 1.2;
-      }
-      // Short cameos drift toward 6.5.
-      const w = Math.min(1, minutes / 60);
-      r = 6.5 + (r - 6.5) * Math.max(0.3, w);
-      rating = Math.round(Math.max(3, Math.min(10, r)) * 10) / 10;
-    }
-    out.push({ id: st.id, name: p.name, team: st.team, minutes: Math.max(0, minutes), goals: g, assists: a, shots: c.shots, xg: Math.round((xg.get(st.id) ?? 0) * 100) / 100, rating });
+    out.push({
+      id: st.id, name: p.name, team: st.team, minutes: Math.max(0, minutes), goals: goals.get(st.id) ?? 0, assists: assists.get(st.id) ?? 0,
+      shots: c.shots, xg: Math.round((xg.get(st.id) ?? 0) * 100) / 100, rating: st.appeared ? ratings.get(st.id) ?? null : null,
+    });
   }
   return out;
 }

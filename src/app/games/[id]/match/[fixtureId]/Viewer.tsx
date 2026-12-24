@@ -3,15 +3,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
-import { clock, describe, worthTelling } from '@/lib/engine/commentary';
+import { clock, Narrator, worthTelling } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { buildPacing, goalReplays, HALFTIME_HOLD, MATCH_MINUTES, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
-import { LIVE_COLUMNS, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
+import { holdsUpOthers, LIVE_COLUMNS, movesOnAt, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { hexDist, Pitch } from './Pitch';
 import { Result } from './Result';
 import { MyMatch } from '../../MyMatch';
-import { Halftime, Lineups, makeTimeline, Pregame, TeamManagement, useLiveVt, useReplay, useServerOffset, useWatchers, Watchers, type ManageState, type Watcher } from './live';
+import { Halftime, Lineups, makeTimeline, Pregame, TeamManagement, TopRatings, useLiveVt, useReplay, useServerOffset, useWatchers, Watchers, type ManageState, type Watcher } from './live';
 import type { HalftimeChange } from '@/lib/live-shared';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
 import { Loader, Crest, Icon, Logo } from '@/components/ui';
@@ -66,6 +66,8 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   const [myName, setMyName] = useState<string | null>(null);
   const [myLook, setMyLook] = useState<Look | null>(null);
   const [talksOn, setTalksOn] = useState(true);
+  /** Another manager in the game waits for this match, so it can't stand still for ever. */
+  const [awaited, setAwaited] = useState(false);
   const [showResult, setShowResult] = useState(false);
   const offset = useServerOffset();
 
@@ -73,11 +75,13 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     const { data: f } = await supabase.from('fixtures').select(FIXTURE_COLUMNS).eq('id', fixtureId).maybeSingle();
     if (!f) return setErr('Match not found, or you are not in this game.');
     setFixture(f as Fixture);
-    const [{ data: cs }, { data: lv }, { data: g }] = await Promise.all([
+    const [{ data: cs }, { data: lv }, { data: g }, { data: all }] = await Promise.all([
       supabase.from('clubs').select(CLUB_COLUMNS).in('id', [f.home_club_id, f.away_club_id]),
       supabase.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', fixtureId).maybeSingle(),
       supabase.from('games').select('team_talks').eq('id', gameId).maybeSingle(),
+      supabase.from('clubs').select('id, owner_id, is_bot').eq('game_id', gameId),
     ]);
+    setAwaited(holdsUpOthers(all ?? [], f));
     setTalksOn(g?.team_talks !== false);
     const h = cs?.find((c) => c.id === f.home_club_id);
     const a = cs?.find((c) => c.id === f.away_club_id);
@@ -88,7 +92,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
       if (data) setRow(data as MatchRow);
     }
     setLoaded(true);
-  }, [supabase, fixtureId]);
+  }, [supabase, fixtureId, gameId]);
 
   const isDemo = !!demo;
   useEffect(() => {
@@ -151,7 +155,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
 
   if (inPlay && live?.seed != null) {
-    return <>{appbar}<LiveMatch live={live} clubs={clubs} fixture={fixture} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} /></>;
+    return <>{appbar}<LiveMatch live={live} clubs={clubs} fixture={fixture} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} awaited={awaited} /></>;
   }
 
   if (fixture.status !== 'played') {
@@ -186,8 +190,8 @@ function Replay({ row, clubs, fixture, atEnd, watchers, onContinue }: { row: Mat
 }
 
 /** The match as it happens: same moment on every screen. */
-function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, actionErr, talksOn, look }: {
-  talksOn: boolean; look: Look | null; live: LiveRow; clubs: [Club, Club]; fixture: Fixture; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
+function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, actionErr, talksOn, look, awaited }: {
+  awaited: boolean; talksOn: boolean; look: Look | null; live: LiveRow; clubs: [Club, Club]; fixture: Fixture; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
   act: (a: string, extra?: Record<string, unknown>, quiet?: boolean) => Promise<boolean>; busy: boolean; actionErr: string | null;
 }) {
   const second = live.phase === 'second_half';
@@ -208,21 +212,22 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
   const lastT = frames.length ? frames[frames.length - 1][0] : 0;
   const { vt, countdown, replay } = useLiveVt(m ? live : null, timeline, htT, lastT, offset);
 
-  // the first screen to reach the whistle tells the server
+  // the first screen to reach the whistle tells the server, and asks again if that didn't get through
   const told = useRef('');
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!m) return;
     const tag = `${live.phase}:${live.fixture_id}`;
     if (told.current === tag) return;
     if (live.phase === 'first_half' && vt >= htT && htT > 0) {
       told.current = tag;
-      act('halftime', {}, true).then((ok) => { if (!ok) setTimeout(() => { told.current = ''; }, 4000); });
+      act('halftime', {}, true).then((ok) => { if (!ok) setTimeout(() => { told.current = ''; setRetry((n) => n + 1); }, 4000); });
     }
     if (live.phase === 'second_half' && vt >= lastT && lastT > 0) {
       told.current = tag;
-      act('finish', {}, true).then((ok) => { if (!ok) setTimeout(() => { told.current = ''; }, 4000); });
+      act('finish', {}, true).then((ok) => { if (!ok) setTimeout(() => { told.current = ''; setRetry((n) => n + 1); }, 4000); });
     }
-  }, [m, vt, htT, lastT, live.phase, live.fixture_id, act]);
+  }, [m, vt, htT, lastT, live.phase, live.fixture_id, act, retry]);
 
   // team management: the match holds for everyone while a manager has it open
   const [manageRaw, setManage] = useState<{ open: boolean; phase?: string; state: ManageState | null; busy: boolean; err: string | null }>({ open: false, state: null, busy: false, err: null });
@@ -261,6 +266,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
       live={{
         vt, countdown, replay, speed: live.speed, halftime: live.phase === 'halftime',
         paused: live.paused && live.phase !== 'halftime',
+        playsOnAt: awaited && live.paused ? (movesOnAt(live) ?? 0) - offset : null,
         pausedBy: live.paused_by ? clubs[live.paused_by === 'home' ? 0 : 1].name : null,
         onSpeed: mySide ? (s) => act('speed', { speed: s, vt }, true) : undefined,
         onPlay: mySide ? () => act('play', {}, true) : undefined,
@@ -268,7 +274,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
         onManage: manageable && !manage.open ? openManage : undefined,
         managing: live.paused ? (live.managing && live.managing === mySide ? 'you' : managingName) : null,
         panel: live.phase === 'halftime'
-          ? <Halftime m={m} ht={m.ht} live={live} talksOn={talksOn} look={look} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} onChoosing={(change) => void act('ht_prepare', { change }, true)} />
+          ? <Halftime awaited={awaited} m={m} ht={m.ht} live={live} talksOn={talksOn} look={look} clubs={clubs} mySide={mySide} offset={offset} busy={busy} err={actionErr} onReady={(change) => act('ht_ready', { change })} onChoosing={(change) => void act('ht_prepare', { change }, true)} />
           : manage.open && mySide
             ? <TeamManagement key={manage.state?.at ?? 'loading'} m={m} state={manage.state} clubs={clubs} mySide={mySide} busy={manage.busy} err={manage.err} onConfirm={confirmManage} onCancel={closeManage} />
             : null,
@@ -282,6 +288,8 @@ export interface LiveControl {
   replay: { k: number; s: number } | null;
   /** Held by a manager, or waiting for one to press play at kick-off. */
   paused: boolean; pausedBy: string | null;
+  /** While paused with others waiting for the match: when it plays on by itself (this device's clock, ms). */
+  playsOnAt?: number | null;
   /** Only the two managers get these. */
   onSpeed?: (s: Speed) => void;
   onPlay?: () => void;
@@ -314,14 +322,14 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   // Commentary lines, written once in ledger order so the wording is stable.
   const lines = useMemo<Line[]>(() => {
     if (!m) return [];
-    const rng = new Rng(Number(row.seed) + 7);
+    const narrator = new Narrator(m, new Rng(Number(row.seed) + 7));
     const out: Line[] = [];
     // Fouls that lead to a set piece worth showing get a line even in midfield.
     const shownFouls = new Set(setPieceMoments(m.events, m.setPieces).map((sm) => sm.foul).filter(Boolean));
     const told = worthTelling(m.events);
     for (const e of m.events) {
       if (!told.has(e) && !shownFouls.has(e)) continue;
-      const raw = describe(m, e, rng);
+      const raw = narrator.line(e);
       if (!raw) continue;
       const [lead, tail] = raw.split('|||');
       const t = e.t ?? 0;
@@ -336,10 +344,10 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
       const tk = sp.taker ? m.byId.get(sp.taker)?.shortName ?? 'The taker' : 'The taker';
       const yards = Math.round(sp.dist * 1.094);
       const lead = sp.kind === 'penalty'
-        ? rng.pick([`${tk} places the ball on the spot. Everyone else waits on the edge of the box.`, `${tk} steps up. Just the keeper to beat from twelve yards.`])
+        ? narrator.pick('set-pen', [`${tk} places the ball on the spot. Everyone else waits on the edge of the box.`, `${tk} takes the ball. Just the keeper to beat from twelve yards.`])
         : sp.direct
-          ? rng.pick([`${tk} stands over it, ${yards} yards out. The wall is set.`, `${tk} lines up the free kick from ${yards} yards. The keeper organises his wall.`])
-          : rng.pick([`${tk} gets ready to swing it in. Bodies lined up on the edge of the box.`, `${tk} to deliver. The defence holds a line, the runners wait for the cue.`]);
+          ? narrator.pick('set-shot', [`${tk} stands over it, ${yards} yards out. The wall is set.`, `${tk} lines up the free kick from ${yards} yards. The keeper organises his wall.`, `${yards} yards out, and ${tk} fancies this.`])
+          : narrator.pick('set-cross', [`${tk} gets ready to swing it in. Bodies lined up on the edge of the box.`, `${tk} to deliver. The defence holds a line, the runners wait for the cue.`, `${tk} has his hand up. This is going into the box.`, `Everyone is forward for this one. ${tk} over the ball.`]);
       const at = Math.max(sp.t0 + 0.5, sp.at - 2.5);
       out.push({ at, end: at, lead, e: { ...sm.foul, t: at, kind: 'foul' }, tag: 'setpiece', label: SP_LABEL[sp.kind] });
     }
@@ -582,6 +590,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
                     ? live.onPlay ? 'Either manager can press play. It starts on every screen at once.' : 'Waiting for a manager to press play'
                     : `${live.pausedBy ?? 'A manager'} paused the match${live.onPlay ? '' : '. Waiting for a manager to resume.'}`}
                 </span>
+                {live.playsOnAt != null && <PlaysOn at={live.playsOnAt} />}
               </div>
             )}
             {flash != null && !done && !rp && (
@@ -649,6 +658,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
                     );
                   })}
                 </div>
+                {started && <TopRatings m={m} vt={vt} clubs={clubs} finalLines={done && !live ? row.player_lines : undefined} />}
                 <div className="panel-head" style={{ padding: '8px 16px', borderTop: '2px solid var(--ink)' }}><span className="lbl">Key moments</span></div>
                 {keyMoments.length ? keyMoments.map((e, i) => {
                   const c = clubs[e.team];
@@ -667,21 +677,6 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
                     </div>
                   );
                 }) : <div className="pad"><div className="empty">No goals or cards yet</div></div>}
-                {done && row.player_lines.some((l) => l.rating != null) && (
-                  <>
-                    <div className="panel-head" style={{ padding: '8px 16px', borderTop: '2px solid var(--ink)' }}><span className="lbl">Top ratings</span><Icon name="star" /></div>
-                    {[...row.player_lines].filter((l) => l.rating != null).sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 6).map((l) => {
-                      const c = l.team === 0 ? home : away;
-                      return (
-                        <div key={l.id} className="row" style={{ padding: '8px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
-                          <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} />
-                          <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{l.name}</span>
-                          <span className="px" style={{ fontSize: 18, color: (l.rating ?? 0) >= 8 ? 'var(--pitch)' : 'var(--ink)' }}>{l.rating?.toFixed(1)}</span>
-                        </div>
-                      );
-                    })}
-                  </>
-                )}
               </div>
             )}
             {tab === 'lineups' && m && (
@@ -705,6 +700,14 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
       </div>
     </>
   );
+}
+
+/** Counts down to the moment a paused match goes on by itself, because the next matchday waits for it. */
+function PlaysOn({ at }: { at: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
+  const s = Math.max(0, Math.ceil((at - now) / 1000));
+  return <span style={{ color: 'var(--ground)', fontSize: 14 }}>Others are waiting, so it plays on in <span className="mono" style={{ fontWeight: 700, color: 'var(--gold)' }}>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span></span>;
 }
 
 /** The newest commentary line, large under the pitch, so nobody has to look away from the play. */

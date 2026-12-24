@@ -17,6 +17,7 @@ import { DraftRail, LobbyRail, MatchRail, TableRail } from './Rail';
 import { ClubSheet, InviteSheet } from './Sheets';
 import { DemoMode } from './demo';
 import { takenTo } from './taken';
+import { useMoveOn } from './useMoveOn';
 
 // The game room: lobby, draft, season hub, squads and tables in one page.
 // Realtime pushes every pick and status change to everyone in the game.
@@ -232,6 +233,16 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
       .then(({ data }) => setSquad((data ?? []) as SquadPlayer[]));
   }, [supabase, game?.status, myPickIds, isDemo]);
 
+  // a rematch waits for the club you just played
+  const rematchOf = game?.status === 'lobby' && clubs.length === 1 ? game.rematch_of ?? null : null;
+  const [awaitedClub, setAwaited] = useState<string | null>(null);
+  useEffect(() => {
+    if (!rematchOf || isDemo) return;
+    supabase.from('clubs').select('name').eq('game_id', rematchOf).neq('owner_id', userId).limit(1)
+      .then(({ data }) => setAwaited(data?.[0]?.name ?? null));
+  }, [supabase, rematchOf, userId, isDemo]);
+  const awaited = rematchOf ? awaitedClub : null;
+
   // Bot vs bot fixtures play themselves: when one is up next, ask the server to
   // play it (it plays every bot-only fixture up to the next human match).
   const botsDue = useMemo(() => {
@@ -247,6 +258,8 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     if (!botsDue || isDemo) return;
     fetch(`/api/games/${gameId}/play-bots`, { method: 'POST' }).then(() => load(), () => {});
   }, [botsDue, gameId, load, isDemo]);
+
+  useMoveOn(gameId, clubs, fixtures, lives, isDemo);
 
   // When my match kicks off (both managers confirmed), take me to it.
   const myClubId = myClub?.id;
@@ -338,7 +351,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
           ? <MatchRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />
           : <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />)}
         <div className="room-main">
-          {game.status === 'lobby' && <Lobby game={game} clubs={clubs} managers={managers} userId={userId} call={call} onEditClub={() => setSheet('club')} onInvite={() => setSheet('invite')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
+          {game.status === 'lobby' && <Lobby awaited={awaited} game={game} clubs={clubs} managers={managers} userId={userId} call={call} onEditClub={() => setSheet('club')} onInvite={() => setSheet('invite')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
           {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} startView={demo?.draftView} />}
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
           {!setup && current === 'squad' && (
@@ -360,7 +373,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
                 : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
           )}
           {!setup && current === 'hub' && (
-            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} squadSize={squad.length} onTab={setTab} onKickOff={(id) => kickOff(id, true)} />
+            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} userId={userId} squadSize={squad.length} onTab={setTab} onKickOff={(id) => kickOff(id, true)} />
           )}
           {!setup && current === 'table' && !quick && <TableTab game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} />}
         </div>

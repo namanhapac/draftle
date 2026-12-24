@@ -6,7 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { roleFit, slotLabel } from '@/lib/engine/formations';
 import type { GoalReplay, Pacing, Speed } from '@/lib/engine/pacing';
-import { liveRatings, unpackReplay, type HalftimeSide, type HalftimeState, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
+import { liveRatings, ratingMoment, unpackReplay, type HalftimeSide, type HalftimeState, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { HALFTIME_LIMIT, type HalftimeChange, type LiveRow } from '@/lib/live-shared';
 import type { MatchEvent } from '@/lib/engine/types';
 import { PHILOSOPHY_LABEL } from '@/lib/engine/talks';
@@ -346,7 +346,9 @@ function useSquad(m: MatchView, team: 0 | 1) {
 }
 
 /** Half-time: both managers can make subs and change shape and plan, then ready up. */
-export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosing, err, busy, talksOn = true, look = null }: {
+export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosing, err, busy, talksOn = true, look = null, awaited = false }: {
+  /** Other managers wait for this match: it restarts when the clock runs out, with what is on screen. */
+  awaited?: boolean;
   /** Told what is on screen once the manager has stopped changing it, so the second half can be made ready. */
   onChoosing?: (change: HalftimeChange | null) => void;
   talksOn?: boolean; look?: Look | null; m: MatchView; ht: HalftimeState | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number;
@@ -389,6 +391,15 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosi
     const t = setTimeout(() => tell.current?.(change), 1200);
     return () => clearTimeout(t);
   }, [choosing, change, otherReady]);
+  const restart = useRef(onReady);
+  useEffect(() => { restart.current = onReady; });
+  const timeUp = awaited && left === 0 && choosing;
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!timeUp || sent.current) return;
+    sent.current = true;
+    restart.current(change);
+  }, [timeUp, change]);
   const readyBtn = (
     <button className="btn primary" disabled={busy || incoming > subsLeft} onClick={() => onReady(change)}><Icon name="check" /> Ready for the second half</button>
   );
@@ -504,14 +515,51 @@ export function TeamManagement({ m, state, clubs, mySide, onConfirm, onCancel, b
   );
 }
 
+// ---------------------------------------------------------------- ratings
+
+/** Match seconds a player's rating is compared over for the arrow next to it. */
+const TREND = 300;
+
+/** The six best on the pitch so far, with an arrow for anyone whose rating has moved in the last five minutes. */
+export function TopRatings({ m, vt, clubs, finalLines }: { m: MatchView | null; vt: number; clubs: [Club, Club]; finalLines?: { id: string; name: string; team: 0 | 1; rating: number | null }[] }) {
+  const at = m ? ratingMoment(m, vt) : 0;
+  const rows = useMemo(() => {
+    const best = <T extends { rating: number | null }>(list: T[]) => list.filter((l) => l.rating != null).sort((a, b) => b.rating! - a.rating!).slice(0, 3);
+    if (finalLines?.length) return best(finalLines).map((l) => ({ ...l, move: 0 }));
+    if (!m) return [];
+    const before = liveRatings(m, Math.max(0, at - TREND));
+    return best([...liveRatings(m, at)].map(([id, rating]) => ({ id, rating, name: m.byId.get(id)?.shortName ?? '', team: m.teamOf(id) })))
+      .map((l) => ({ ...l, move: l.rating! - (before.get(l.id) ?? l.rating!) }));
+  }, [m, at, finalLines]);
+  // before anyone has done much, everyone is on the same number
+  if (!rows.length || (!finalLines?.length && at < TREND)) return null;
+  return (
+    <>
+      <div className="panel-head" style={{ padding: '8px 16px', borderTop: '2px solid var(--ink)' }}><span className="lbl">Top ratings</span><Icon name="star" /></div>
+      {rows.map((l) => {
+        const c = clubs[l.team];
+        const up = l.move >= 0.2, down = l.move <= -0.2;
+        return (
+          <div key={l.id} className="row" style={{ padding: '8px 16px', borderBottom: '2px solid var(--ground-2)', flexWrap: 'nowrap' }}>
+            <Crest primary={c.primary_color} secondary={c.secondary_color} look={c.club_look} size={16} />
+            <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{l.name}</span>
+            {(up || down) && <span className="mono" role="img" aria-label={up ? 'Going up' : 'Going down'} style={{ fontSize: 11, color: up ? 'var(--pitch)' : 'var(--red)' }}>{up ? '▲' : '▼'}</span>}
+            <span className="px" style={{ width: 34, textAlign: 'right', fontSize: 18, color: l.rating! >= 8 ? 'var(--pitch)' : 'var(--ink)' }}>{l.rating!.toFixed(1)}</span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- line-ups
 
 /** Both XIs and benches with ratings so far, goals, cards and subs. */
 /** Both line-ups side by side, or one team's alone (`team`) without its own panel, for the match screen's side panel. */
 export function Lineups({ m, vt, clubs, finalLines, team }: { m: MatchView; vt: number; clubs: [Club, Club]; finalLines?: { id: string; rating: number | null }[]; team?: 0 | 1 }) {
-  // ratings move every few match seconds, not every frame
-  const bucket = Math.floor(vt / 4);
-  const ratings = useMemo(() => liveRatings(m, bucket * 4 + 4, finalLines), [m, bucket, finalLines]);
+  // ratings move when something happens, not every frame, and never before it is seen
+  const at = ratingMoment(m, vt);
+  const ratings = useMemo(() => liveRatings(m, at, finalLines), [m, at, finalLines]);
   const seen = m.events.filter((e) => (e.tEnd ?? e.t ?? 0) <= vt);
   const marks = (id: string) => {
     const out: { icon: 'ball' | 'flag' | 'swap'; color?: string; label: string }[] = [];

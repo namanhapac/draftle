@@ -37,8 +37,8 @@ function Seg<T extends string | number>({ options, value, onChange, label, fmt =
   );
 }
 
-export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub, onInvite }: {
-  game: Game; clubs: Club[]; managers: Map<string, Manager>; userId: string; onStart: () => void; onEditClub: () => void; onInvite: () => void;
+export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub, onInvite, awaited }: {
+  game: Game; clubs: Club[]; managers: Map<string, Manager>; userId: string; onStart: () => void; onEditClub: () => void; onInvite: () => void; awaited: string | null;
   call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void>;
 }) {
   const isHost = game.host_id === userId;
@@ -179,7 +179,9 @@ export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub
         {isHost && !ready ? (
           // never a dead button: the two ways to fill the seats are the next step
           <span className="row" style={{ gap: 14 }}>
-            <span style={{ fontWeight: 700 }}>{game.min_players - clubs.length} more to start</span>
+            {awaited
+              ? <span className="row" role="status" style={{ gap: 8, fontWeight: 700 }}><Icon name="clock" /> Waiting for {awaited}</span>
+              : <span style={{ fontWeight: 700 }}>{game.min_players - clubs.length} more to start</span>}
             <button className="btn large" onClick={() => (game.mode === 'quick' ? call('add_bot', { p_game_id: game.id }) : rules({ p_fill_bots: true }))}><Icon name="bot" size={16} /> Fill with bots</button>
             <button className="btn primary large" onClick={onInvite}><Icon name="share" size={16} /> Invite friends</button>
           </span>
