@@ -2,7 +2,7 @@
 import { FORMATIONS } from '../engine/formations.ts';
 import { bestXI } from '../engine/selection.ts';
 import { validDuty } from '../engine/duties.ts';
-import type { Mentality, Philosophy, Player, Role, TeamSheet } from '../engine/types.ts';
+import type { Mentality, Philosophy, Player, Role, SetPieceTakers, TeamSheet } from '../engine/types.ts';
 
 export interface FootballerRow {
   id: string;
@@ -27,6 +27,7 @@ export interface ClubRow {
   mentality: string;
   tactics: Record<string, string>;
   xi_roles?: string[] | null;
+  set_pieces?: Record<string, string> | null;
   philosophy?: string | null;
   owner_id?: string | null;
   is_bot?: boolean | null;
@@ -71,6 +72,18 @@ function cleanTactics(t: Record<string, string> | null): TeamSheet['tactics'] {
   return out as TeamSheet['tactics'];
 }
 
+export const TAKER_KEYS = ['penalties', 'freeKicks', 'cornersLeft', 'cornersRight'] as const;
+
+/** Only the four known set pieces, each with a player who passes the check. */
+export function cleanTakers(t: SetPieceTakers | Record<string, unknown> | null | undefined, ok: (id: string) => boolean): SetPieceTakers {
+  const out: SetPieceTakers = {};
+  for (const k of TAKER_KEYS) {
+    const id = (t as Record<string, unknown> | null | undefined)?.[k];
+    if (typeof id === 'string' && ok(id)) out[k] = id;
+  }
+  return out;
+}
+
 /** Build a team sheet from a club and its drafted players. */
 export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
   const players = squad.map(toPlayer);
@@ -81,6 +94,7 @@ export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
   const startingXI = chosen.length === 11 && new Set(chosen).size === 11 ? chosen : autoXI(players, formation);
   const onPitch = new Set(startingXI);
   const bench = (club.bench?.length ? club.bench : players.map((p) => p.id)).filter((id) => ids.has(id) && !onPitch.has(id)).slice(0, 9);
+  const takers = cleanTakers(club.set_pieces, (id) => onPitch.has(id) || bench.includes(id));
   const mentality = (['defensive', 'balanced', 'attacking'].includes(club.mentality) ? club.mentality : 'balanced') as Mentality;
   return {
     name: club.name,
@@ -93,6 +107,7 @@ export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
     bench,
     mentality,
     tactics: cleanTactics(club.tactics),
+    ...(Object.keys(takers).length ? { takers } : {}),
     ...(PHILOSOPHIES.includes(club.philosophy as Philosophy) ? { philosophy: club.philosophy as Philosophy } : {}),
     ...(club.owner_id && !club.is_bot ? { managed: true } : {}),
   };

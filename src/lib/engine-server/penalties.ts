@@ -1,6 +1,6 @@
 // Penalty shootout for knockout draws. Deterministic from the match seed, so a
 // replay gives the same shootout. Takers are the starting XI, best finishers
-// first; each kick's odds depend on the taker against the opposing keeper.
+// first (after the manager's own penalty taker); each kick's odds depend on the taker against the opposing keeper.
 import { Rng } from '../engine/rng.ts';
 import type { Player, TeamSheet } from '../engine/types.ts';
 
@@ -12,7 +12,8 @@ export interface Shootout {
 function takers(sheet: TeamSheet): Player[] {
   const byId = new Map(sheet.players.map((p) => [p.id, p]));
   const xi = sheet.startingXI.map((id) => byId.get(id)).filter((p): p is Player => !!p);
-  return [...xi].sort((a, b) => b.attrs.attacking + b.attrs.mental - (a.attrs.attacking + a.attrs.mental));
+  const first = sheet.takers?.penalties;
+  return [...xi].sort((a, b) => Number(b.id === first) - Number(a.id === first) || b.attrs.attacking + b.attrs.mental - (a.attrs.attacking + a.attrs.mental));
 }
 
 function keeper(sheet: TeamSheet): Player | undefined {

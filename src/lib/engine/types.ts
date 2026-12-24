@@ -84,6 +84,14 @@ export interface Slot {
   depth?: number; // metres ahead of the back line; overrides the role default
 }
 
+/** Set-piece takers by player id. Left and right corners are as the attacking side sees them. */
+export interface SetPieceTakers {
+  penalties?: string;
+  freeKicks?: string; // the final third; deeper ones are taken by the nearest man
+  cornersLeft?: string;
+  cornersRight?: string;
+}
+
 export interface TeamSheet {
   name: string;
   short: string; // 3-letter code
@@ -94,6 +102,8 @@ export interface TeamSheet {
   bench: string[]; // player ids
   mentality: Mentality;
   tactics?: Partial<Tactics>;
+  /** Who the manager put on set pieces; anyone missing, or off the pitch, is picked by the engine. */
+  takers?: SetPieceTakers;
   setPieceTaker?: string; // player id
   penaltyTaker?: string; // player id
   philosophy?: Philosophy; // the manager's attitude; absent = neutral

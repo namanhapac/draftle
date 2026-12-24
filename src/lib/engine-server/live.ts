@@ -8,7 +8,7 @@ import { SpatialMatch } from '../engine/spatial.ts';
 import { playerLines, teamStats } from '../engine/stats.ts';
 import type { Match } from '../engine/engine.ts';
 import type { Mentality, TeamSheet } from '../engine/types.ts';
-import { TACTIC_OPTIONS } from './sheet.ts';
+import { cleanTakers, TACTIC_OPTIONS } from './sheet.ts';
 import { matchKey, recall, remember, stableJson } from './match-cache.ts';
 import { versionOpts } from './run.ts';
 
@@ -69,6 +69,8 @@ export function applyChange(m: SpatialMatch, team: 0 | 1, ch: HalftimeChange): s
     // ten men (or fewer): keep the shape, but put players where they were asked
     m.setShape(team, m.formationOf(team), ch.xi, ch.roles);
   }
+  // last, so a sub who has just come on can take them
+  if (ch.takers) m.setTakers(team, cleanTakers(ch.takers, (id) => m.states.get(id)?.team === team));
   return null;
 }
 

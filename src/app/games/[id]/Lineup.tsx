@@ -16,7 +16,7 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club
   const supabase = useMemo(() => createClient(), []);
   const demo = useContext(DemoMode);
   const [value, setValue] = useState<LineupValue>(() =>
-    normalizeLineup(squad, { formation: club.formation, xi: club.starting_xi, roles: club.xi_roles ?? [], mentality: club.mentality, tactics: club.tactics ?? {} }),
+    normalizeLineup(squad, { formation: club.formation, xi: club.starting_xi, roles: club.xi_roles ?? [], mentality: club.mentality, tactics: club.tactics ?? {}, takers: club.set_pieces ?? {} }),
   );
   const savedOk = club.starting_xi?.length === 11 && club.starting_xi.every((id, i) => value.xi[i] === id) && club.formation === value.formation;
   const [dirty, setDirty] = useState(!savedOk);
@@ -34,7 +34,7 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club
       .map((s) => s.id);
     const { error } = await supabase
       .from('clubs')
-      .update({ formation: value.formation, starting_xi: value.xi, xi_roles: value.roles, bench, mentality: value.mentality, tactics: value.tactics })
+      .update({ formation: value.formation, starting_xi: value.xi, xi_roles: value.roles, bench, mentality: value.mentality, tactics: value.tactics, set_pieces: value.takers })
       .eq('id', club.id);
     setSaving(false);
     setMsg(error ? error.message : null);

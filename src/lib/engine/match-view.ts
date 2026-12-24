@@ -5,7 +5,7 @@
 // shape, so the same code reads either.
 import { gunzipSync, gzipSync } from 'fflate';
 import type { BallFlight, SetPiece } from './spatial.ts';
-import type { MatchEvent, Mentality, Player, Slot, TeamSheet } from './types.ts';
+import type { MatchEvent, Mentality, Player, SetPieceTakers, Slot, TeamSheet } from './types.ts';
 
 /** Frame layout (see FRAME_HEAD in spatial.ts): t, ballX, ballY, ballZ, ownerIdx, state, poss, minute, then x,y per roster player (NaN off the pitch). */
 export const FRAME_HEAD = 8;
@@ -45,6 +45,8 @@ export interface HalftimeSide {
   duties: string[];
   mentality: Mentality;
   tactics: { pressing: string; tempo: string; width: string; line: string };
+  /** Set-piece takers the manager chose (missing in replays from before 2026-12-24). */
+  takers?: SetPieceTakers;
   /** Bench players who can still come on. */
   available: string[];
   subsUsed: number;

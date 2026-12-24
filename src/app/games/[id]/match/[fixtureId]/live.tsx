@@ -14,6 +14,7 @@ import { Crest, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import type { Look } from '@/lib/kit';
 import type { Club, SquadPlayer } from '../../types';
+import { PlanChoice } from '../../PlanChoice';
 import { LineupEditor, MENTALITIES, type LineupValue } from '../../LineupEditor';
 
 // ---------------------------------------------------------------- replay
@@ -245,7 +246,6 @@ export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnr
 
 // ---------------------------------------------------------------- half-time
 
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 /** How a talk landed, as the dressing room shows it. */
 function moodOf(v: number): [string, string] {
@@ -363,7 +363,7 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosi
   const side = ht?.sides[team] ?? null;
   const start = useMemo<LineupValue | null>(() => {
     if (!side) return null;
-    return { formation: side.formation, xi: side.xi, roles: side.duties, mentality: side.mentality, tactics: side.tactics };
+    return { formation: side.formation, xi: side.xi, roles: side.duties, mentality: side.mentality, tactics: side.tactics, takers: side.takers ?? {} };
   }, [side]);
   const [plan, setPlan] = useState<LineupValue | null>(null);
   const [talk, setTalk] = useState<string | null>(null);
@@ -378,7 +378,7 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosi
   const incoming = cur && start ? cur.xi.filter((id) => !start.xi.includes(id)).length : 0;
   const full = start?.xi.length === 11;
   const withTalk = talksOn && !!side;
-  const change = useMemo<HalftimeChange | null>(() => (plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, talk } : talk ? { talk } : null), [plan, talk]);
+  const change = useMemo<HalftimeChange | null>(() => (plan ? { formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, takers: plan.takers, talk } : talk ? { talk } : null), [plan, talk]);
   const choosing = !!mySide && !meReady && !!side && incoming <= subsLeft;
   const tell = useRef(onChoosing);
   useEffect(() => { tell.current = onChoosing; });
@@ -417,9 +417,7 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosi
           {full ? (
             <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} />
           ) : (
-            <div className="seg" role="group" aria-label="Mentality">
-              {MENTALITIES.map((m) => <button key={m} aria-pressed={cur.mentality === m} onClick={() => setPlan({ ...cur, mentality: m })}>{cap(m)}</button>)}
-            </div>
+            <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={cur.mentality} onChange={(v) => setPlan({ ...cur, mentality: v })} />
           )}
           {(!withTalk || plan) && (
             <div className="row" style={{ gap: 12 }}>
@@ -454,7 +452,7 @@ export function TeamManagement({ m, state, clubs, mySide, onConfirm, onCancel, b
 }) {
   const team = mySide === 'away' ? 1 : 0;
   const side = state?.team ?? null;
-  const start = useMemo<LineupValue | null>(() => (side ? { formation: side.formation, xi: side.xi, roles: side.duties, mentality: side.mentality, tactics: side.tactics } : null), [side]);
+  const start = useMemo<LineupValue | null>(() => (side ? { formation: side.formation, xi: side.xi, roles: side.duties, mentality: side.mentality, tactics: side.tactics, takers: side.takers ?? {} } : null), [side]);
   const [plan, setPlan] = useState<LineupValue | null>(null);
   const cur = plan ?? start;
   const squad = useSquad(m, team);
@@ -489,13 +487,11 @@ export function TeamManagement({ m, state, clubs, mySide, onConfirm, onCancel, b
           {full ? (
             <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} />
           ) : (
-            <div className="seg" role="group" aria-label="Mentality">
-              {MENTALITIES.map((x) => <button key={x} aria-pressed={cur.mentality === x} onClick={() => setPlan({ ...cur, mentality: x })}>{cap(x)}</button>)}
-            </div>
+            <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={cur.mentality} onChange={(v) => setPlan({ ...cur, mentality: v })} />
           )}
           <div className="row" style={{ gap: 12 }}>
             <button className="btn primary" disabled={busy || !plan || incoming > subsLeft}
-              onClick={() => plan && onConfirm({ formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics })}>
+              onClick={() => plan && onConfirm({ formation: plan.formation, xi: plan.xi, roles: plan.roles, mentality: plan.mentality, tactics: plan.tactics, takers: plan.takers })}>
               <Icon name="check" /> {busy ? 'Making the changes…' : 'Confirm and play on'}
             </button>
             <button className="btn" disabled={busy} onClick={onCancel}><Icon name="x" size={12} /> Close without changes</button>

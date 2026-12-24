@@ -134,7 +134,38 @@ const shuffle = (v: unknown): unknown => (Array.isArray(v) ? v.map(shuffle) : v 
 const asInput = { home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: allChanges([first, second], htCh) };
 check(replayKey(asInput) === replayKey(shuffle(asInput) as typeof asInput) && matchKey(h, a, 7, 'x') === matchKey(shuffle(h) as typeof h, shuffle(a) as typeof a, 7, 'x'), 'names of replays and remembered matches ignore key order');
 
-// 5. carrying on from a remembered moment gives the same match as from kick-off, through a whole live match, on every engine
+// 5. set-piece takers: the named man takes each one (the sides are the attacking team's), before and after a change
+{
+  const home = { ...h, takers: { penalties: h.startingXI[3], freeKicks: h.startingXI[5], cornersLeft: h.startingXI[1], cornersRight: h.startingXI[4] } };
+  const from = 50 * 60;
+  const wrong: string[] = [];
+  const count: Record<string, number> = {};
+  for (let s = 1; s <= 8; s++) {
+    const at = runMatch(home, a, s, [], undefined, { stopAt: from });
+    const xi = currentXI(at, 0);
+    const swap = { penalties: xi[9], freeKicks: xi[8], cornersLeft: xi[4], cornersRight: xi[1] };
+    const x = runMatch(home, a, s, [{ at: from, half: 2, side: 'home', change: { formation: '4-3-3', xi, mentality: 'attacking', tactics: {}, takers: swap } }]);
+    for (const sp of x.setPieces) {
+      if (sp.team !== 0) continue;
+      const left = sp.kind === 'corner' && x.frames[x.frames.findIndex((f) => f[0] >= sp.at) - 1][2] < 34;
+      const k = sp.kind === 'penalty' ? 'penalties' : sp.kind === 'freekick' ? (sp.ax > 70.5 ? 'freeKicks' : null) : left ? 'cornersLeft' : 'cornersRight';
+      if (!k) continue;
+      const want = (sp.at >= at.t ? swap : home.takers)[k];
+      // gone off (injury, red card): the engine picks someone else
+      if (!x.slotAt(want, sp.at).slot) continue;
+      count[k] = (count[k] ?? 0) + 1;
+      if (sp.taker !== want) wrong.push(`seed ${s} ${k} at ${Math.round(sp.at / 60)}'`);
+    }
+  }
+  check(!wrong.length && count.freeKicks > 0 && count.cornersLeft > 0 && count.cornersRight > 0, `named takers take their set pieces ${JSON.stringify(count)} ${wrong.join(', ')}`);
+  // penalties are rare: this seed has one after 5 minutes
+  const kicker = { ...h, takers: { penalties: h.startingXI[3] } };
+  const pens = runMatch(kicker, a, 39, []).setPieces.filter((sp) => sp.kind === 'penalty' && sp.team === 0);
+  check(pens.length > 0 && pens.every((sp) => sp.taker === h.startingXI[3]), `the named man takes the penalties (${pens.length})`);
+  check(JSON.stringify(sideState(runMatch(home, a, 7, [], undefined, { stopAt: 600 }), 0, 7, false).takers) === JSON.stringify(home.takers), 'the team management panel gets the takers');
+}
+
+// 6. carrying on from a remembered moment gives the same match as from kick-off, through a whole live match, on every engine
 const fingerprint = (m: ReturnType<typeof runMatch>) => JSON.stringify([m.events, m.score, m.flights, m.setPieces, m.slotLog, m.frames.length, [...m.frames[m.frames.length - 1]], m.frames.reduce((a, f) => a + f[1] * f[10] + f[2] * f[31], 0), m.possessionTime]);
 for (const version of ['spatial-0.13', ENGINE_VERSION]) {
   forgetAll();
@@ -157,7 +188,7 @@ for (const version of ['spatial-0.13', ENGINE_VERSION]) {
   const upTo = (changes: TimedChange[], stopAt: number) => (cache: boolean): [ReturnType<typeof runMatch>, unknown] => [runMatch(h, a, 21, changes, version, { stopAt, cache }), 0];
   const xiAt = (changes: TimedChange[], stopAt: number) => { const m = runMatch(h, a, 21, changes, version, { stopAt }); return { xi: currentXI(m, 0), subs: availableSubs(m, 0) }; };
   const c1At = xiAt([], 1330);
-  const c1: TimedChange = { at: 1330, half: 1, side: 'home', change: { formation: '4-3-3', xi: [...c1At.xi.slice(0, 10), c1At.subs[0]], mentality: 'attacking', tactics: { tempo: 'fast' } } };
+  const c1: TimedChange = { at: 1330, half: 1, side: 'home', change: { formation: '4-3-3', xi: [...c1At.xi.slice(0, 10), c1At.subs[0]], mentality: 'attacking', tactics: { tempo: 'fast' }, takers: { cornersLeft: c1At.xi[8], cornersRight: c1At.xi[8], freeKicks: c1At.xi[7] } } };
   both('kick-off', sim([], true));
   both('open at 22', upTo([], 1330));
   both('change at 22', sim([c1], true));

@@ -1,6 +1,6 @@
 // Live match types and timings shared by the server and the browser. Nothing
 // here pulls in the engine, so the match page stays light.
-import type { TeamSheet } from './engine/types.ts';
+import type { SetPieceTakers, TeamSheet } from './engine/types.ts';
 
 export type Phase = 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done';
 export type LiveSpeed = 'slow' | 'normal' | 'fast';
@@ -15,6 +15,7 @@ export interface HalftimeChange {
   roles?: string[];
   mentality?: string;
   tactics?: Record<string, string>;
+  takers?: SetPieceTakers;
   talk?: string | null;
 }
 export interface HalftimeChanges { home?: HalftimeChange | null; away?: HalftimeChange | null }
