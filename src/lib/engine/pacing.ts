@@ -66,8 +66,8 @@ export interface SetPieceMoment {
 export function setPieceMoments(events: MatchEvent[], setPieces: SetPiece[] | undefined): SetPieceMoment[] {
   const out: SetPieceMoment[] = [];
   for (const sp of setPieces ?? []) {
-    const foul = sp.kind === 'corner' ? undefined : events.find((e) => (e.kind === 'foul' || e.kind === 'penalty') && e.t === sp.t0);
-    const card = foul ? events.find((e) => (e.kind === 'yellow' || e.kind === 'red') && e.t === sp.t0) : undefined;
+    const foul = sp.kind === 'corner' ? undefined : events.find((e) => (e.kind === 'foul' || e.kind === 'penalty') && e.t === sp.t0 && !e.advantage);
+    const card = foul ? events.find((e) => (e.kind === 'yellow' || e.kind === 'red') && e.t === sp.t0 && e.players[0] === foul.players[0]) : undefined;
     if (sp.kind === 'freekick' && !sp.direct && sp.ax <= 66 && !card) continue;
     out.push({ sp, foul, card, from: sp.t0, slowFrom: Math.max(sp.t0, sp.at - SETUP_SHOWN), to: sp.at + 3 });
   }

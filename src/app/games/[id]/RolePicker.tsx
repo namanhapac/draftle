@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DUTY_BY_KEY, type Duty } from '@/lib/engine/duties';
 import { roleEffects } from '@/lib/engine/explain';
+import { isTrait, TRAITS } from '@/lib/engine/traits';
 import { Icon } from '@/components/ui';
 import type { SquadPlayer } from './types';
 
@@ -28,7 +29,20 @@ function Floating({ at, right, children, ...rest }: { at: DOMRect; right?: boole
   );
 }
 
-/** What a player's role does, and the skills it leans on. */
+/** The habits he plays with whatever his role: his good foot and his traits. */
+function Habits({ player }: { player: SquadPlayer }) {
+  const traits = (player.traits ?? []).filter(isTrait);
+  const keeper = player.roles[0] === 'GK';
+  if ((!player.foot || keeper) && !traits.length) return null;
+  return (
+    <span className="role-habits">
+      {player.foot && !keeper && <span>{player.foot}-footed. Weaker foot <b className="px">{player.weak_foot ?? 3}</b> of 5.</span>}
+      {traits.map((t) => <span key={t}><b>{TRAITS[t].name}.</b> {TRAITS[t].says}</span>)}
+    </span>
+  );
+}
+
+/** What a player's role does, the skills it leans on, and his own habits. */
 export function RoleCard({ at, right, player, duty, best }: { at: DOMRect; right?: boolean; player: SquadPlayer; duty: Duty; best: boolean }) {
   return (
     <Floating at={at} right={right} className="role-card" role="tooltip">
@@ -40,6 +54,7 @@ export function RoleCard({ at, right, player, duty, best }: { at: DOMRect; right
       <span className="role-suits">
         {duty.suits.map((a) => <span key={a}>{cap(a)} <b className="px">{Math.round(player.attrs[a])}</b></span>)}
       </span>
+      <Habits player={player} />
     </Floating>
   );
 }

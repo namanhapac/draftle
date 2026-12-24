@@ -48,7 +48,7 @@ export function poolRows(admin: Admin): Promise<Map<string, FootballerRow>> {
     const ids = [...new Set(Object.values(POOL).flatMap((tiers) => tiers.flat().map((c) => c.id)))];
     const byId = (async () => {
       const { data, error } = await admin.from('footballers')
-        .select('id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number').in('id', ids);
+        .select('id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number, foot, weak_foot, traits').in('id', ids);
       if (error) throw error;
       return new Map((data as FootballerRow[]).map((r) => [r.id, r]));
     })();

@@ -342,6 +342,7 @@ function useSquad(m: MatchView, team: 0 | 1) {
   }, [squadIds]);
   return useMemo<SquadPlayer[]>(() => m.teams[team].players.map((p) => ({
     id: p.id, name: p.name, short_name: p.shortName, nation: p.nation, roles: p.roles, attrs: p.attrs, overall: overalls.get(p.id) ?? null, kit_number: p.number ?? null,
+    foot: p.foot ? (p.foot === 'L' ? 'Left' : 'Right') : null, weak_foot: p.weakFoot ?? null, traits: p.traits ?? null,
   })), [m, team, overalls]);
 }
 

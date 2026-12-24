@@ -228,7 +228,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     if (isDemo || !myPickIds || game?.status === 'lobby') return;
     supabase
       .from('footballers')
-      .select('id, name, short_name, nation, roles, attrs, overall, kit_number')
+      .select('id, name, short_name, nation, roles, attrs, overall, kit_number, foot, weak_foot, traits')
       .in('id', myPickIds.split(','))
       .then(({ data }) => setSquad((data ?? []) as SquadPlayer[]));
   }, [supabase, game?.status, myPickIds, isDemo]);

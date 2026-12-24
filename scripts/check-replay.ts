@@ -19,7 +19,8 @@ const NEED = ['GK', 'GK', 'LB', 'RB', 'CB', 'CB', 'CB', 'DM', 'CM', 'CM', 'CM', 
 const used = new Set<string>();
 const squad = () => NEED.map((r) => { const p = pool.find((x) => !used.has(x.id) && x.roles[0] === r)!; used.add(p.id); return p; });
 const club = (n: string) => ({ id: n, name: n, short_code: n.slice(0, 3), formation: '4-3-3', starting_xi: [], bench: [], mentality: 'balanced', tactics: {} });
-const h = buildSheet(club('Home'), squad()), a = buildSheet(club('Away'), squad());
+// the home club is run by a person, as in a live match; the away club is a bot
+const h = { ...buildSheet(club('Home'), squad()), managed: true }, a = buildSheet(club('Away'), squad());
 let fails = 0;
 const check = (ok: boolean, what: string) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) fails++; };
 
@@ -54,7 +55,8 @@ for (let i = 0; i < m.frames.length; i += 50) rateDiff = Math.max(rateDiff, Math
 check(rateDiff < 0.01, `pacing the same from the replay (worst ${(rateDiff * 100).toFixed(2)}%)`);
 const lr1 = liveRatings(m, 3000), lr2 = liveRatings(r, 3000);
 check([...lr1].every(([id, v]) => lr2.get(id) === v), 'live ratings the same from the replay');
-check(!!r.ht && r.ht.sides[0].xi.length === 11 && r.ht.sides[0].talks.length > 0, 'half-time state included');
+const offAtHt = m.events.filter((e) => e.kind === 'red' && e.team === 0 && e.minute <= 45).length;
+check(!!r.ht && r.ht.sides[0].xi.length === 11 - offAtHt && r.ht.sides[0].talks.length > 0, 'half-time state included');
 
 // 2. half-time changes through runMatch give the same match as before
 const ht = runLive(h, a, 7, null, true);
