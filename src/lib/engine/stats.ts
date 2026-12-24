@@ -32,6 +32,7 @@ export interface PlayerLine {
   shots: number;
   xg: number;
   rating: number | null; // null = unused
+  energy?: number; // what he had left at the end, or when he came off (matches from 2026-12-24)
 }
 
 export function teamStats(m: Match): [TeamStats, TeamStats] {
@@ -95,6 +96,7 @@ export function playerLines(m: Match): PlayerLine[] {
     out.push({
       id: st.id, name: p.name, team: st.team, minutes: Math.max(0, minutes), goals: goals.get(st.id) ?? 0, assists: assists.get(st.id) ?? 0,
       shots: c.shots, xg: Math.round((xg.get(st.id) ?? 0) * 100) / 100, rating: st.appeared ? ratings.get(st.id) ?? null : null,
+      energy: p.roles[0] === 'GK' ? 100 : Math.round(st.energy), // keepers are always ready for the next one
     });
   }
   return out;

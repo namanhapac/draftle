@@ -19,6 +19,7 @@ import { FORMATIONS, roleFit, roleOffset, slotBaseY } from './formations.ts';
 import { attrOf, FAMILIARITY_WEIGHT, groupOf, type AnyAttr } from './attributes.ts';
 import { talkLine, type TalkTone } from './talks.ts';
 import { slotScore } from './selection.ts';
+import { SEASON, shapeKnown } from './season.ts';
 import { dutyMods, lean, validDuty, type DutyMods } from './duties.ts';
 import { chemistryMultiplier, teamLinks, type LinkInfo } from './chemistry.ts';
 import type { Counters } from './engine.ts';
@@ -720,6 +721,8 @@ export class SpatialMatch {
   private rng: Rng;
   private tactics: [Tactics, Tactics];
   private formation: [string, string];
+  /** What playing a shape the team hasn't learned costs, 0 when it knows it (see season.ts). */
+  private newShape: [number, number] = [0, 0];
   private takers: [SetPieceTakers, SetPieceTakers];
   /** Who stood where, and when: kick-off, shape changes, subs, injuries and red cards. Read by the line-ups. */
   readonly slotLog: { t: number; id: string; slot: Slot | null }[] = [];
@@ -801,6 +804,8 @@ export class SpatialMatch {
       for (const id of sheet.bench) this.addState(id, t, null);
     }
     this.formation = [home.formation, away.formation];
+    this.learnedShape(0);
+    this.learnedShape(1);
     this.formationLog.push({ t: 0, team: 0, formation: home.formation }, { t: 0, team: 1, formation: away.formation });
     for (const st of this.states.values()) if (st.slot) this.slotLog.push({ t: 0, id: st.id, slot: st.slot });
     for (const st of this.states.values()) if (st.slot) this.spawn(st.id);
@@ -930,6 +935,7 @@ export class SpatialMatch {
       this.slotLog.push({ t: this.t, id, slot: use[i] });
     });
     this.formation[team] = formation;
+    this.learnedShape(team);
     this.formationLog.push({ t: this.t, team, formation });
     this.refreshChemistry();
     return true;
@@ -999,7 +1005,8 @@ export class SpatialMatch {
     const p = o.player;
     const slot = o.slot ?? o.st.slot;
     // Out of position, reading the game suffers most; pace not at all.
-    const fit = slot ? 1 - (1 - roleFit(p.roles, slot.role)) * (FAMILIARITY_WEIGHT[attr] ?? 0.5) : 1;
+    const reads = FAMILIARITY_WEIGHT[attr] ?? 0.5;
+    const fit = (slot ? 1 - (1 - roleFit(p.roles, slot.role)) * reads : 1) * (1 - this.newShape[o.st.team] * reads);
     const form = 1 + SPATIAL.formPerPoint * p.form;
     // Tired legs and tired minds: little effect while fresh, a real drop once
     // a player is running on empty.
@@ -1092,6 +1099,10 @@ export class SpatialMatch {
     }
   }
 
+  private learnedShape(t: 0 | 1) {
+    this.newShape[t] = SEASON.shape.effect * (1 - shapeKnown(this.teams[t].familiarity, this.formation[t]));
+  }
+
   private squash(v: number): number {
     return SPATIAL.attrPivot + SPATIAL.attrSpread * (v - SPATIAL.attrPivot);
   }
@@ -1100,7 +1111,7 @@ export class SpatialMatch {
 
   private addState(id: string, team: 0 | 1, slot: Slot | null, duty?: string) {
     if (!this.byId.has(id)) throw new Error(`Unknown player id ${id}`);
-    this.states.set(id, { id, team, slot, ...(slot ? { duty: validDuty(slot, duty) } : {}), energy: 100, yellow: 0, sentOff: false, injured: false, minutesOn: 0, minutesOff: null, appeared: slot !== null });
+    this.states.set(id, { id, team, slot, ...(slot ? { duty: validDuty(slot, duty) } : {}), energy: this.teams[team].condition?.[id] ?? 100, yellow: 0, sentOff: false, injured: false, minutesOn: 0, minutesOff: null, appeared: slot !== null });
     this.counters.set(id, { keyPasses: 0, tackles: 0, interceptions: 0, fouls: 0, shots: 0, onTarget: 0, saves: 0, errors: 0, passes: 0, passesDone: 0, dribbles: 0 });
   }
 

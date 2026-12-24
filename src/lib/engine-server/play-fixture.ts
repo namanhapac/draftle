@@ -5,6 +5,8 @@ import { engineFor } from './engine-for.ts';
 import { newSeed, simulateWithMatch } from './run.ts';
 import { storeReplay } from './replay-store.ts';
 import { shootout } from './penalties.ts';
+import { PLAYED_COLUMNS, playedMatches, type StoredLines } from '../played.ts';
+import { seasonState, type PlayedMatch } from '../engine/season.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -89,16 +91,34 @@ export async function loadSheets(admin: Admin, fixture: Pick<FixtureRef, 'home_c
         .eq('id', clubId)
         .single();
       if (error) throw error;
-      const { data: picks, error: e2 } = await admin
+      const [{ data: picks, error: e2 }, played] = await Promise.all([admin
         .from('draft_picks')
         .select('footballers (id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number, foot, weak_foot, traits)')
-        .eq('club_id', clubId);
+        .eq('club_id', clubId), playedBy(admin, clubId)]);
       if (e2) throw e2;
       const squad = (picks ?? []).map((p) => p.footballers as unknown as FootballerRow);
-      return buildSheet(club as ClubRow, squad);
+      return buildSheet(club as ClubRow, squad, seasonState(played));
     }),
   );
   return [sheets[0], sheets[1]];
+}
+
+/** The matches a club has played, oldest first: what its legs and its grasp of each shape come from. */
+async function playedBy(admin: Admin, clubId: string): Promise<PlayedMatch[]> {
+  const { data: fx, error } = await admin
+    .from('fixtures')
+    .select('id, home_club_id')
+    .or(`home_club_id.eq.${clubId},away_club_id.eq.${clubId}`)
+    .eq('status', 'played')
+    .order('matchday');
+  if (error) throw error;
+  if (!fx.length) return [];
+  const { data: ms, error: e2 } = await admin
+    .from('matches')
+    .select(PLAYED_COLUMNS)
+    .in('fixture_id', fx.map((f) => f.id));
+  if (e2) throw e2;
+  return playedMatches(clubId, fx, (ms ?? []) as unknown as StoredLines[]);
 }
 
 /** Marks a fixture played from its stored match, then moves the game on. */

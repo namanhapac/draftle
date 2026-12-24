@@ -4,6 +4,7 @@
 
 import { attrOf, type AnyAttr } from './attributes.ts';
 import { FORMATIONS, roleFit } from './formations.ts';
+import { legsWorth } from './season.ts';
 import type { Player, Role } from './types.ts';
 
 export const POSITION_WEIGHTS: Record<Role, Partial<Record<AnyAttr, number>>> = {
@@ -36,9 +37,9 @@ export function slotScore(p: Player, role: Role): number {
  * keep swapping any two picks, or a pick with a bench player, while that
  * raises the total.
  */
-export function bestXI(players: Player[], formation: string): string[] {
+export function bestXI(players: Player[], formation: string, condition?: Record<string, number>): string[] {
   const slots = FORMATIONS[formation] ?? FORMATIONS['4-3-3'];
-  const score = new Map<string, number[]>(players.map((p) => [p.id, slots.map((s) => slotScore(p, s.role))]));
+  const score = new Map<string, number[]>(players.map((p) => [p.id, slots.map((s) => slotScore(p, s.role) * legsWorth(condition?.[p.id] ?? 100))]));
   const xi: (string | undefined)[] = new Array(slots.length);
   const used = new Set<string>();
   const pairs = players.flatMap((p) => slots.map((_, i) => ({ id: p.id, i, v: score.get(p.id)![i] }))).sort((a, b) => b.v - a.v);

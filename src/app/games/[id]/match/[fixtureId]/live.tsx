@@ -427,7 +427,7 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosi
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {MAX_SUBS}</span>
           </div>
           {full ? (
-            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} />
+            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} familiarity={m.teams[team].familiarity} />
           ) : (
             <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={cur.mentality} onChange={(v) => setPlan({ ...cur, mentality: v })} />
           )}
@@ -497,7 +497,7 @@ export function TeamManagement({ m, state, clubs, mySide, onConfirm, onCancel, b
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {MAX_SUBS}</span>
           </div>
           {full ? (
-            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} />
+            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} familiarity={m.teams[team].familiarity} />
           ) : (
             <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={cur.mentality} onChange={(v) => setPlan({ ...cur, mentality: v })} />
           )}
