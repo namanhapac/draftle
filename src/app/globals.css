@@ -843,11 +843,9 @@ button.bar-chip { background: none; color: inherit; font: inherit; cursor: point
   .fx-you { display: none; }
 }
 
-/* Another match is live */
-.live-now { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 26px 22px; }
-.live-now-teams { display: flex; align-items: flex-start; justify-content: center; gap: 12px; }
-.live-now-team { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 160px; text-align: center; }
-.live-now-v { position: absolute; right: -14px; top: 16px; font-size: 22px; color: var(--ink-2); }
+/* Your own match, on the page of another one */
+.my-match { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 16px; padding: 10px 16px; background: var(--ground-2); border-bottom: 2px solid var(--ink); font-weight: 600; }
+.my-match[data-on='true'] { background: var(--gold); color: var(--ink); }
 
 /* Loading overlay (components/ui Loader): grey wash + spinning ring */
 .loader { position: fixed; inset: 0; z-index: 900; pointer-events: none; display: grid; place-items: center; background: rgba(34, 32, 28, 0.38); animation: loader-in 0.2s ease-out 0.12s both; }

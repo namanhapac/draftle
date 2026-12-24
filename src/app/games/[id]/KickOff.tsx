@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Crest, Icon, Sprite, lineOf } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { FORMATIONS, xiRating } from '@/lib/engine/formations';
-import { LiveNowModal } from './LiveNow';
+import { MatchList } from './Hub';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
 
 // The Kick-off tab: a face-off between the two managers of the match that's
@@ -51,7 +51,6 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
-  const [showLive, setShowLive] = useState(false);
   const quick = game.mode === 'quick';
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
@@ -59,8 +58,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   const nextDay = open.length ? Math.min(...open.map((f) => f.matchday)) : undefined;
   const mineF = (f: Fixture) => !!myClub && (f.home_club_id === myClub.id || f.away_club_id === myClub.id);
   const played = fixtures.filter((f) => f.status === 'played');
-  const f = open.find(mineF) ?? open[0] ?? [...played].reverse().find(mineF) ?? played[played.length - 1];
-  const liveNow = fixtures.find((x) => isLive(liveBy.get(x.id)));
+  const f = open.find(mineF) ?? open.find((x) => isLive(liveBy.get(x.id))) ?? open[0] ?? [...played].reverse().find(mineF) ?? played[played.length - 1];
   const lv = f ? liveBy.get(f.id) : undefined;
   const countingTo = lv?.phase === 'first_half' ? Date.parse(lv.phase_at) + COUNTDOWN_MS : 0;
   const now = useNow(countingTo);
@@ -79,7 +77,9 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   const up = !done && f.matchday === nextDay;
   const readyOf = (c: Club) => c.is_bot || (!!lv && (c.id === f.home_club_id ? lv.home_ready : lv.away_ready));
   const lineupSet = (myClub?.starting_xi?.length ?? 0) === 11;
-  const blocked = !!liveNow && liveNow.id !== f.id;
+  // your match comes after this matchday: list what it waits for. Otherwise, the other matches being played.
+  const waiting = mine && !done && !up;
+  const others = waiting ? open.filter((x) => x.matchday === nextDay) : open.filter((x) => x.id !== f.id && isLive(liveBy.get(x.id)));
   const meReady = mine && !!myClub && readyOf(myClub);
   const them = mine ? (L.id === myClub?.id ? R : L) : undefined;
   const counting = countingTo > now ? Math.ceil((countingTo - now) / 1000) - 1 : null;
@@ -124,16 +124,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
           </div>
         </section>
       )}
-      {liveNow && liveNow.id !== f.id && (() => {
-        const lh = clubById.get(liveNow.home_club_id)!, la = clubById.get(liveNow.away_club_id)!;
-        return (
-          <section className="panel dark ko-banner" aria-label="Live now">
-            <span className="tag" style={{ background: 'var(--red)' }}>Live now</span>
-            <span className="px" style={{ fontSize: 18 }}>{lh.name} v {la.name}</span>
-            <Link className="btn primary small" style={{ marginLeft: 'auto' }} href={`/games/${game.id}/match/${liveNow.id}`}><Icon name="play" size={12} /> Watch live</Link>
-          </section>
-        );
-      })()}
+      {others.length > 0 && <MatchList title={waiting ? `Still to finish · ${stageLabel(others[0])}` : 'Live now'} game={game} clubs={clubs} list={others} myClub={myClub} lives={lives} />}
 
       <section className="ko-arena" aria-label="Kick-off">
         <div className="ko-l" /><div className="ko-r" /><div className="ko-shade" /><div className="ko-beam" /><div className="ko-hazard" />
@@ -188,14 +179,17 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
                 <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Into the match</Link>
               ) : counting != null ? (
                 <button className="btn dark ko-cta" disabled><Icon name="clock" size={16} /> <span className="flick">Kicking off</span></button>
-              ) : !up ? (
-                <button className="btn ko-cta" disabled><Icon name="clock" size={16} /> {stageLabel(f)}</button>
+              ) : waiting ? (
+                <>
+                  <p style={{ margin: 0 }}>Kick-off opens when {others.length === 1 ? 'the match above is' : 'the matches above are'} finished.</p>
+                  {!lineupSet && <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>}
+                </>
               ) : meReady ? (
                 <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="clock" size={16} /> {them?.is_bot ? 'Starting the match…' : `Waiting for ${them?.name}`}</Link>
               ) : !lineupSet ? (
                 <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
               ) : (
-                <button className={blocked ? 'btn ko-cta' : 'btn primary ko-cta'} aria-disabled={blocked || undefined} onClick={blocked ? () => setShowLive(true) : ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
+                <button className="btn primary ko-cta" onClick={ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
               )}
               {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
             </>
@@ -223,7 +217,6 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
           ))}
         </div>
       </section>
-      {showLive && liveNow && <LiveNowModal game={game} fixture={liveNow} clubs={clubById} onClose={() => setShowLive(false)} />}
     </div>
   );
 }

@@ -10,7 +10,7 @@ import { DemoMode } from './demo';
 // match runner reads formation, XI, roles and instructions at kickoff.
 
 /** Ready-up for the next match from the lineup page: 'can' shows Save and ready, 'waiting' means you are ready already. */
-export interface ReadyUp { state: 'can' | 'waiting' | 'blocked'; go: () => Promise<void>; open: () => void }
+export interface ReadyUp { state: 'can' | 'waiting'; go: () => Promise<void>; open: () => void }
 
 export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode; ready?: ReadyUp }) {
   const supabase = useMemo(() => createClient(), []);
@@ -72,7 +72,7 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club
                 {ready.state === 'waiting' ? (
                   <button className="btn dark large" onClick={ready.open}><Icon name="clock" /> Ready · waiting</button>
                 ) : (
-                  <button className="btn primary large" disabled={saving || readying || ready.state === 'blocked' || value.xi.length !== 11} onClick={saveAndReady}>
+                  <button className="btn primary large" disabled={saving || readying || value.xi.length !== 11} onClick={saveAndReady}>
                     <Icon name="ball" /> {readying ? 'Getting ready…' : dirty ? 'Save lineup and ready' : 'Ready up'}
                   </button>
                 )}

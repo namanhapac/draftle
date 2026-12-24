@@ -270,6 +270,13 @@ export function buildRoom(o: Opts, pool: Footballer[], me: Me): DemoRoom {
     if (o.state === 'notready' && !myClub) lives.push({ fixture_id: mine.id, phase: 'pregame', home_ready: true, away_ready: false, phase_at: iso(now) });
     if (o.state === 'countdown') lives.push({ fixture_id: mine.id, phase: 'first_half', home_ready: true, away_ready: true, phase_at: iso(now) });
     if (o.state === 'live') { mine.status = 'playing'; lives.push({ fixture_id: mine.id, phase: 'first_half', home_ready: true, away_ready: true, phase_at: iso(now - 90_000) }); }
+    if (o.state === 'others' || o.state === 'waiting') {
+      fixtures.filter((f) => f.matchday === mine.matchday && f.id !== mine.id).forEach((f) => {
+        f.status = 'playing';
+        lives.push({ fixture_id: f.id, phase: 'first_half', home_ready: true, away_ready: true, phase_at: iso(now - 90_000) });
+      });
+      if (o.state === 'waiting') play(mine, r);
+    }
     if (o.state === 'fulltime') {
       fixtures.filter((f) => f.matchday === mine.matchday).forEach((f) => play(f, r));
       if (quick) game.status = 'finished';

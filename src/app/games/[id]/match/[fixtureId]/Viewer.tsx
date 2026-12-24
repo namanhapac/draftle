@@ -10,6 +10,7 @@ import { LIVE_COLUMNS, type HalftimeChanges, type LiveRow } from '@/lib/live-sha
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { hexDist, Pitch } from './Pitch';
 import { Result } from './Result';
+import { MyMatch } from '../../MyMatch';
 import { Halftime, Lineups, makeTimeline, Pregame, TeamManagement, useLiveVt, useReplay, useServerOffset, useWatchers, Watchers, type ManageState, type Watcher } from './live';
 import type { HalftimeChange } from '@/lib/live-shared';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
@@ -133,11 +134,14 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   }, [fixtureId, isDemo]);
 
   const appbar = (
+    <>
     <header className="appbar">
       <Link href={`/games/${gameId}`} className="bar-home"><Icon name="back" size={12} /> <Logo size={15} /></Link>
       <span style={{ fontWeight: 700 }}>Match</span>
       {live && ['first_half', 'halftime', 'second_half'].includes(live.phase) && <span className="tag" style={{ marginLeft: 'auto', background: 'var(--red)' }}>Live</span>}
     </header>
+    {!isDemo && <MyMatch gameId={gameId} fixtureId={fixtureId} userId={userId} ownPage={!!mySide} />}
+    </>
   );
 
   if (err && !fixture) return <>{appbar}<div className="narrow"><div className="empty">{err}</div></div></>;

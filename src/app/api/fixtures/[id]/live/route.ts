@@ -22,6 +22,7 @@ export const maxDuration = 300;
 // opens paused at 0' until either manager presses play. Either manager can
 // pause, play, change the speed and make half-time changes; any member's screen reports half-time and
 // full-time when its clock gets there. All writes go through here.
+// Every match of a matchday can be live at the same time; the next matchday waits for all of them.
 //
 // Team management: 'manage' holds the match for everyone and returns the
 // manager's team as it will be at the next stoppage; 'change' puts a change in
@@ -35,7 +36,6 @@ export const maxDuration = 300;
 
 type Admin = ReturnType<typeof createAdminClient>;
 const err = (error: string, status = 409) => NextResponse.json({ error }, { status });
-const LIVE_PHASES = ['first_half', 'halftime', 'second_half'];
 
 export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/live'>) {
   const { id } = await ctx.params;
@@ -91,9 +91,6 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const { count: earlier } = await admin.from('fixtures').select('id', { count: 'exact', head: true })
           .eq('game_id', fixture.game_id).lt('matchday', fixture.matchday).neq('status', 'played');
         if (earlier) return err('Earlier matches have to be played first');
-        // one match at a time across the game
-        const { data: others } = await admin.from('live_matches').select('fixture_id').eq('game_id', fixture.game_id).in('phase', LIVE_PHASES).neq('fixture_id', id);
-        if (others?.length) return err('Another match is being played. Kick-off once it ends.');
         if (!live) {
           const { error } = await admin.from('live_matches').insert({ fixture_id: id, game_id: fixture.game_id, [`${side}_ready`]: true });
           if (error && error.code !== '23505') throw error;
@@ -107,17 +104,25 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
 
         const { data: claimed } = await admin.from('fixtures').update({ status: 'playing' }).eq('id', id).eq('status', 'scheduled').select('id').maybeSingle();
         if (!claimed) return NextResponse.json({ ok: true });
-        // the engine is settled here and kept for the whole match
-        const [sheets, engine] = await Promise.all([loadSheets(admin, fixture), engineFor(admin, fixture.game_id)]);
-        const seed = newSeed();
-        // the first half's replay is stored before any screen asks for it
-        const input = inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half', engine_version: engine }, 'first')!;
-        await storeReplay(admin, fixture.game_id, id, input, simulateReplay(input, undefined, true));
-        await update({
-          phase: 'first_half', seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
-          ht_home_ready: false, ht_away_ready: false, speed: 'normal', anchor_vt: 0,
-          anchor_at: iso(now), phase_at: iso(now), paused: true, paused_by: null,
-        }, { phase: 'pregame' });
+        try {
+          // the engine is settled here and kept for the whole match
+          const [sheets, engine] = await Promise.all([loadSheets(admin, fixture), engineFor(admin, fixture.game_id)]);
+          const seed = newSeed();
+          // the first half's replay is stored before any screen asks for it
+          const input = inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half', engine_version: engine }, 'first')!;
+          await storeReplay(admin, fixture.game_id, id, input, simulateReplay(input, undefined, true));
+          // from now, not from when Ready was pressed: with other matches kicking off, this can take a while
+          const at = iso(Date.now());
+          await update({
+            phase: 'first_half', seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
+            ht_home_ready: false, ht_away_ready: false, speed: 'normal', anchor_vt: 0,
+            anchor_at: at, phase_at: at, paused: true, paused_by: null,
+          }, { phase: 'pregame' });
+        } catch (e) {
+          // let the managers press Ready again rather than hold up the matchday
+          await admin.from('fixtures').update({ status: 'scheduled' }).eq('id', id).eq('status', 'playing');
+          throw e;
+        }
         return NextResponse.json({ ok: true, started: true });
       }
 

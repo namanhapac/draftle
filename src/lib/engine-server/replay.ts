@@ -8,7 +8,7 @@ import { packReplay, type HalftimeSide, type HalftimeState } from '../engine/mat
 import type { TeamSheet } from '../engine/types.ts';
 import type { TimedChange } from '../live-shared.ts';
 import { availableSubs, currentXI, runMatch } from './live.ts';
-import { stableJson } from './match-cache.ts';
+import { matchKey, stableJson } from './match-cache.ts';
 
 /** Bump when the replay file changes shape, so stored files are rebuilt. */
 export const REPLAY_FORMAT = 3;
@@ -53,8 +53,9 @@ export function simulateReplay(r: ReplayInput, results?: (string | null)[], cach
 
 // Second halves played out while a manager is still at the half-time screen, so pressing Ready
 // doesn't wait for one. Only in this server's memory: without it the match is simulated as usual.
-const PREPARED = 4;
-const prepared = new Map<string, { sim: Simulated; file: Uint8Array }>();
+// One per match (the last changes tried), so matches at half-time together don't push each other out.
+const PREPARED = 8;
+const prepared = new Map<string, { match: string; sim: Simulated; file: Uint8Array }>();
 const preparedKey = (r: ReplayInput) => createHash('sha256').update(stableJson(r)).digest('hex');
 
 /** Plays the match out for these inputs and keeps it, with its replay file, for takePrepared. */
@@ -62,7 +63,9 @@ export function prepareReplay(r: ReplayInput) {
   const key = preparedKey(r);
   if (prepared.has(key)) return;
   const sim = simulateReplay(r, undefined, true);
-  prepared.set(key, { sim, file: replayFile(sim.m, r.version, r.withHalftime ? sim.ht : null, r.withHalftime) });
+  const match = matchKey(r.home, r.away, r.seed, r.version);
+  for (const [k, p] of prepared) if (p.match === match) prepared.delete(k);
+  prepared.set(key, { match, sim, file: replayFile(sim.m, r.version, r.withHalftime ? sim.ht : null, r.withHalftime) });
   while (prepared.size > PREPARED) prepared.delete(prepared.keys().next().value!);
 }
 

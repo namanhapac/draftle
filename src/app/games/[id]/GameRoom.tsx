@@ -16,6 +16,7 @@ import { Squads } from './Squads';
 import { DraftRail, LobbyRail, MatchRail, TableRail } from './Rail';
 import { ClubSheet, InviteSheet } from './Sheets';
 import { DemoMode } from './demo';
+import { takenTo } from './taken';
 
 // The game room: lobby, draft, season hub, squads and tables in one page.
 // Realtime pushes every pick and status change to everyone in the game.
@@ -127,9 +128,6 @@ export interface DemoRoom {
   game: Game; clubs: Club[]; picks: Pick[]; fixtures: Fixture[]; pool: Footballer[]; managers: Map<string, Manager>;
   matches: MatchLines[]; lives: LiveLite[]; squad: SquadPlayer[]; tab?: Tab; viewClub?: string; draftView?: 'board' | 'players'; sheet?: 'invite' | 'club';
 }
-
-// Kick-offs that already pulled you into the match, so the way back out works.
-const takenTo = new Set<string>();
 
 export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: string; demo?: DemoRoom }) {
   const supabase = useMemo(() => createClient(), []);
@@ -317,9 +315,8 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     const lv = lives.find((l) => l.fixture_id === myNext.id);
     const home = myNext.home_club_id === myClub!.id;
     const me = !!lv && (home ? lv.home_ready : lv.away_ready);
-    const otherLive = lives.some((l) => l.fixture_id !== myNext.id && isLive(l));
     return {
-      state: (me || isLive(lv) ? 'waiting' : otherLive ? 'blocked' : 'can') as 'can' | 'waiting' | 'blocked',
+      state: (me || isLive(lv) ? 'waiting' : 'can') as 'can' | 'waiting',
       go: async () => { await kickOff(myNext.id, true); setTab('hub'); },
       open: () => router.push(`/games/${gameId}/match/${myNext.id}`),
     };
