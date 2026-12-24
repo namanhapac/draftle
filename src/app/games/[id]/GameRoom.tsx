@@ -237,15 +237,16 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
       .then(({ data }) => setSquad((data ?? []) as SquadPlayer[]));
   }, [supabase, game?.status, myPickIds, isDemo]);
 
-  // a rematch waits for the club you just played
-  const rematchOf = game?.status === 'lobby' && clubs.length === 1 ? game.rematch_of ?? null : null;
-  const [awaitedClub, setAwaited] = useState<string | null>(null);
+  // a game played again waits for the managers who were in the last one
+  const rematchOf = game?.status === 'lobby' ? game.rematch_of ?? null : null;
+  const [lastClubs, setLastClubs] = useState<{ name: string; owner_id: string }[]>([]);
   useEffect(() => {
     if (!rematchOf || isDemo) return;
-    supabase.from('clubs').select('name').eq('game_id', rematchOf).neq('owner_id', userId).limit(1)
-      .then(({ data }) => setAwaited(data?.[0]?.name ?? null));
+    supabase.from('clubs').select('name, owner_id').eq('game_id', rematchOf).not('owner_id', 'is', null)
+      .then(({ data }) => setLastClubs(data ?? []));
   }, [supabase, rematchOf, userId, isDemo]);
-  const awaited = rematchOf ? awaitedClub : null;
+  const missing = rematchOf ? lastClubs.filter((l) => !clubs.some((c) => c.owner_id === l.owner_id)).map((l) => l.name) : [];
+  const awaited = missing.length > 2 ? `${missing.length} managers` : missing.join(' and ') || null;
 
   // Bot vs bot fixtures play themselves: when one is up next, ask the server to
   // play it (it plays every bot-only fixture up to the next human match).

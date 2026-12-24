@@ -224,8 +224,8 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
             </>
           ) : done && again.can ? (
             <>
-              <span className="lbl" role="status">{again.asked ? `${them?.name} want a rematch` : 'Same clubs, new draft'}</span>
-              <button className="btn primary ko-cta" onClick={again.go} disabled={again.busy}><Icon name="ball" size={16} /> {again.asked ? 'Accept rematch' : 'Rematch'}</button>
+              <span className="lbl" role="status">{!again.asked ? 'Same clubs, new draft' : quick ? `${them?.name} want a rematch` : 'The next one is waiting for you'}</span>
+              <button className="btn primary ko-cta" onClick={again.go} disabled={again.busy}><Icon name="ball" size={16} /> {quick ? (again.asked ? 'Accept rematch' : 'Rematch') : again.asked ? 'Join the next one' : 'Play again'}</button>
               {again.error && <span role="alert" style={{ color: 'var(--red)' }}>{again.error}</span>}
               <Link className="btn small" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch again</Link>
             </>

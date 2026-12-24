@@ -9,7 +9,7 @@ export interface Game {
   id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished';
   host_id: string; lobby_code: string; min_players: number; max_players: number; squad_size: number; budget_m: number;
   draft_type: string; pick_seconds: number; pick_no: number; pick_deadline: string | null; draft_starts_at?: string | null; is_public?: boolean; region?: string | null; legs?: number; knockout?: string; fill_bots?: boolean; bot_level?: string; team_talks?: boolean; test_engine?: boolean;
-  /** The rematch of this quick game, and the game this one is a rematch of. */
+  /** The game played after this one with the same clubs, and the one this follows. */
   rematch_id?: string | null; rematch_of?: string | null;
 }
 export interface Club {

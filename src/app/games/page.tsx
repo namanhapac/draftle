@@ -34,8 +34,8 @@ export default function Home() {
       setMe({ name: prof?.display_name ?? 'Manager', look, philosophy: prof?.philosophy ?? null, staff: !!prof?.is_staff });
 
       const day = dayOf(Date.now());
-      const [{ data: mine }, { data: played }, { data: daily }] = await Promise.all([
-        sb.from('clubs').select(CLUB).eq('owner_id', userId), sb.rpc('my_dares'), sb.rpc('daily_table', { p_day: day }),
+      const [{ data: mine }, { data: played }, { data: daily }, { data: again }] = await Promise.all([
+        sb.from('clubs').select(CLUB).eq('owner_id', userId), sb.rpc('my_dares'), sb.rpc('daily_table', { p_day: day }), sb.rpc('open_rematches'),
       ]);
       const table = (daily ?? []) as DailyRow[];
       // (the same club on both sides is you trying your own dare)
@@ -50,7 +50,7 @@ export default function Home() {
       ]);
       const owners = [...new Set((c.data ?? []).map((x) => x.owner_id).filter(Boolean))] as string[];
       const { data: profs } = await sb.from('profiles').select('id, display_name, manager_look').in('id', owners);
-      setModel(buildHome(userId, (mine ?? []) as HClub[], (g.data ?? []) as HGame[], (c.data ?? []) as HClub[], (f.data ?? []) as HFixture[], (m.data ?? []) as HMatch[], (profs ?? []) as HProfile[], dares, day, table));
+      setModel(buildHome(userId, (mine ?? []) as HClub[], (g.data ?? []) as HGame[], (c.data ?? []) as HClub[], (f.data ?? []) as HFixture[], (m.data ?? []) as HMatch[], (profs ?? []) as HProfile[], dares, day, table, (again ?? []) as string[]));
     })();
   }, [userId, router]);
 
