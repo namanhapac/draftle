@@ -14,6 +14,7 @@ import { Crest, Icon } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import type { Look } from '@/lib/kit';
 import type { Club, SquadPlayer } from '../../types';
+import { StartsWithout } from '../../StartsIn';
 import { PlanChoice } from '../../PlanChoice';
 import { LineupEditor, MENTALITIES, type LineupValue } from '../../LineupEditor';
 
@@ -57,34 +58,6 @@ export function useReplay(fixtureId: string, part: 'first' | 'final', key: strin
 }
 
 // ---------------------------------------------------------------- clock
-
-/** Offset (ms) to add to Date.now() to get the server's clock. */
-export function useServerOffset() {
-  const [offset, setOffset] = useState(0);
-  useEffect(() => {
-    // Measured again every minute and when the tab comes back: a device clock can be
-    // corrected or slept mid-match, and one bad first sample shouldn't set this screen
-    // apart from the other for the whole match. Each round keeps its quickest sample.
-    let gone = false;
-    const measure = async () => {
-      let best = Infinity, off: number | null = null;
-      for (let i = 0; i < 3; i++) {
-        const t0 = Date.now();
-        const r = await fetch('/api/now', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
-        const t1 = Date.now();
-        if (r?.now && t1 - t0 < best) { best = t1 - t0; off = r.now - (t0 + t1) / 2; }
-      }
-      // a sample that took over 2 s to come back says little about the clock
-      if (!gone && off !== null && best < 2000) setOffset((o) => (Math.abs(o - off!) < 40 ? o : off!));
-    };
-    measure();
-    const t = setInterval(measure, 60_000);
-    const onShow = () => { if (document.visibilityState === 'visible') measure(); };
-    document.addEventListener('visibilitychange', onShow);
-    return () => { gone = true; clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
-  }, []);
-  return offset;
-}
 
 /** Real seconds from kick-off to each frame, per speed, so match time and real time convert both ways. */
 export function makeTimeline(frames: Float32Array[], pacing: Pacing, replays: GoalReplay[] = []) {
@@ -209,6 +182,7 @@ export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnr
   const ready = (i: 0 | 1) => clubs[i].is_bot || !clubs[i].owner_id || !!(i === 0 ? live?.home_ready : live?.away_ready);
   const meReady = mySide ? ready(mySide === 'home' ? 0 : 1) : false;
   const other = mySide === 'home' ? 1 : 0;
+  const startsAt = live?.phase === 'pregame' ? live.starts_at : null;
   return (
     <div className="stack" style={{ gap: 20, alignItems: 'center', textAlign: 'center' }}>
       <div className="row" style={{ justifyContent: 'center', gap: 32, flexWrap: 'nowrap' }}>
@@ -236,9 +210,11 @@ export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnr
             </div>
           )}
           {!myLineupSet && <p className="muted">Set your lineup first (Squad tab), then kick off.</p>}
-          <p className="muted" style={{ maxWidth: 460, fontSize: 14 }}>Kick-off needs both managers. When you both confirm, the match opens paused at kick-off and either of you presses play to start it.</p>
+          {startsAt && <p role="status" style={{ maxWidth: 460, margin: 0 }}><StartsWithout at={startsAt} me meReady={meReady} lineupSet={myLineupSet} them={clubs[other].name} /></p>}
+          {!startsAt && <p className="muted" style={{ maxWidth: 460, fontSize: 14 }}>Kick-off needs both managers. When you both confirm, the match opens paused at kick-off and either of you presses play to start it.</p>}
         </>
-      ) : <p className="muted">The match starts when both managers kick off. Stay here to watch it live.</p>}
+      ) : startsAt ? <p role="status"><StartsWithout at={startsAt} me={false} meReady={false} lineupSet /></p>
+        : <p className="muted">The match starts when both managers kick off. Stay here to watch it live.</p>}
       {err && <p className="err">{err}</p>}
     </div>
   );

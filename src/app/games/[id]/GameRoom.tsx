@@ -19,6 +19,7 @@ import { DraftRail, LobbyRail, MatchRail, TableRail } from './Rail';
 import { ClubSheet, InviteSheet } from './Sheets';
 import { DemoMode } from './demo';
 import { takenTo } from './taken';
+import { StartsIn } from './StartsIn';
 import { useMoveOn } from './useMoveOn';
 
 // The game room: lobby, draft, season hub, squads and tables in one page.
@@ -215,7 +216,8 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
       .on('postgres_changes', { event: '*', schema: 'public', table: 'draft_picks', filter: `game_id=eq.${gameId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'fixtures', filter: `game_id=eq.${gameId}` }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'live_matches', filter: `game_id=eq.${gameId}` }, load)
-      .subscribe();
+      // catch up on what changed before the channel was open, or while it was down
+      .subscribe((status) => { if (status === 'SUBSCRIBED') load(); });
     return () => {
       supabase.removeChannel(ch);
     };
@@ -284,6 +286,14 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     if (!stay) { takenTo.add(fixtureId); router.push(`/games/${gameId}/match/${fixtureId}`); }
   }
 
+  async function startClock() {
+    setErr(null);
+    if (demo) return;
+    const res = await fetch(`/api/games/${gameId}/start-clock`, { method: 'POST' });
+    if (!res.ok) return setErr((await res.json().catch(() => ({}))).error ?? 'Could not start the clock');
+    await load();
+  }
+
   useEffect(() => {
     if (!err || !game) return;
     const t = setTimeout(() => setErr(null), 5000);
@@ -331,6 +341,8 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     const home = myNext.home_club_id === myClub!.id;
     const me = !!lv && (home ? lv.home_ready : lv.away_ready);
     return {
+      // on the clock: it starts without me unless I'm ready (the Kick-off tab says so itself)
+      startsAt: !me && lv?.phase === 'pregame' ? lv.starts_at : null,
       state: (me || isLive(lv) ? 'waiting' : 'can') as 'can' | 'waiting',
       go: async () => { await kickOff(myNext.id, true); setTab('hub'); },
       open: () => router.push(`/games/${gameId}/match/${myNext.id}`),
@@ -354,6 +366,12 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
           ? <MatchRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />
           : <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />)}
         <div className="room-main">
+          {!setup && current !== 'hub' && readyUp?.startsAt && (
+            <div className="my-match" role="status" data-on="true">
+              <span>Others are waiting, so your match starts in <StartsIn at={readyUp.startsAt} />, ready or not.</span>
+              {current !== 'squad' && <button className="btn dark small" onClick={() => setTab('hub')}><Icon name="ball" size={12} /> Go to kick-off</button>}
+            </div>
+          )}
           {game.status === 'lobby' && <Lobby awaited={awaited} game={game} clubs={clubs} managers={managers} userId={userId} call={call} onEditClub={() => setSheet('club')} onInvite={() => setSheet('invite')} onStart={() => call('start_draft', { p_game_id: gameId })} />}
           {game.status === 'drafting' && <DraftRoom game={game} clubs={clubs} picks={picks} pool={pool} userId={userId} call={call} managers={managers} startView={demo?.draftView} />}
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
@@ -376,7 +394,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
                 : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
           )}
           {!setup && current === 'hub' && (
-            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} userId={userId} squadSize={squad.length} onTab={setTab} onKickOff={(id) => kickOff(id, true)} />
+            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} userId={userId} squadSize={squad.length} onTab={setTab} onKickOff={(id) => kickOff(id, true)} onStartClock={startClock} />
           )}
           {!setup && current === 'table' && !quick && <TableTab game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} />}
         </div>

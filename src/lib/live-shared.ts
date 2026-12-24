@@ -27,6 +27,8 @@ export interface LiveRow {
   seed: number | null; home_sheet: TeamSheet | null; away_sheet: TeamSheet | null;
   ht_changes: HalftimeChanges; ht_home_ready: boolean; ht_away_ready: boolean;
   speed: LiveSpeed; anchor_vt: number; anchor_at: string | null; phase_at: string;
+  /** Before kick-off: when the match starts without whoever isn't ready (null: it waits for both). */
+  starts_at: string | null;
   /** The clock holds at anchor_vt while paused; paused_by is the side that paused (null at kick-off). */
   paused: boolean; paused_by: 'home' | 'away' | null;
   /** Changes made during play from the team management button (half-time ones are in ht_changes). */
@@ -37,7 +39,7 @@ export interface LiveRow {
   engine_version?: string | null;
 }
 export const LIVE_COLUMNS =
-  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by, changes, managing';
+  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by, changes, managing, starts_at';
 /** What the server reads: the same, plus the engine the match runs on. */
 export const LIVE_SERVER_COLUMNS = `${LIVE_COLUMNS}, engine_version` as const;
 
@@ -79,6 +81,13 @@ export function allChanges(inPlay: TimedChange[] | null | undefined, ht: Halftim
 // manager in the game is waiting, a match that nobody moves on moves on by itself. A match
 // that holds nobody up (a quick game, or you against bots) can stay paused for as long as you like.
 
+/** Seconds a manager gets to press Ready, once someone is waiting, before the match starts without them. */
+export const READY_LIMIT = 300;
+/**
+ * Seconds past that time after which nobody can have had the game open. The wait then begins again,
+ * so a manager who opens the game the next day still gets the full time to press Ready.
+ */
+export const READY_STALE = 180;
 /** Seconds a match that others wait for can stay paused before it plays on. */
 export const PAUSE_LIMIT = 300;
 /** Seconds after the half-time clock runs out before it restarts without the managers (their own screens go first). */
@@ -87,10 +96,11 @@ export const HALFTIME_GRACE = 20;
 export const HALF_LIMIT: Record<LiveSpeed, number> = { slow: 600, normal: 360, fast: 240 };
 
 /** The part of a live match that says when it is due to move on. */
-export type LiveClock = Pick<LiveRow, 'phase' | 'paused' | 'speed' | 'anchor_at' | 'phase_at'>;
+export type LiveClock = Pick<LiveRow, 'phase' | 'paused' | 'speed' | 'anchor_at' | 'phase_at' | 'starts_at'>;
 
-/** When a match that others wait for moves on by itself (ms), or null while it isn't being played. */
+/** When a match that others wait for moves on by itself (ms), or null while nothing is due. */
 export function movesOnAt(l: LiveClock): number | null {
+  if (l.phase === 'pregame') return l.starts_at ? Date.parse(l.starts_at) : null;
   if (l.phase === 'halftime') return Date.parse(l.phase_at) + (HALFTIME_LIMIT + HALFTIME_GRACE) * 1000;
   if (l.phase !== 'first_half' && l.phase !== 'second_half') return null;
   const from = Date.parse(l.anchor_at ?? l.phase_at);
