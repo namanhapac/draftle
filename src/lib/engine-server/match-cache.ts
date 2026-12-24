@@ -22,7 +22,8 @@ export interface Snapshot {
   count: number;
 }
 
-const MATCHES = 6;
+// Enough for a few full matchdays (4 matches each) being played at once.
+const MATCHES = 12;
 const PER_MATCH = 48;
 const cache = new Map<string, Snapshot[]>();
 

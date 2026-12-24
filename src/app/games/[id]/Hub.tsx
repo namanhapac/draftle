@@ -1,10 +1,8 @@
 'use client';
-import { useState } from 'react';
 import Link from 'next/link';
 import { Crest, Icon } from '@/components/ui';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Game, type LiveLite, type TableRow } from './types';
 import type { MatchLines } from './GameRoom';
-import { LiveNowModal } from './LiveNow';
 
 const FORM_BG = { W: 'var(--pitch)', D: 'var(--ink-2)', L: 'var(--red)' } as const;
 
@@ -52,9 +50,8 @@ function Standings({ title, rows, myClub, compact }: { title: string; rows: Tabl
   );
 }
 
-export function FixtureRow({ game, f, clubs, next, myClub, live, blockedBy, onBlocked }: {
+export function FixtureRow({ game, f, clubs, next, myClub, live }: {
   game: Game; f: Fixture; clubs: Map<string, Club>; next?: number; myClub?: Club; live?: LiveLite;
-  blockedBy?: Fixture; onBlocked?: (f: Fixture) => void;
 }) {
   const h = clubs.get(f.home_club_id);
   const a = clubs.get(f.away_club_id);
@@ -89,20 +86,28 @@ export function FixtureRow({ game, f, clubs, next, myClub, live, blockedBy, onBl
       <span className="fx-act">
         {played && <Link className="btn small" href={href}><Icon name="play" size={12} /> Watch</Link>}
         {onAir && <Link className="btn primary small" href={href}><Icon name="play" size={12} /> Watch live</Link>}
-        {playable && !onAir && (mine && blockedBy && onBlocked
-          ? <button className="btn small" aria-disabled="true" onClick={() => onBlocked(blockedBy)}><Icon name="ball" size={12} /> Match</button>
-          : <Link className={mine ? 'btn dark small' : 'btn small'} href={href}><Icon name="ball" size={12} /> {mine ? 'Match' : 'Watch'}</Link>)}
+        {playable && !onAir && <Link className={mine ? 'btn dark small' : 'btn small'} href={href}><Icon name="ball" size={12} /> {mine ? 'Match' : 'Watch'}</Link>}
       </span>
     </div>
   );
 }
 
+/** A short list of matches being played or still to come, e.g. the rest of a matchday. */
+export function MatchList({ title, game, clubs, list, myClub, lives }: { title: string; game: Game; clubs: Club[]; list: Fixture[]; myClub?: Club; lives: LiveLite[] }) {
+  const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
+  const clubById = new Map(clubs.map((c) => [c.id, c]));
+  return (
+    <section className="panel" style={{ overflow: 'hidden' }} aria-label={title}>
+      <div className="panel-head"><span className="lbl">{title}</span></div>
+      {list.map((f) => <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={f.matchday} myClub={myClub} live={liveBy.get(f.id)} />)}
+    </section>
+  );
+}
+
 export function FixtureList({ game, clubs, fixtures, myClub, lives }: { game: Game; clubs: Club[]; fixtures: Fixture[]; myClub?: Club; lives: LiveLite[] }) {
-  const [blocked, setBlocked] = useState<Fixture | null>(null);
   const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const next = fixtures.find((f) => f.status !== 'played')?.matchday;
-  const liveNow = fixtures.find((f) => isLive(liveBy.get(f.id)));
   const days = [...new Set(fixtures.map((f) => `${f.stage}:${f.group_label}:${f.matchday}`))];
   return (
     <section className="panel" aria-label="Fixtures">
@@ -117,13 +122,11 @@ export function FixtureList({ game, clubs, fixtures, myClub, lives }: { game: Ga
               {current && <span className="lbl" style={{ color: 'var(--gold)' }}>Next</span>}
             </div>
             {list.map((f) => (
-              <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={next} myClub={myClub} live={liveBy.get(f.id)}
-                blockedBy={liveNow && liveNow.id !== f.id ? liveNow : undefined} onBlocked={setBlocked} />
+              <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={next} myClub={myClub} live={liveBy.get(f.id)} />
             ))}
           </div>
         );
       })}
-      {blocked && <LiveNowModal game={game} fixture={blocked} clubs={clubById} onClose={() => setBlocked(null)} />}
     </section>
   );
 }

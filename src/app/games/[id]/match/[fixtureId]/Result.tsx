@@ -5,7 +5,8 @@ import { createClient } from '@/lib/supabase/client';
 import { Loader, Crest, Icon, Sprite } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook, type Look } from '@/lib/kit';
-import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, tablesFor, type Club, type Fixture, type Game, type TableRow } from '../../types';
+import { MatchList } from '../../Hub';
+import { CLUB_COLUMNS, FIXTURE_COLUMNS, isLive, LIVE_LITE, stageLabel, tablesFor, type Club, type Fixture, type Game, type LiveLite, type TableRow } from '../../types';
 
 // The screen after full time: who won, and what it did to the table.
 // A final, a 1v1 or the last game of a league ends on the trophy; a league
@@ -13,7 +14,7 @@ import { CLUB_COLUMNS, FIXTURE_COLUMNS, stageLabel, tablesFor, type Club, type F
 
 type Hero = { club: Club | null; label: string; trophy: boolean };
 
-export interface ResultData { game: Game; clubs: Club[]; fixtures: Fixture[]; looks: Map<string, Look | null> }
+export interface ResultData { game: Game; clubs: Club[]; fixtures: Fixture[]; looks: Map<string, Look | null>; lives?: LiveLite[] }
 
 export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId: string; fixture: Fixture; pair: [Club, Club]; userId: string; onBack: () => void; demo?: ResultData }) {
   const supabase = useMemo(() => createClient(), []);
@@ -21,21 +22,33 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
 
   useEffect(() => {
     if (demo) return;
-    (async () => {
-      const [{ data: g }, { data: cs }, { data: fs }] = await Promise.all([
+    let asked = 0;
+    const load = async () => {
+      const n = ++asked;
+      const [{ data: g }, { data: cs }, { data: fs }, { data: lv }] = await Promise.all([
         supabase.from('games').select('*').eq('id', gameId).maybeSingle(),
         supabase.from('clubs').select(CLUB_COLUMNS).eq('game_id', gameId),
         supabase.from('fixtures').select(FIXTURE_COLUMNS).eq('game_id', gameId).order('matchday'),
+        supabase.from('live_matches').select(LIVE_LITE).eq('game_id', gameId),
       ]);
       const clubs = (cs ?? []) as Club[];
       const owners = clubs.filter((c) => !c.is_bot && c.owner_id).map((c) => c.owner_id as string);
       const { data: ps } = owners.length ? await supabase.from('profiles').select('id, manager_look').in('id', owners) : { data: [] };
       const looks = new Map(clubs.map((c) => [c.id, c.is_bot || !c.owner_id ? asLook(c.manager_look) : asLook(ps?.find((p) => p.id === c.owner_id)?.manager_look)]));
-      setD({ game: g as Game, clubs, fixtures: (fs ?? []) as Fixture[], looks });
-    })();
+      if (n === asked && g) setD({ game: g as Game, clubs, fixtures: (fs ?? []) as Fixture[], looks, lives: (lv ?? []) as LiveLite[] });
+    };
+    load();
+    // the other matches of the matchday can still be going: the table moves again as they finish
+    const ch = supabase
+      .channel(`result:${fixture.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'fixtures', filter: `game_id=eq.${gameId}` }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'games', filter: `id=eq.${gameId}` }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'live_matches', filter: `game_id=eq.${gameId}` }, load)
+      .subscribe();
+    return () => { asked = -1; supabase.removeChannel(ch); };
     // demo data never changes for a mounted screen
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supabase, gameId]);
+  }, [supabase, gameId, fixture.id]);
 
   const [home, away] = pair;
   const hs = fixture.home_score ?? 0, as = fixture.away_score ?? 0;
@@ -64,6 +77,7 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
   else if (clubs.length === 2) hero = { club: winner, label: winner ? 'Winner' : 'Draw', trophy: !!winner };
 
   const myId = clubs.find((c) => c.owner_id === userId)?.id;
+  const playing = fixtures.filter((f) => f.id !== fixture.id && isLive(d.lives?.find((l) => l.fixture_id === f.id)));
   const showTable = table && tBefore && tAfter && clubs.length > 2;
 
   return (
@@ -86,6 +100,8 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
 
       {hero && <HeroPanel hero={hero} look={hero.club ? d.looks.get(hero.club.id) ?? null : null} pair={pair} mine={!!hero.club && hero.club.id === myId} delay={showTable ? 2.6 : 0.2} />}
       {showTable && <MovingTable before={tBefore.rows} after={tAfter.rows} title={tAfter.title} played={[home.id, away.id]} myId={myId} />}
+
+      {playing.length > 0 && <MatchList title="Still being played" game={game} clubs={clubs} list={playing} lives={d.lives ?? []} />}
 
       <div className="row" style={{ justifyContent: 'center', gap: 12 }}>
         <button className="btn" onClick={onBack}><Icon name="play" /> Match</button>
