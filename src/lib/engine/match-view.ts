@@ -4,6 +4,7 @@
 // draws it, so it never runs the engine. The server's SpatialMatch has the same
 // shape, so the same code reads either.
 import { gunzipSync, gzipSync } from 'fflate';
+import { ratingsAt } from './ratings.ts';
 import type { BallFlight, SetPiece } from './spatial.ts';
 import type { MatchEvent, Mentality, Player, SetPieceTakers, Slot, TeamSheet } from './types.ts';
 
@@ -227,62 +228,16 @@ function goalsUpTo(events: MatchEvent[], e: MatchEvent, t: 0 | 1) {
 
 // ---------------------------------------------------------------- ratings
 
-/** Ratings so far, from what each player has done up to match time vt. */
+/** Ratings at match time vt; at full time the stored ones, when given (older matches were rated differently). */
 export function liveRatings(m: MatchView, vt: number, finalLines?: { id: string; rating: number | null }[]): Map<string, number | null> {
-  const out = new Map<string, number | null>();
   const end = m.events.find((e) => e.kind === 'fulltime')?.t ?? Infinity;
-  if (vt >= end && finalLines) {
-    for (const l of finalLines) out.set(l.id, l.rating);
-    return out;
-  }
-  const seen = m.events.filter((e) => (e.tEnd ?? e.t ?? 0) <= vt);
-  const score = [0, 0];
-  const goals = new Map<string, number>();
-  const assists = new Map<string, number>();
-  const shots = new Map<string, [number, number]>();
-  const saves = new Map<string, number>();
-  const cards = new Map<string, number>();
-  const conceded = [0, 0];
-  const bump = (mp: Map<string, number>, id: string | undefined | null, by = 1) => id && mp.set(id, (mp.get(id) ?? 0) + by);
-  for (const e of seen) {
-    if (e.shot) {
-      const s = shots.get(e.players[0]) ?? [0, 0];
-      s[0]++; if (e.shot.onTarget) s[1]++;
-      shots.set(e.players[0], s);
-      if (e.shot.outcome === 'goal') {
-        bump(goals, e.players[0]); bump(assists, e.shot.assist);
-        score[e.team]++; conceded[e.team === 0 ? 1 : 0]++;
-      } else if (e.shot.onTarget) {
-        bump(saves, m.keeperOf(e.team === 0 ? 1 : 0));
-      }
-    }
-    if (e.kind === 'yellow') bump(cards, e.players[0], 0.3);
-    if (e.kind === 'red') bump(cards, e.players[0], 1.2);
-  }
-  // on-pitch spells so far, from sub events
-  const minuteNow = Math.min(90, vt / 60);
-  const subs = seen.filter((e) => e.kind === 'sub');
-  for (const id of m.roster) {
-    const team = m.teamOf(id);
-    const started = (m.teams[team].startingXI as string[]).includes(id);
-    const cameOn = subs.find((e) => e.players[0] === id);
-    const wentOff = subs.find((e) => e.subOut === id) ?? seen.find((e) => (e.kind === 'red' || e.kind === 'injury') && e.players[0] === id);
-    if (!started && !cameOn) { out.set(id, null); continue; }
-    const p = m.byId.get(id)!;
-    const isGk = p.roles[0] === 'GK';
-    const isDef = ['CB', 'LB', 'RB'].includes(p.roles[0]);
-    const g = goals.get(id) ?? 0;
-    const [sh, ot] = shots.get(id) ?? [0, 0];
-    let r = 6.3 + g * (isDef ? 1.2 : 1.0) + (assists.get(id) ?? 0) * 0.6 + (ot - g) * 0.08 - Math.max(0, sh - ot - 2) * 0.05;
-    r += (saves.get(id) ?? 0) * 0.22 - (cards.get(id) ?? 0);
-    const share = Math.min(1, minuteNow / 90);
-    if (isGk || isDef) r += conceded[team] === 0 ? 0.5 * share : -0.25 * conceded[team];
-    r += Math.sign(score[team] - score[team === 0 ? 1 : 0]) * 0.25 * share;
-    const from = cameOn ? (cameOn.minute ?? 45) : 0;
-    const to = wentOff ? (wentOff.minute ?? 90) : minuteNow;
-    const w = Math.min(1, Math.max(0, to - from) / 60);
-    r = 6.5 + (r - 6.5) * Math.max(0.3, w);
-    out.set(id, Math.round(Math.max(3, Math.min(10, r)) * 10) / 10);
-  }
-  return out;
+  if (vt >= end && finalLines) return new Map(finalLines.map((l) => [l.id, l.rating]));
+  return ratingsAt(m, vt);
+}
+
+/** The last moment up to vt at which ratings can have changed: the newest event, or every quarter of a minute. */
+export function ratingMoment(m: MatchView, vt: number): number {
+  let t = Math.floor(vt / 15) * 15;
+  for (const e of m.events) { const at = e.tEnd ?? e.t ?? 0; if (at <= vt && at > t) t = at; }
+  return t;
 }

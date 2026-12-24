@@ -1,10 +1,12 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Crest, Icon, Sprite, lineOf } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { FORMATIONS, xiRating } from '@/lib/engine/formations';
 import { MatchList } from './Hub';
+import { useRematch } from './useRematch';
+import { DemoMode } from './demo';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
 
 // The Kick-off tab: a face-off between the two managers of the match that's
@@ -45,12 +47,13 @@ function useNow(until: number) {
   return now;
 }
 
-export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, squadSize, onTab, onKickOff }: {
+export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, onTab, onKickOff }: {
   game: Game; clubs: Club[]; fixtures: Fixture[]; lives: LiveLite[]; picks: Pick[]; byId: Map<string, Footballer>;
-  managers: Map<string, Manager>; myClub?: Club; squadSize: number;
+  managers: Map<string, Manager>; myClub?: Club; userId: string; squadSize: number;
   onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const again = useRematch(game, clubs, userId, useContext(DemoMode));
   const quick = game.mode === 'quick';
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
@@ -192,6 +195,13 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
                 <button className="btn primary ko-cta" onClick={ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
               )}
               {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
+            </>
+          ) : done && again.can ? (
+            <>
+              <span className="lbl" role="status">{again.asked ? `${them?.name} want a rematch` : 'Same clubs, new draft'}</span>
+              <button className="btn primary ko-cta" onClick={again.go} disabled={again.busy}><Icon name="ball" size={16} /> {again.asked ? 'Accept rematch' : 'Rematch'}</button>
+              {again.error && <span role="alert" style={{ color: 'var(--red)' }}>{again.error}</span>}
+              <Link className="btn small" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch again</Link>
             </>
           ) : done ? (
             <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Watch again</Link>

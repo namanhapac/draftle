@@ -6,6 +6,7 @@ import { Loader, Crest, Icon, Sprite } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { asLook, type Look } from '@/lib/kit';
 import { MatchList } from '../../Hub';
+import { useRematch } from '../../useRematch';
 import { CLUB_COLUMNS, FIXTURE_COLUMNS, isLive, LIVE_LITE, stageLabel, tablesFor, type Club, type Fixture, type Game, type LiveLite, type TableRow } from '../../types';
 
 // The screen after full time: who won, and what it did to the table.
@@ -50,6 +51,8 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase, gameId, fixture.id]);
 
+  const again = useRematch(d?.game ?? null, d?.clubs ?? [], userId, !!demo);
+
   const [home, away] = pair;
   const hs = fixture.home_score ?? 0, as = fixture.away_score ?? 0;
   const winnerId = fixture.winner_club_id ?? (hs > as ? home.id : as > hs ? away.id : null);
@@ -77,6 +80,7 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
   else if (clubs.length === 2) hero = { club: winner, label: winner ? 'Winner' : 'Draw', trophy: !!winner };
 
   const myId = clubs.find((c) => c.owner_id === userId)?.id;
+  const them = clubs.find((c) => c.id !== myId);
   const playing = fixtures.filter((f) => f.id !== fixture.id && isLive(d.lives?.find((l) => l.fixture_id === f.id)));
   const showTable = table && tBefore && tAfter && clubs.length > 2;
 
@@ -103,10 +107,13 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
 
       {playing.length > 0 && <MatchList title="Still being played" game={game} clubs={clubs} list={playing} lives={d.lives ?? []} />}
 
+      {again.asked && them && <p style={{ textAlign: 'center', fontWeight: 700, margin: 0 }} role="status">{them.name} want a rematch</p>}
       <div className="row" style={{ justifyContent: 'center', gap: 12 }}>
         <button className="btn" onClick={onBack}><Icon name="play" /> Match</button>
-        <Link className="btn primary" href={`/games/${gameId}`}><Icon name="arrow" /> Back to game</Link>
+        <Link className={again.can ? 'btn' : 'btn primary'} href={`/games/${gameId}`}><Icon name="arrow" /> Back to game</Link>
+        {again.can && <button className="btn primary" onClick={again.go} disabled={again.busy}><Icon name="ball" /> {again.asked ? 'Accept rematch' : 'Rematch'}</button>}
       </div>
+      {again.error && <p role="alert" style={{ textAlign: 'center', color: 'var(--red)', margin: 0 }}>{again.error}</p>}
     </div>
   );
 }

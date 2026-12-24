@@ -12,7 +12,7 @@ import { opened } from './opened';
 import { buildHome, type HClub, type HDare, type HFixture, type HGame, type HMatch, type HomeModel, type HProfile } from './home-model';
 
 const CLUB = 'id, game_id, name, short_code, owner_id, is_bot, manager_name, manager_look, draft_position, primary_color, secondary_color, club_look, formation, mentality, tactics, created_at';
-const GAME = 'id, name, mode, status, lobby_code, max_players, squad_size, pick_no, pick_deadline, created_at, started_at';
+const GAME = 'id, name, mode, status, lobby_code, max_players, squad_size, pick_no, pick_deadline, created_at, started_at, rematch_id';
 const FIX = 'id, game_id, matchday, home_club_id, away_club_id, status, home_score, away_score, stage, group_label, home_pens, away_pens, winner_club_id, played_at';
 
 // Signed-in home: up next, my games, my manager, stats and trophies.
