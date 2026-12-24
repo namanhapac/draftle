@@ -13,7 +13,7 @@
 // stats, ratings, commentary and the consistency checks work unchanged. Each
 // tick is also recorded as a frame for the pitch viewer.
 
-import type { ChanceType, Competition, MatchEvent, MatchOptions, Mentality, Player, PlayerMatchState, Role, ShotOutcome, Slot, Tactics, TeamSheet } from './types.ts';
+import type { ChanceType, Competition, MatchEvent, MatchOptions, Mentality, Player, PlayerMatchState, Role, SetPieceTakers, ShotOutcome, Slot, Tactics, TeamSheet } from './types.ts';
 import { Rng } from './rng.ts';
 import { FORMATIONS, roleFit, roleOffset, slotBaseY } from './formations.ts';
 import { attrOf, FAMILIARITY_WEIGHT, groupOf, type AnyAttr } from './attributes.ts';
@@ -675,6 +675,7 @@ export class SpatialMatch {
   private rng: Rng;
   private tactics: [Tactics, Tactics];
   private formation: [string, string];
+  private takers: [SetPieceTakers, SetPieceTakers];
   /** Who stood where, and when: kick-off, shape changes, subs, injuries and red cards. Read by the line-ups. */
   readonly slotLog: { t: number; id: string; slot: Slot | null }[] = [];
   readonly formationLog: { t: number; team: 0 | 1; formation: string }[] = [];
@@ -732,6 +733,7 @@ export class SpatialMatch {
     this.day = [1 + SPATIAL.dayVariance * clampN(), 1 + SPATIAL.dayVariance * clampN()];
     const tac = (t: TeamSheet): Tactics => ({ pressing: 'mid', tempo: 'normal', width: 'normal', line: 'normal', ...t.tactics, mentality: t.mentality });
     this.tactics = [tac(home), tac(away)];
+    this.takers = [{ ...home.takers }, { ...away.takers }];
     for (const t of [0, 1] as const) {
       const sheet = this.teams[t];
       const slots = FORMATIONS[sheet.formation];
@@ -821,6 +823,20 @@ export class SpatialMatch {
   }
   setTactics(team: 0 | 1, t: Partial<Tactics>) {
     this.tactics[team] = { ...this.tactics[team], ...t };
+  }
+  takersOf(team: 0 | 1): SetPieceTakers {
+    return { ...this.takers[team] };
+  }
+  /** New set-piece takers. One already being lined up goes to the new man. */
+  setTakers(team: 0 | 1, takers: SetPieceTakers) {
+    this.takers[team] = { ...takers };
+    const r = this.restart;
+    if (!r || r.team !== team || (r.kind !== 'penalty' && r.kind !== 'corner' && r.kind !== 'freekick')) return;
+    const named = this.namedTaker(r.kind, team, r.x, r.y);
+    if (!named || named === r.taker) return;
+    r.taker = named;
+    const sp = this.setPieces[this.setPieces.length - 1];
+    if (sp && sp.kind === r.kind && sp.at === r.at) sp.taker = named.id;
   }
   formationOf(team: 0 | 1): string {
     return this.formation[team];
@@ -2603,9 +2619,21 @@ export class SpatialMatch {
     }
   }
 
+  /** The man the manager chose for this set piece, if he is on the pitch. */
+  private namedTaker(kind: RestartKind, team: 0 | 1, x: number, y: number): Body | null {
+    const k = this.takers[team];
+    const id = kind === 'penalty' ? k.penalties
+      : kind === 'corner' ? (fy(team, y) < H / 2 ? k.cornersLeft : k.cornersRight)
+      : kind === 'freekick' && fx(team, x) > 70 ? k.freeKicks
+      : undefined;
+    return (id && this.teamBodies(team).find((b) => b.id === id)) || null;
+  }
+
   private pickTaker(kind: RestartKind, team: 0 | 1, x: number, y: number): Body | null {
     const list = this.teamBodies(team);
     if (!list.length) return null;
+    const named = this.namedTaker(kind, team, x, y);
+    if (named) return named;
     const sheet = this.teams[team];
     const outfield = list.filter((b) => !this.isGk(b));
     switch (kind) {

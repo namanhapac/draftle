@@ -121,6 +121,7 @@ export function sideState(ht: SpatialMatch, team: 0 | 1, seed: number, withTalks
     duties: xi.map((id) => ht.states.get(id)?.duty ?? ''),
     mentality: ht.mentalityOf(team),
     tactics: { pressing: tac.pressing, tempo: tac.tempo, width: tac.width, line: tac.line },
+    takers: ht.takersOf(team),
     available: availableSubs(ht, team),
     subsUsed: Math.min(SPATIAL.maxSubs, ht.events.filter((e) => e.kind === 'sub' && e.team === team).length),
     talks,

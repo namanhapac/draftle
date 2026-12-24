@@ -1,15 +1,18 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FORMATIONS, roleFit, roleOffset, slotBaseY, slotLabel, slotRating, xiRating } from '@/lib/engine/formations';
 import { DUTY_BY_KEY, dutiesFor, dutySuit, validDuty } from '@/lib/engine/duties';
-import { autoXI, TACTIC_OPTIONS, toPlayer } from '@/lib/engine-server/sheet';
-import type { Slot } from '@/lib/engine/types';
+import { autoXI, cleanTakers, TACTIC_OPTIONS, toPlayer } from '@/lib/engine-server/sheet';
+import type { SetPieceTakers, Slot } from '@/lib/engine/types';
+import { takerSkill } from '@/lib/engine/explain';
 import { Icon, initials, lineOf, PlayerFace, PosTag } from '@/components/ui';
 import { portraitUrl } from '@/lib/portraits';
 import type { SquadPlayer } from './types';
+import { PlanChoice } from './PlanChoice';
+import { RoleCard, RolePicker } from './RolePicker';
 
 // The team-management editor: formation, starting XI on a pitch, a role for
-// every starter, mentality and team instructions. It only edits a value; the
+// every starter, mentality, team instructions and set-piece takers. It only edits a value; the
 // caller decides how to save it (the Set lineup page writes the club row, the
 // half-time screen applies it to a live match).
 
@@ -19,10 +22,12 @@ export interface LineupValue {
   roles: string[]; // duty keys, same order as xi
   mentality: string;
   tactics: Record<string, string>;
+  takers: SetPieceTakers; // whoever isn't named is picked by the engine
 }
 
 export const MENTALITIES = ['defensive', 'balanced', 'attacking'];
 const TACTIC_LABEL: Record<string, string> = { pressing: 'Pressing', tempo: 'Tempo', width: 'Width', line: 'Defensive line' };
+const TAKERS: [keyof SetPieceTakers, string][] = [['penalties', 'Penalties'], ['freeKicks', 'Free kicks'], ['cornersLeft', 'Left corners'], ['cornersRight', 'Right corners']];
 const LINE_NAME = { GK: 'Goalkeeper', DEF: 'Defence', MID: 'Midfield', FWD: 'Attack' } as const;
 const GROUPS = ['GK', 'DEF', 'MID', 'FWD'] as const;
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -54,6 +59,7 @@ export function normalizeLineup(squad: SquadPlayer[], v: Partial<LineupValue> & 
     roles: slots.map((s, i) => validDuty(s, ok ? v.roles?.[i] : null)),
     mentality: v.mentality && MENTALITIES.includes(v.mentality) ? v.mentality : 'balanced',
     tactics: { pressing: 'mid', tempo: 'normal', width: 'normal', line: 'normal', ...(v.tactics ?? {}) },
+    takers: cleanTakers(v.takers, (id) => ids.has(id)),
   };
 }
 
@@ -74,6 +80,27 @@ function Rating({ overall, now }: { overall: number | null; now: number }) {
       title={down ? `${overall} in his own position` : undefined} aria-label={down ? `${now}, ${overall} in his own position` : undefined}>
       {down ? now : overall}
     </span>
+  );
+}
+
+/** Who takes a set piece: the engine's pick, or any outfield starter, best first, with how good he is at it. */
+function TakerSelect({ kind, label, starters, value, readOnly, onPick }: {
+  kind: keyof SetPieceTakers; label: string; starters: SquadPlayer[]; value: string | undefined; readOnly?: boolean; onPick: (id: string | undefined) => void;
+}) {
+  const ranked = starters.map((p) => ({ p, n: takerSkill(p.attrs, kind) })).sort((a, b) => b.n - a.n);
+  const named = ranked.find((x) => x.p.id === value); // someone off the pitch can't take them
+  // free kicks nobody is named for go to whoever is nearest
+  const auto = kind === 'freeKicks' ? 'Auto: nearest man' : `Auto: ${ranked[0]?.p.short_name ?? ''}`;
+  return (
+    <label className="stack" style={{ gap: 6 }}>
+      <span className="lbl">{label}</span>
+      {readOnly ? <b style={{ fontSize: 14 }}>{named?.p.short_name ?? auto}</b> : (
+        <select className="taker-select" value={named?.p.id ?? ''} onChange={(e) => onPick(e.target.value || undefined)}>
+          <option value="">{auto}</option>
+          {ranked.map(({ p, n }) => <option key={p.id} value={p.id}>{p.short_name} · {n}</option>)}
+        </select>
+      )}
+    </label>
   );
 }
 
@@ -101,6 +128,26 @@ export function LineupEditor({
   const [over, setOver] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+
+  // the role card, once the mouse has rested on a player or his role
+  const [card, setCard] = useState<{ i: number; at: DOMRect; right: boolean } | null>(null);
+  const cardTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(cardTimer.current), []);
+  const hideCard = () => { clearTimeout(cardTimer.current); setCard(null); };
+  const roleHover = (i: number) => ({
+    onPointerEnter: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType !== 'mouse' || e.buttons) return;
+      const el = e.currentTarget;
+      clearTimeout(cardTimer.current);
+      cardTimer.current = setTimeout(() => setCard({ i, at: el.getBoundingClientRect(), right: el.classList.contains('role-btn') }), 180);
+    },
+    onPointerLeave: hideCard,
+  });
+  useEffect(() => {
+    if (!card) return;
+    window.addEventListener('scroll', hideCard, true);
+    return () => window.removeEventListener('scroll', hideCard, true);
+  }, [card]);
 
   const { formation, xi, roles } = value;
   const slots = FORMATIONS[formation];
@@ -172,7 +219,7 @@ export function LineupEditor({
       ? {}
       : {
           draggable: true,
-          onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; setDrag({ id, from }); setSel(null); },
+          onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; hideCard(); setDrag({ id, from }); setSel(null); },
           onDragEnd: () => { setDrag(null); setOver(null); },
         };
   const dropProps = (targetId: string) =>
@@ -194,6 +241,15 @@ export function LineupEditor({
             setDrag(null); setOver(null);
           },
         };
+
+  const bestRole = (i: number) => {
+    const p = byId.get(xi[i]);
+    const opts = dutiesFor(slots[i]);
+    return p ? opts.reduce((b, d) => (dutySuit(p.attrs, d.key) > dutySuit(p.attrs, b.key) ? d : b), opts[0]).key : opts[0].key;
+  };
+  const starters = xi.filter((_, i) => slots[i]?.role !== 'GK').map((id) => byId.get(id)).filter((p): p is SquadPlayer => !!p);
+  const cardPlayer = card ? byId.get(xi[card.i]) : undefined;
+  const cardDuty = card ? DUTY_BY_KEY.get(roles[card.i]) : undefined;
 
   const avg = xiRating(formation, xi, (id) => byId.get(id));
   const xiRows = GROUPS.map((g) => ({ g, rows: slots.map((s, i) => ({ s, i })).filter(({ s }) => groupOfSlot(s) === g) }));
@@ -219,19 +275,19 @@ export function LineupEditor({
         </button>
         <div className="plan-tactics">
           {Object.entries(TACTIC_OPTIONS).map(([k, opts]) => (
-            <div key={k} className="stack" style={{ gap: 6 }}>
-              <span className="lbl">{TACTIC_LABEL[k] ?? k}</span>
-              <div className="seg" role="group" aria-label={TACTIC_LABEL[k] ?? k}>
-                {opts.map((o) => (
-                  <button key={o} aria-pressed={value.tactics[k] === o} disabled={readOnly} style={{ minHeight: 36, padding: '6px 8px', fontSize: 13 }} onClick={() => commit({ tactics: { ...value.tactics, [k]: o } })}>{cap(o)}</button>
-                ))}
-              </div>
-            </div>
+            <PlanChoice key={k} small kind={k} label={TACTIC_LABEL[k] ?? k} options={opts} value={value.tactics[k]} disabled={readOnly} onChange={(o) => commit({ tactics: { ...value.tactics, [k]: o } })} />
           ))}
         </div>
         <div className="plan-rating">
           <span className="lbl">XI rating</span>
           <span className="px" style={{ fontSize: 34, lineHeight: 1 }}>{avg}</span>
+        </div>
+        <div className="plan-pieces" role="group" aria-label="Set pieces">
+          <span className="px plan-pieces-title">Set pieces</span>
+          {TAKERS.map(([k, label]) => (
+            <TakerSelect key={k} kind={k} label={label} starters={starters} value={value.takers[k]} readOnly={readOnly}
+              onPick={(id) => { const t = { ...value.takers }; if (id) t[k] = id; else delete t[k]; commit({ takers: t }); }} />
+          ))}
         </div>
       </section>
 
@@ -251,14 +307,7 @@ export function LineupEditor({
                   </button>
                 ))}
               </div>
-              <div className="stack" style={{ gap: 8 }}>
-                <span className="lbl">Mentality</span>
-                <div className="seg" role="group" aria-label="Mentality">
-                  {MENTALITIES.map((m) => (
-                    <button key={m} aria-pressed={value.mentality === m} onClick={() => commit({ mentality: m })}>{cap(m)}</button>
-                  ))}
-                </div>
-              </div>
+              <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={value.mentality} onChange={(m) => commit({ mentality: m })} />
               <button className="btn primary large full" onClick={() => setPicking(false)}><Icon name="check" /> Done</button>
             </div>
           </div>
@@ -293,6 +342,7 @@ export function LineupEditor({
                 aria-pressed={isSel}
                 aria-label={`${slotLabel(s)} ${duty?.name ?? ''}: ${p?.name ?? 'empty'}`}
                 style={{ left: `${spots[i].x}%`, top: `${spots[i].y}%`, cursor: readOnly ? 'default' : 'grab' }}
+                {...roleHover(i)}
                 {...dragProps(id, 'pitch')}
                 {...dropProps(id)}
               >
@@ -335,8 +385,6 @@ export function LineupEditor({
                   const p = byId.get(id);
                   if (!p) return null;
                   const fit = roleFit(p.roles, s.role);
-                  const opts = dutiesFor(s);
-                  const best = opts.reduce((b, d) => (dutySuit(p.attrs, d.key) > dutySuit(p.attrs, b.key) ? d : b), opts[0]);
                   return (
                     <div
                       key={i}
@@ -355,16 +403,8 @@ export function LineupEditor({
                         <span className="lineup-pname">{p.name}</span>
                         <span className="mono muted" style={{ fontSize: 11, color: fit < 0.9 ? 'var(--gold)' : undefined }}>{p.roles.join(' ')}</span>
                       </span>
-                      <select
-                        className="role-select"
-                        aria-label={`Role for ${p.name}`}
-                        value={roles[i]}
-                        disabled={readOnly}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => { const nr = [...roles]; nr[i] = e.target.value; commit({ roles: nr }); }}
-                      >
-                        {opts.map((d) => <option key={d.key} value={d.key}>{d.name}{d === best ? ' ★' : ''}</option>)}
-                      </select>
+                      <RolePicker player={p} value={roles[i]} options={dutiesFor(s)} best={bestRole(i)} readOnly={readOnly} hover={roleHover(i)}
+                        onPick={(key) => { const nr = [...roles]; nr[i] = key; commit({ roles: nr }); }} />
                       <Rating overall={p.overall} now={slotRating(p.overall ?? 0, p.roles, s.role)} />
                     </div>
                   );
@@ -406,6 +446,7 @@ export function LineupEditor({
         </section>
       </aside>
     </div>
+    {card && cardPlayer && cardDuty && <RoleCard at={card.at} right={card.right} player={cardPlayer} duty={cardDuty} best={cardDuty.key === bestRole(card.i)} />}
     </div>
   );
 }
