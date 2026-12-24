@@ -5,7 +5,9 @@ import { Crest, Icon, Sprite, lineOf } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { FORMATIONS, xiRating } from '@/lib/engine/formations';
 import { MatchList } from './Hub';
+import { StartsIn, StartsWithout } from './StartsIn';
 import { useRematch } from './useRematch';
+import { READY_LIMIT } from '@/lib/live-shared';
 import { DemoMode } from './demo';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
 
@@ -47,10 +49,10 @@ function useNow(until: number) {
   return now;
 }
 
-export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, onTab, onKickOff }: {
+export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, onTab, onKickOff, onStartClock }: {
   game: Game; clubs: Club[]; fixtures: Fixture[]; lives: LiveLite[]; picks: Pick[]; byId: Map<string, Footballer>;
   managers: Map<string, Manager>; myClub?: Club; userId: string; squadSize: number;
-  onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>;
+  onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>; onStartClock: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const again = useRematch(game, clubs, userId, useContext(DemoMode));
@@ -83,6 +85,11 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   // your match comes after this matchday: list what it waits for. Otherwise, the other matches being played.
   const waiting = mine && !done && !up;
   const others = waiting ? open.filter((x) => x.matchday === nextDay) : open.filter((x) => x.id !== f.id && isLive(liveBy.get(x.id)));
+  // Nothing left for you to play this matchday: the matches nobody has started yet can be put on a clock.
+  const free = !!myClub && !done && game.status === 'in_season' && !open.some((x) => x.matchday === nextDay && mineF(x));
+  const idle = free ? open.filter((x) => x.matchday === nextDay && x.status === 'scheduled' && !(clubById.get(x.home_club_id)?.is_bot && clubById.get(x.away_club_id)?.is_bot)) : [];
+  const clocks = idle.map((x) => liveBy.get(x.id)?.starts_at).filter((t): t is string => !!t).sort();
+  const startsAt = mine && up && lv?.phase === 'pregame' ? lv.starts_at : null;
   const meReady = mine && !!myClub && readyOf(myClub);
   const them = mine ? (L.id === myClub?.id ? R : L) : undefined;
   const counting = countingTo > now ? Math.ceil((countingTo - now) / 1000) - 1 : null;
@@ -114,6 +121,23 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
     setBusy(true);
     try { await onKickOff(f!.id); } finally { setBusy(false); }
   }
+
+  async function startClock() {
+    setBusy(true);
+    try { await onStartClock(); } finally { setBusy(false); }
+  }
+
+  const clock = idle.length > 0 && (
+    <>
+      {clocks.length > 0 && <p role="status" style={{ margin: 0 }}>{idle.length === 1 ? 'It starts' : 'The next one starts'} in <StartsIn at={clocks[0]} />, even if a manager is away.</p>}
+      {clocks.length < idle.length && (
+        <>
+          <p style={{ margin: 0 }}>Tired of waiting? Give them {READY_LIMIT / 60} minutes, then {idle.length - clocks.length === 1 ? 'it starts' : 'they start'} without whoever is away.</p>
+          <button className="btn dark ko-cta" onClick={startClock} disabled={busy}><Icon name="clock" size={16} /> Start the clock</button>
+        </>
+      )}
+    </>
+  );
 
   return (
     <div className="ko">
@@ -185,6 +209,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
               ) : waiting ? (
                 <>
                   <p style={{ margin: 0 }}>Kick-off opens when {others.length === 1 ? 'the match above is' : 'the matches above are'} finished.</p>
+                  {clock}
                   {!lineupSet && <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>}
                 </>
               ) : meReady ? (
@@ -194,6 +219,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
               ) : (
                 <button className="btn primary ko-cta" onClick={ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
               )}
+              {startsAt && !live && counting == null && <p role="status" style={{ margin: 0 }}><StartsWithout at={startsAt} me meReady={meReady} lineupSet={lineupSet} them={them?.name} /></p>}
               {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
             </>
           ) : done && again.can ? (
@@ -206,7 +232,10 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
           ) : done ? (
             <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Watch again</Link>
           ) : (
-            <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name={live ? 'play' : 'ball'} size={16} /> {live ? 'Watch live' : 'Watch'}</Link>
+            <>
+              <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name={live ? 'play' : 'ball'} size={16} /> {live ? 'Watch live' : 'Watch'}</Link>
+              {clock}
+            </>
           )}
         </section>
 

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Icon } from '@/components/ui';
 import { isLive, LIVE_LITE, type LiveLite } from './types';
+import { StartsIn } from './StartsIn';
 import { takenTo } from './taken';
 import { useMoveOn } from './useMoveOn';
 
@@ -71,12 +72,12 @@ export function MyMatch({ gameId, fixtureId, userId, ownPage }: { gameId: string
 
   if (!mine || (ownPage && !on && !mine.themReady)) return null;
   const text = on ? `Your match against ${mine.them} is on`
-    : mine.meReady ? `You're ready. We'll take you to your match when ${mine.them} is ready.`
+    : mine.meReady ? `You're ready. We'll take you to your match when ${mine.them} is ready`
     : mine.themReady ? `${mine.them} is ready to play you`
     : `Your match against ${mine.them} can kick off`;
   return (
     <div className="my-match" role="status" data-on={on || (mine.themReady && !mine.meReady)}>
-      <span>{text}</span>
+      <span>{text}{!on && mine.live?.starts_at && <>. It starts in <StartsIn at={mine.live.starts_at} />, ready or not.</>}</span>
       {on ? <Link className="btn primary small" href={`/games/${gameId}/match/${mine.id}`}><Icon name="play" size={12} /> Into your match</Link>
         : !mine.meReady && <Link className="btn dark small" href={`/games/${gameId}`}><Icon name="ball" size={12} /> Go to kick-off</Link>}
     </div>
