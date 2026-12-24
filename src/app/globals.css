@@ -407,6 +407,10 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 @media (max-width: 560px) { .sp-kind .px { font-size: 14px; } .sp-banner { top: 8px; left: 8px; } }
 @keyframes goalflash { 0% { opacity: 0; transform: scale(.6); } 15% { opacity: 1; transform: scale(1.08); } 80% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
 .goal-flash { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; animation: goalflash 2s forwards; }
+table.t th.sort-th { padding: 0; }
+.sort-th button { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; width: 100%; padding: 10px 12px; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; white-space: nowrap; cursor: pointer; }
+.sort-th button:hover, .sort-th[aria-sort] button { color: var(--gold); }
+.sort-th button:focus-visible { outline-offset: -3px; }
 table.t.sticky thead th { position: sticky; top: 0; z-index: 1; }
 
 /* ---------- legal pages ---------- */
