@@ -37,6 +37,8 @@ export interface BallState {
    * topspin drops faster than gravity alone; it goes back to g on the first bounce.
    */
   g: number;
+  /** Bend: how fast its path turns in the air (rad/s), until the first bounce or touch. Not set on a ball struck straight. */
+  w?: number;
 }
 
 /** Move the ball on by dt seconds. */
@@ -48,12 +50,18 @@ export function stepBall(b: BallState, dt: number): void {
       const nh = h / (1 + BALL.drag * h * dt);
       b.vx *= nh / h;
       b.vy *= nh / h;
+      if (b.w) {
+        const c = Math.cos(b.w * dt), s = Math.sin(b.w * dt), vx = b.vx;
+        b.vx = vx * c - b.vy * s;
+        b.vy = vx * s + b.vy * c;
+      }
     }
     b.vz -= b.g * dt;
     b.z += b.vz * dt;
     if (b.z <= 0) {
       b.z = 0;
       b.g = BALL.g;
+      if (b.w) b.w = 0;
       if (b.vz < -BALL.bounceMin) {
         b.vz = -b.vz * BALL.restitution;
         b.vx *= BALL.bounceKeep;

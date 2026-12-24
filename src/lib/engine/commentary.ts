@@ -132,6 +132,14 @@ export class Narrator {
         }
         return this.pick('cut1', [`${n(a)} steps in to cut out the pass.`, `Good anticipation from ${n(a)}, who intercepts.`, `${n(a)} picks off the pass and ${team(e.team)} have it back.`, `${n(a)} is first to it, and the move is over.`]);
       case 'foul': {
+        if (e.advantage) {
+          return this.pick('advantage', [
+            `${n(a)} catches ${n(b)}, but the referee waves play on.`,
+            `Advantage. ${n(b)} is fouled by ${n(a)} and the move carries on.`,
+            `${n(a)} takes a swipe at ${n(b)}. Play on, says the referee.`,
+            `${n(b)} rides the challenge from ${n(a)}, and the referee lets it go.`,
+          ]);
+        }
         // importance 1 = a foul in the attacking third; otherwise it is a midfield foul shown for its card.
         if (e.importance >= 1) {
           // pos is on the whole pitch: home attacks towards x = 100

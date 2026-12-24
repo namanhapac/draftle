@@ -1,4 +1,5 @@
 // Core data types for the DRAFTLE match engine prototype.
+import type { Trait } from './traits.ts';
 
 export type Line = 'GK' | 'DEF' | 'MID' | 'ATT';
 export type Lane = 'L' | 'C' | 'R';
@@ -42,6 +43,10 @@ export interface Player {
   roles: Role[]; // first one is his natural role
   attrs: Attributes;
   form: number; // -3..+3 from recent real matches
+  /** His good foot, and how good the other one is (1 = for standing on, 5 = as good). Missing in sheets from before spatial-0.19. */
+  foot?: 'L' | 'R';
+  weakFoot?: number;
+  traits?: Trait[];
   splits?: Partial<Record<Competition, CompetitionSplit>>;
   spells: Spell[];
   /** Optional hand-set pair bonuses/penalties, e.g. a famous partnership. */
@@ -90,7 +95,12 @@ export interface SetPieceTakers {
   freeKicks?: string; // the final third; deeper ones are taken by the nearest man
   cornersLeft?: string;
   cornersRight?: string;
+  /** Where corners go (spatial-0.19). Missing: mixed up, to suit the players in the box. */
+  cornerPlan?: CornerPlan;
 }
+/** The set pieces a man can be named for. */
+export type TakerKind = Exclude<keyof SetPieceTakers, 'cornerPlan'>;
+export type CornerPlan = 'near' | 'far' | 'short';
 
 export interface TeamSheet {
   name: string;
@@ -127,8 +137,8 @@ export interface MatchOptions {
   tactics?: 1 | 2;
   /** The ball (spatial-0.14): 1 = outcomes drawn at the kick, for older matches; 2 = physical ball (default). */
   ball?: 1 | 2;
-  /** Off the ball (spatial-0.15): 1 = shape formulas, for older matches; 2 = every player decides (needs ball 2); 3 = and tactics decide how much a side wants the ball (spatial-0.16); 4 = and so does its players' skill on the ball (spatial-0.17); 5 = and players settle on the ball, a deep side guards its box and keepers stay home (spatial-0.18, default). */
-  brain?: 1 | 2 | 3 | 4 | 5;
+  /** Off the ball (spatial-0.15): 1 = shape formulas, for older matches; 2 = every player decides (needs ball 2); 3 = and tactics decide how much a side wants the ball (spatial-0.16); 4 = and so does its players' skill on the ball (spatial-0.17); 5 = and players settle on the ball, a deep side guards its box and keepers stay home (spatial-0.18); 6 = and players have a good foot and traits, the referee plays advantage and bots react to the score (spatial-0.19, default). */
+  brain?: 1 | 2 | 3 | 4 | 5 | 6;
 }
 
 export type EventKind =
@@ -165,6 +175,8 @@ export interface MatchEvent {
   pos?: { x: number; y: number };
   shot?: { xg: number; outcome: ShotOutcome; chance: ChanceType; assist?: string; onTarget: boolean };
   injuryGames?: number;
+  /** A foul the referee let go because the attack was still on: no free kick. */
+  advantage?: boolean;
   subOut?: string;
   text?: string; // commentary filled in later
   t?: number; // spatial engine: elapsed seconds when it happened

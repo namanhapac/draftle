@@ -39,7 +39,9 @@ export function availableSubs(m: SpatialMatch, team: 0 | 1): string[] {
 /** Applies one side's half-time changes. Returns an error message, or null when it all went in. */
 export function applyChange(m: SpatialMatch, team: 0 | 1, ch: HalftimeChange): string | null {
   if (ch.talk && !m.teamTalk(team, ch.talk)) return 'Unknown team talk';
+  if (ch.assistant) m.setAssistant(team, true);
   if (!ch.xi) return null;
+  if (!ch.assistant) m.setAssistant(team, false);
   if (MENTALITIES.includes(ch.mentality as Mentality)) m.setMentality(team, ch.mentality as Mentality);
   const tac: Record<string, string> = {};
   for (const [k, opts] of Object.entries(TACTIC_OPTIONS)) {

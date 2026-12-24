@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FORMATIONS, roleFit, roleOffset, slotBaseY, slotLabel, slotRating, xiRating } from '@/lib/engine/formations';
 import { DUTY_BY_KEY, dutiesFor, dutySuit, validDuty } from '@/lib/engine/duties';
 import { autoXI, cleanTakers, TACTIC_OPTIONS, toPlayer } from '@/lib/engine-server/sheet';
-import type { SetPieceTakers, Slot } from '@/lib/engine/types';
+import type { CornerPlan, SetPieceTakers, Slot, TakerKind } from '@/lib/engine/types';
 import { takerSkill } from '@/lib/engine/explain';
 import { Icon, initials, lineOf, PlayerFace, PosTag } from '@/components/ui';
 import { portraitUrl } from '@/lib/portraits';
@@ -27,7 +27,7 @@ export interface LineupValue {
 
 export const MENTALITIES = ['defensive', 'balanced', 'attacking'];
 const TACTIC_LABEL: Record<string, string> = { pressing: 'Pressing', tempo: 'Tempo', width: 'Width', line: 'Defensive line' };
-const TAKERS: [keyof SetPieceTakers, string][] = [['penalties', 'Penalties'], ['freeKicks', 'Free kicks'], ['cornersLeft', 'Left corners'], ['cornersRight', 'Right corners']];
+const TAKERS: [TakerKind, string][] = [['penalties', 'Penalties'], ['freeKicks', 'Free kicks'], ['cornersLeft', 'Left corners'], ['cornersRight', 'Right corners']];
 const LINE_NAME = { GK: 'Goalkeeper', DEF: 'Defence', MID: 'Midfield', FWD: 'Attack' } as const;
 const GROUPS = ['GK', 'DEF', 'MID', 'FWD'] as const;
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -85,7 +85,7 @@ function Rating({ overall, now }: { overall: number | null; now: number }) {
 
 /** Who takes a set piece: the engine's pick, or any outfield starter, best first, with how good he is at it. */
 function TakerSelect({ kind, label, starters, value, readOnly, onPick }: {
-  kind: keyof SetPieceTakers; label: string; starters: SquadPlayer[]; value: string | undefined; readOnly?: boolean; onPick: (id: string | undefined) => void;
+  kind: TakerKind; label: string; starters: SquadPlayer[]; value: string | undefined; readOnly?: boolean; onPick: (id: string | undefined) => void;
 }) {
   const ranked = starters.map((p) => ({ p, n: takerSkill(p.attrs, kind) })).sort((a, b) => b.n - a.n);
   const named = ranked.find((x) => x.p.id === value); // someone off the pitch can't take them
@@ -98,6 +98,23 @@ function TakerSelect({ kind, label, starters, value, readOnly, onPick }: {
         <select className="taker-select" value={named?.p.id ?? ''} onChange={(e) => onPick(e.target.value || undefined)}>
           <option value="">{auto}</option>
           {ranked.map(({ p, n }) => <option key={p.id} value={p.id}>{p.short_name} · {n}</option>)}
+        </select>
+      )}
+    </label>
+  );
+}
+
+const CORNER_PLANS: [CornerPlan, string][] = [['near', 'Near post'], ['far', 'Far post'], ['short', 'Short']];
+
+/** Where corners go: mixed up unless the manager says. */
+function CornerSelect({ value, readOnly, onPick }: { value: CornerPlan | undefined; readOnly?: boolean; onPick: (v: CornerPlan | undefined) => void }) {
+  return (
+    <label className="stack" style={{ gap: 6 }}>
+      <span className="lbl">Corners go</span>
+      {readOnly ? <b style={{ fontSize: 14 }}>{CORNER_PLANS.find(([k]) => k === value)?.[1] ?? 'Mixed'}</b> : (
+        <select className="taker-select" value={value ?? ''} onChange={(e) => onPick((e.target.value || undefined) as CornerPlan | undefined)}>
+          <option value="">Mixed</option>
+          {CORNER_PLANS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
       )}
     </label>
@@ -288,6 +305,8 @@ export function LineupEditor({
             <TakerSelect key={k} kind={k} label={label} starters={starters} value={value.takers[k]} readOnly={readOnly}
               onPick={(id) => { const t = { ...value.takers }; if (id) t[k] = id; else delete t[k]; commit({ takers: t }); }} />
           ))}
+          <CornerSelect value={value.takers.cornerPlan} readOnly={readOnly}
+            onPick={(v) => { const t = { ...value.takers }; if (v) t.cornerPlan = v; else delete t.cornerPlan; commit({ takers: t }); }} />
         </div>
       </section>
 

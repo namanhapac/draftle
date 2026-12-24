@@ -19,7 +19,6 @@
 //   --only h2h,underdog,formation runs just those sections (matrix, personnel, formation, underdog, h2h, league).
 // Runs on all CPU cores.
 
-import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { simulateWithMatch, ENGINE_VERSION as LIVE_VERSION } from '../src/lib/engine-server/run.ts';
@@ -29,33 +28,9 @@ const vArg = process.argv.indexOf('--version');
 const ENGINE_VERSION: string = isMainThread ? (vArg > 0 ? process.argv[vArg + 1] : LIVE_VERSION) : workerData.version;
 import { FORMATIONS } from '../src/lib/engine/formations.ts';
 import { writeFileSync } from 'node:fs';
-import { buildSheet, type ClubRow, type FootballerRow } from '../src/lib/engine-server/sheet.ts';
+import { buildSheet, type ClubRow } from '../src/lib/engine-server/sheet.ts';
 import type { TeamSheet } from '../src/lib/engine/types.ts';
-
-interface PoolRow extends FootballerRow { overall: number }
-
-function loadPool(): PoolRow[] {
-  const sql = readFileSync(new URL('../supabase/migrations/20261217100000_real_players.sql', import.meta.url), 'utf8');
-  const out: PoolRow[] = [];
-  const re = /^\('((?:[^']|'')*)', '((?:[^']|'')*)', '((?:[^']|'')*)', '((?:[^']|'')*)', [^\n]*?array\[([^\]]*)\]::text\[\], '([^']*)'::jsonb, [-\d.]+, '((?:[^']|'')*)'::jsonb, (\d+), (\d+),/gm;
-  for (const m of sql.matchAll(re)) {
-    out.push({
-      id: m[1], name: m[2].replace(/''/g, "'"), short_name: m[3].replace(/''/g, "'"), nation: m[4],
-      roles: m[5].split(',').map((s) => s.trim().replace(/'/g, '')),
-      attrs: JSON.parse(m[6]), form: 0, splits: null, spells: JSON.parse(m[7].replace(/''/g, "'")),
-      kit_number: null, overall: Number(m[9]),
-    });
-  }
-  if (out.length < 2000) throw new Error(`parsed only ${out.length} players`);
-  // Detailed attributes are merged in by a later migration.
-  const det = readFileSync(new URL('../supabase/migrations/20261219100000_detailed_attributes.sql', import.meta.url), 'utf8');
-  const byId = new Map(out.map((p) => [p.id, p]));
-  for (const m of det.matchAll(/^\('((?:[^']|'')*)', '([^']*)'::jsonb\)/gm)) {
-    const p = byId.get(m[1]);
-    if (p) p.attrs = { ...p.attrs, ...JSON.parse(m[2]) };
-  }
-  return out;
-}
+import { loadPool, type PoolRow } from './pool.ts';
 
 const NEED = ['GK', 'GK', 'LB', 'RB', 'CB', 'CB', 'CB', 'DM', 'CM', 'CM', 'CM', 'LW', 'RW', 'ST', 'ST', 'LB', 'RB', 'AM'];
 function squadsInBands(pool: PoolRow[], bands: [number, number][]): PoolRow[][] {

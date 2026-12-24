@@ -2,6 +2,7 @@
 import { FORMATIONS } from '../engine/formations.ts';
 import { bestXI } from '../engine/selection.ts';
 import { validDuty } from '../engine/duties.ts';
+import { isTrait } from '../engine/traits.ts';
 import type { Mentality, Philosophy, Player, Role, SetPieceTakers, TeamSheet } from '../engine/types.ts';
 
 export interface FootballerRow {
@@ -15,6 +16,9 @@ export interface FootballerRow {
   splits: Player['splits'] | null;
   spells: Player['spells'];
   kit_number: number | null;
+  foot?: string | null;
+  weak_foot?: number | null;
+  traits?: string[] | null;
 }
 
 export interface ClubRow {
@@ -47,6 +51,8 @@ export function toPlayer(f: FootballerRow): Player {
     form: Number(f.form),
     splits: f.splits ?? undefined,
     spells: f.spells ?? [],
+    ...(f.foot ? { foot: f.foot.startsWith('L') ? 'L' as const : 'R' as const, weakFoot: f.weak_foot ?? 3 } : {}),
+    ...(f.traits?.length ? { traits: f.traits.filter(isTrait) } : {}),
   };
 }
 
@@ -74,13 +80,17 @@ function cleanTactics(t: Record<string, string> | null): TeamSheet['tactics'] {
 
 export const TAKER_KEYS = ['penalties', 'freeKicks', 'cornersLeft', 'cornersRight'] as const;
 
-/** Only the four known set pieces, each with a player who passes the check. */
+export const CORNER_PLANS = ['near', 'far', 'short'] as const;
+
+/** Only the four known set pieces, each with a player who passes the check, and a known corner plan. */
 export function cleanTakers(t: SetPieceTakers | Record<string, unknown> | null | undefined, ok: (id: string) => boolean): SetPieceTakers {
   const out: SetPieceTakers = {};
   for (const k of TAKER_KEYS) {
     const id = (t as Record<string, unknown> | null | undefined)?.[k];
     if (typeof id === 'string' && ok(id)) out[k] = id;
   }
+  const plan = CORNER_PLANS.find((p) => p === (t as Record<string, unknown> | null | undefined)?.cornerPlan);
+  if (plan) out.cornerPlan = plan;
   return out;
 }
 

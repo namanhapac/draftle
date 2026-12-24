@@ -8,7 +8,7 @@
 
 import { DUTY_BY_KEY, dutyMods, type DutyMods } from './duties.ts';
 import { attrOf, type AnyAttr, type FullAttributes } from './attributes.ts';
-import type { SetPieceTakers } from './types.ts';
+import type { TakerKind } from './types.ts';
 
 /** One effect: how far from the standard role it is (for ordering) and how to say it. */
 type Say = (m: DutyMods, keeper: boolean) => [number, string] | null;
@@ -82,7 +82,7 @@ export const TRADEOFFS: Record<string, Record<string, Tradeoff>> = {
 };
 
 /** The skills each set piece rests on in the engine, best taker first. */
-export const TAKER_SKILL: Record<keyof SetPieceTakers, AnyAttr[]> = {
+export const TAKER_SKILL: Record<TakerKind, AnyAttr[]> = {
   penalties: ['finishing', 'composure'],
   freeKicks: ['longShots', 'crossing'],
   cornersLeft: ['crossing'],
@@ -90,7 +90,7 @@ export const TAKER_SKILL: Record<keyof SetPieceTakers, AnyAttr[]> = {
 };
 
 /** How good a player is at a set piece, 1..20. */
-export function takerSkill(attrs: FullAttributes, k: keyof SetPieceTakers): number {
+export function takerSkill(attrs: FullAttributes, k: TakerKind): number {
   const keys = TAKER_SKILL[k];
   return Math.round(keys.reduce((s, a) => s + attrOf(attrs, a), 0) / keys.length);
 }

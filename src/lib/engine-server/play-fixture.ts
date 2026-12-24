@@ -91,7 +91,7 @@ export async function loadSheets(admin: Admin, fixture: Pick<FixtureRef, 'home_c
       if (error) throw error;
       const { data: picks, error: e2 } = await admin
         .from('draft_picks')
-        .select('footballers (id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number)')
+        .select('footballers (id, name, short_name, nation, roles, attrs, form, splits, spells, kit_number, foot, weak_foot, traits)')
         .eq('club_id', clubId);
       if (e2) throw e2;
       const squad = (picks ?? []).map((p) => p.footballers as unknown as FootballerRow);

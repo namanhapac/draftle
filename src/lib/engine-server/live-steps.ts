@@ -126,6 +126,10 @@ async function moveOnce(admin: Admin, fixture: FixtureRef, homeHuman: boolean, a
   if (error) throw error;
   const changes = { ...((cur.ht_changes as HalftimeChanges | null) ?? {}) };
   if (await teamTalksOn(admin, fixture.game_id)) addBotTalks(live, changes, homeHuman, awayHuman);
+  // No screen of theirs was open to restart it: a manager who hadn't confirmed is away, so an assistant takes over.
+  for (const [side, isHuman, ready] of [['home', homeHuman, live.ht_home_ready], ['away', awayHuman, live.ht_away_ready]] as const) {
+    if (isHuman && !ready) changes[side] = { ...(changes[side] ?? {}), assistant: true };
+  }
   await startSecondHalf(admin, fixture, live, changes, due);
   return true;
 }

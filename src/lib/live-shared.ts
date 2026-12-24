@@ -17,6 +17,8 @@ export interface HalftimeChange {
   tactics?: Record<string, string>;
   takers?: SetPieceTakers;
   talk?: string | null;
+  /** Nobody was there at half-time: an assistant looks after the side until its manager makes a change. */
+  assistant?: true;
 }
 export interface HalftimeChanges { home?: HalftimeChange | null; away?: HalftimeChange | null }
 

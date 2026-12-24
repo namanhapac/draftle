@@ -25,7 +25,7 @@ export interface Fixture {
   id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null;
   stage: 'league' | 'group' | 'semi' | 'final'; group_label: string | null; home_pens: number | null; away_pens: number | null; winner_club_id: string | null;
 }
-export interface SquadPlayer { id: string; name: string; short_name: string; nation: string; roles: string[]; attrs: Player['attrs']; overall: number | null; kit_number: number | null }
+export interface SquadPlayer { id: string; name: string; short_name: string; nation: string; roles: string[]; attrs: Player['attrs']; overall: number | null; kit_number: number | null; foot?: string | null; weak_foot?: number | null; traits?: string[] | null }
 
 /** The bits of a live match the game room needs (see live_matches). */
 export interface LiveLite { fixture_id: string; phase: 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done'; home_ready: boolean; away_ready: boolean; phase_at: string; paused: boolean; speed: 'slow' | 'normal' | 'fast'; anchor_at: string | null }
