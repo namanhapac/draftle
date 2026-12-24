@@ -1,7 +1,7 @@
 // What a role or an instruction does, in words, for the lineup editor. Role
 // lines are read off the numbers the engine plays with (duties.ts), so they
 // can't drift from it. Tactic lines say what each choice gives and what it
-// costs in engine 0.18: each was played 60-120 times against the default plan
+// costs in engine 0.19: each was played 60 times against the default plan
 // with the same players, and set against 60 matches of default v default. Only
 // differences that stood out from chance are written down (the space a high
 // line leaves is where the line stands). Measure again when the engine changes.
@@ -64,7 +64,7 @@ export const TRADEOFFS: Record<string, Record<string, Tradeoff>> = {
     attacking: { gain: 'More shots', cost: 'Less of the ball, tires faster' },
   },
   pressing: {
-    low: { gain: 'Saves legs', cost: 'Fewer shots, concedes more' },
+    low: { gain: 'Saves legs', cost: 'Fewer shots, less of the ball' },
     high: { gain: 'Wins the ball higher up', cost: 'Tires fast, concedes more late' },
   },
   tempo: {
