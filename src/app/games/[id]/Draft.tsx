@@ -5,7 +5,8 @@ import { portraitUrl } from '@/lib/portraits';
 import { snake, type Club, type Footballer, type Game, type Manager, type Pick } from './types';
 import { Figurine } from '@/components/Figurine';
 import { DUTY_BY_KEY } from '@/lib/engine/duties';
-import { activeCount, applyFilters, FilterModal, NO_FILTERS, randomChoice, roleFit, type Filters } from './DraftFilters';
+import { perStarter, randomPick, spendWarning, type SpendWarning } from '@/lib/draft';
+import { activeCount, applyFilters, FilterModal, NO_FILTERS, roleFit, type Filters, type SortKey } from './DraftFilters';
 
 type View = 'board' | 'players';
 
@@ -36,6 +37,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
   const [confirmRandom, setConfirmRandom] = useState(false);
+  const [confirmSpend, setConfirmSpend] = useState<Footballer | null>(null);
   const [q, setQ] = useState('');
   const [selId, setSelId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,19 +99,31 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
   const role = filters.role ? DUTY_BY_KEY.get(filters.role) : undefined;
   const sel = (selId && !taken.has(selId) ? byId.get(selId) : undefined) ?? rows.find((f) => !taken.has(f.id));
 
+  // A pick that leaves too little for the rest of your eleven says so before you make it.
+  const warnFor = (f: Footballer, pool: Footballer[] = []) => myClub && canAfford(f)
+    ? spendWarning(f.price_m, myClub.budget_left_m, myPicks.length, game.squad_size, game.budget_m, pool) : null;
+  const selWarning = sel ? warnFor(sel, available) : null;
+  const pace = myClub ? perStarter(myClub.budget_left_m, myPicks.length, game.squad_size) : null;
+  // someone else may take him while the question is open, or the clock may run out
+  const asking = confirmSpend && myTurn && !taken.has(confirmSpend.id) ? confirmSpend : null;
+  const askingWarning = asking ? warnFor(asking, available) : null;
+
+  const sortBy = (sort: SortKey) => setFilters((cur) => ({ ...cur, sort, asc: cur.sort === sort ? !cur.asc : false }));
+
   async function pick(f: Footballer) {
+    setConfirmSpend(null);
     setBusy(true);
     await call('make_pick', { p_game_id: game.id, p_footballer_id: f.id });
     setBusy(false);
   }
 
-  // Random pick: any player you can afford, from the current filters when they leave someone.
+  // Random pick: one of the best players you can afford for a place you still need, from the current filters when they leave someone.
   const mySquad = myPicks.map((p) => byId.get(p.footballer_id)).filter(Boolean) as Footballer[];
   async function pickRandom() {
     setConfirmRandom(false);
     const ok = (f: Footballer) => !taken.has(f.id) && canAfford(f);
     const filtered = matching.filter(ok);
-    const f = randomChoice(filtered.length ? filtered : available.filter(ok), mySquad, game.squad_size);
+    const f = myClub && randomPick(filtered.length ? filtered : available.filter(ok), mySquad, myClub.formation, game.squad_size, myClub.budget_left_m);
     if (f) { setSelId(f.id); await pick(f); }
   }
 
@@ -184,18 +198,26 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                 <Icon name={filters.fits ? 'check' : 'bolt'} /> Fits budget
               </button>
               {nFilters > 0 && (
-                <button className="btn ghost" onClick={() => setFilters({ ...NO_FILTERS, fits: filters.fits })}><Icon name="x" size={12} /> Clear</button>
+                <button className="btn ghost" onClick={() => setFilters({ ...NO_FILTERS, fits: filters.fits, sort: filters.sort === 'fit' ? 'price' : filters.sort, asc: filters.sort !== 'fit' && filters.asc })}><Icon name="x" size={12} /> Clear</button>
               )}
             </div>
 
             <div className="panel" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 230px)', minHeight: 420 }}>
               <table className="t sticky">
                 <thead>
-                  <tr><th>Player</th><th>Pos</th><th className="num">OVR</th>{role && <th className="num" title={role.name}>{role.short} fit</th>}<th className="num" title="Live form this season, -3 to +3">Form</th><th className="num">Price</th><th aria-label="Pick" /></tr>
+                  <tr>
+                    <th>Player</th><th>Pos</th>
+                    <SortTh k="ovr" label="OVR" title="Sort by rating" filters={filters} onSort={sortBy} />
+                    {role && <SortTh k="fit" label={`${role.short} fit`} title={`Sort by fit as ${role.name}`} filters={filters} onSort={sortBy} />}
+                    <SortTh k="form" label="Form" title="Sort by live form this season, -3 to +3" filters={filters} onSort={sortBy} />
+                    <SortTh k="price" label="Price" title="Sort by price" filters={filters} onSort={sortBy} />
+                    <th aria-label="Pick" />
+                  </tr>
                 </thead>
                 <tbody>
                   {rows.map((f) => {
                     const afford = canAfford(f);
+                    const pricey = myTurn && !!warnFor(f);
                     const by = taken.has(f.id) ? pickedBy.get(f.id) : undefined;
                     if (taken.has(f.id)) return (
                       <tr key={f.id} aria-label={`${f.name}, picked by ${by?.name ?? 'another club'}`} style={{ background: 'var(--ground-2)' }}>
@@ -241,10 +263,12 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                         <td className="num">{f.overall}</td>
                         {role && <td className="num"><Fit f={f} role={role.key} /></td>}
                         <td className="num"><FormBadge form={f.form} /></td>
-                        <td className="num" style={{ color: afford || !myTurn ? undefined : 'var(--red)' }}>£{f.price_m}M</td>
+                        <td className="num" title={pricey ? 'Leaves little for the rest of your eleven' : undefined} style={{ color: afford || !myTurn ? undefined : 'var(--red)', whiteSpace: 'nowrap' }}>
+                          {pricey && <span style={{ display: 'inline-block', marginRight: 5 }}><Icon name="warn" size={12} color="#8a5a00" label="Leaves little for the rest of your eleven" /></span>}£{f.price_m}M
+                        </td>
                         <td style={{ width: 90 }}>
                           {myTurn && (
-                            <button className="btn primary small" disabled={!afford || busy} onClick={(e) => { e.stopPropagation(); pick(f); }}>
+                            <button className="btn primary small" disabled={!afford || busy} onClick={(e) => { e.stopPropagation(); if (pricey) { setSelId(f.id); setConfirmSpend(f); } else pick(f); }}>
                               <Icon name="plus" size={12} /> Pick
                             </button>
                           )}
@@ -295,6 +319,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                     <div className="lbl">Price</div><div className="px" style={{ fontSize: 26 }}>£{sel.price_m}M</div>
                   </div>
                 </div>
+                {selWarning && <SpendNote w={selWarning} />}
                 {myTurn && (
                   <div style={{ padding: 14, borderTop: '2px solid var(--ink)' }}>
                     <button className="btn primary full" disabled={!canAfford(sel) || busy} onClick={() => pick(sel)}>
@@ -327,6 +352,11 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                       <span className="px" style={{ fontSize: 20 }}>£{myClub.budget_left_m}M</span>
                     </div>
                     <div className="bar" style={{ marginTop: 6 }}><span style={{ width: `${(100 * spent) / game.budget_m}%`, background: 'var(--red)' }} /></div>
+                    {pace && (
+                      <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
+                        About £{money(pace.each)}M each for {pace.starters} more starter{pace.starters === 1 ? '' : 's'}
+                      </div>
+                    )}
                   </div>
                   <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                     {(['GK', 'DEF', 'MID', 'FWD'] as const).map((l) => (
@@ -369,6 +399,18 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
         <FilterModal pool={pool} value={filters} onApply={setFilters} onClose={() => setFilterOpen(false)}
           count={(f) => applyFilters(pool, f, ctx).length} />
       )}
+      {asking && askingWarning && (
+        <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) setConfirmSpend(null); }}>
+          <div className="modal" role="alertdialog" aria-modal="true" aria-label="Big spend" style={{ ['--modal-w' as string]: '440px' }}>
+            <div className="sheet-head"><span className="px" style={{ fontSize: 24 }}>£{asking.price_m}M on {asking.short_name}?</span></div>
+            <SpendNote w={askingWarning} />
+            <div className="row" style={{ justifyContent: 'space-between', padding: '14px 24px', borderTop: '2px solid var(--ink)', background: 'var(--card)' }}>
+              <button className="btn" autoFocus onClick={() => setConfirmSpend(null)}><Icon name="back" size={12} /> Keep looking</button>
+              <button className="btn primary" disabled={busy} onClick={() => pick(asking)}><Icon name="plus" size={12} /> Draft {asking.short_name}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {confirmRandom && (
         <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) setConfirmRandom(false); }}>
           <div className="modal" role="alertdialog" aria-modal="true" aria-label="Random pick" style={{ ['--modal-w' as string]: '440px' }}>
@@ -377,6 +419,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
               <div style={{ fontWeight: 700 }}>
                 {matching.some((f) => !taken.has(f.id) && canAfford(f)) && nFilters + (q.trim() ? 1 : 0) > 0 ? 'From the players your filters show' : 'From every player you can afford'}
               </div>
+              <div style={{ fontSize: 14 }}>One of the best for a place your team still needs, at a fair price.</div>
             </div>
             <div className="row" style={{ justifyContent: 'space-between', padding: '14px 24px', borderTop: '2px solid var(--ink)', background: 'var(--card)' }}>
               <button className="btn" autoFocus onClick={() => setConfirmRandom(false)}><Icon name="x" size={12} /> Cancel</button>
@@ -386,6 +429,35 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
         </div>
       )}
     </>
+  );
+}
+
+/** Millions, one decimal only when it's small. */
+const money = (v: number) => (v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v)));
+
+/** What a big pick leaves for the rest of the eleven. */
+function SpendNote({ w }: { w: SpendWarning }) {
+  return (
+    <div role="status" className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10, padding: '12px 18px', borderTop: '2px solid var(--ink)', background: 'var(--gold)', color: 'var(--ink)', fontSize: 14 }}>
+      <span style={{ marginTop: 3 }}><Icon name="warn" size={14} /></span>
+      <span>
+        <b>Leaves £{w.left}M.</b> That&apos;s about £{money(w.each)}M each for {w.starters} more starter{w.starters === 1 ? '' : 's'}
+        {w.rating ? `, which usually buys a ${w.rating}` : ''}.
+      </span>
+    </div>
+  );
+}
+
+/** A column header that sorts the list: highest first, press again for lowest first. */
+function SortTh({ k, label, title, filters, onSort }: { k: SortKey; label: string; title: string; filters: Filters; onSort: (k: SortKey) => void }) {
+  const on = filters.sort === k;
+  return (
+    <th className="num sort-th" aria-sort={on ? (filters.asc ? 'ascending' : 'descending') : undefined}>
+      <button type="button" title={title} onClick={() => onSort(k)}>
+        {label}
+        <span aria-hidden="true" style={{ display: 'inline-flex', opacity: on ? 1 : 0.4, transform: on && filters.asc ? 'scaleY(-1)' : undefined }}><Icon name="down" size={9} /></span>
+      </button>
+    </th>
   );
 }
 

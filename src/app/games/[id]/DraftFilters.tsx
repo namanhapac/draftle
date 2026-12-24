@@ -21,11 +21,13 @@ export interface Filters {
   fits: boolean;
   hideOut: boolean;
   sort: SortKey;
+  /** Lowest first. */
+  asc: boolean;
 }
 
 export const NO_FILTERS: Filters = {
   lines: [], positions: [], role: null, price: null, ovr: null, clubs: [], nations: [],
-  available: false, fits: false, hideOut: false, sort: 'price',
+  available: false, fits: false, hideOut: false, sort: 'price', asc: false,
 };
 
 /** How many filters differ from the defaults (shown on the Filter button). */
@@ -57,9 +59,12 @@ export function applyFilters(pool: Footballer[], f: Filters, ctx: { needle: stri
     return true;
   });
   const key = f.sort === 'fit' && !duty ? 'price' : f.sort;
-  if (key !== 'price') {
-    const val = (p: Footballer) => key === 'ovr' ? p.overall ?? 0 : key === 'form' ? formNum(p) : roleFit(p, f.role!) ?? 0;
-    out.sort((a, b) => val(b) - val(a) || b.price_m - a.price_m);
+  // the pool arrives dearest first
+  if (key !== 'price' || f.asc) {
+    const val = (p: Footballer) => key === 'price' ? p.price_m : key === 'ovr' ? p.overall ?? 0 : key === 'form' ? formNum(p) : roleFit(p, f.role!) ?? 0;
+    const dir = f.asc ? 1 : -1;
+    // level on what you sort by: the better player first, then the dearer one (cheaper when sorting by rating)
+    out.sort((a, b) => dir * (val(a) - val(b)) || (b.overall ?? 0) - (a.overall ?? 0) || (key === 'ovr' ? a.price_m - b.price_m : b.price_m - a.price_m));
   }
   return out;
 }
@@ -166,7 +171,7 @@ export function FilterModal({ pool, value, onApply, onClose, count }: {
           <div className="stack" style={{ gap: 8 }}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <span className="lbl">Preferred role</span>
-              {f.role && <button className="btn small ghost" onClick={() => set({ role: null, sort: f.sort === 'fit' ? 'price' : f.sort })}><Icon name="x" size={10} /> Any role</button>}
+              {f.role && <button className="btn small ghost" onClick={() => set({ role: null, sort: f.sort === 'fit' ? 'price' : f.sort, asc: false })}><Icon name="x" size={10} /> Any role</button>}
             </div>
             <div className="stack" style={{ gap: 6 }}>
               {LINES.map((g) => (
@@ -174,7 +179,7 @@ export function FilterModal({ pool, value, onApply, onClose, count }: {
                   <span style={{ width: 56 }}><span className={`tag ${g}`} style={{ minWidth: 42, textAlign: 'center', display: 'inline-block' }}>{g}</span></span>
                   {DUTIES.filter((d) => lineOf(d.positions[0]) === g).map((d) => (
                     <button key={d.key} className="btn small" aria-pressed={f.role === d.key} title={d.positions.join(' / ')}
-                      onClick={() => set({ role: f.role === d.key ? null : d.key, sort: f.role === d.key ? 'price' : 'fit' })}
+                      onClick={() => set({ role: f.role === d.key ? null : d.key, sort: f.role === d.key ? 'price' : 'fit', asc: false })}
                       style={f.role === d.key ? { background: 'var(--ink)', color: 'var(--ground)' } : undefined}>{d.name}</button>
                   ))}
                 </div>
@@ -211,7 +216,7 @@ export function FilterModal({ pool, value, onApply, onClose, count }: {
               <span className="lbl">Sort by</span>
               <div className="seg" role="group" aria-label="Sort by">
                 {([['price', 'Price'], ['ovr', 'OVR'], ['form', 'Form'], ['fit', 'Role fit']] as const).map(([k, l]) => (
-                  <button key={k} aria-pressed={f.sort === k} disabled={k === 'fit' && !f.role} onClick={() => set({ sort: k })}>{l}</button>
+                  <button key={k} aria-pressed={f.sort === k} disabled={k === 'fit' && !f.role} onClick={() => set({ sort: k, asc: false })}>{l}</button>
                 ))}
               </div>
             </div>
@@ -224,39 +229,4 @@ export function FilterModal({ pool, value, onApply, onClose, count }: {
       </div>
     </div>
   );
-}
-
-/** Position group of a role, as in the server's squad plan (_role_bucket). */
-const bucket = (r: string) => r === 'GK' ? 'GK' : r === 'CB' ? 'CB' : r === 'LB' ? 'LB' : r === 'RB' ? 'RB'
-  : ['DM', 'CM', 'AM'].includes(r) ? 'MID' : ['LW', 'RW'].includes(r) ? 'WING' : 'ST';
-
-/** Floors and ceilings per group, mirroring the server's _squad_plan. */
-function squadPlan(size: number): Record<string, [number, number]> {
-  return {
-    GK: [size >= 16 ? 2 : 1, size >= 24 ? 3 : size >= 14 ? 2 : 1],
-    CB: [size >= 16 ? 3 : 2, Math.max(3, Math.ceil(size * 0.25))],
-    LB: [1, Math.max(1, Math.floor(size / 9))],
-    RB: [1, Math.max(1, Math.floor(size / 9))],
-    MID: [3, Math.max(4, Math.ceil(size * 0.35))],
-    WING: [2, Math.max(3, Math.ceil(size * 0.2))],
-    ST: [1, Math.max(2, Math.ceil(size * 0.15))],
-  };
-}
-
-/** A random player you can afford that still leaves room to fill the squad's must-have positions. */
-export function randomChoice(candidates: Footballer[], mine: Footballer[], squadSize: number) {
-  const plan = squadPlan(squadSize);
-  const have: Record<string, number> = {};
-  for (const p of mine) have[bucket(p.roles[0])] = (have[bucket(p.roles[0])] ?? 0) + 1;
-  const missing = Object.entries(plan).filter(([b, [lo]]) => (have[b] ?? 0) < lo).map(([b]) => b);
-  const need = Object.entries(plan).reduce((s, [b, [lo]]) => s + Math.max(0, lo - (have[b] ?? 0)), 0);
-  const slotsLeft = squadSize - mine.length;
-  const ok = candidates.filter((p) => {
-    const b = bucket(p.roles[0]);
-    if ((have[b] ?? 0) >= plan[b][1]) return false;
-    if (slotsLeft <= need && !missing.includes(b)) return false;
-    return true;
-  });
-  const from = ok.length ? ok : candidates;
-  return from.length ? from[Math.floor(Math.random() * from.length)] : undefined;
 }
