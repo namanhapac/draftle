@@ -2,6 +2,7 @@
 import { FORMATIONS } from '../engine/formations.ts';
 import { bestXI } from '../engine/selection.ts';
 import { validDuty } from '../engine/duties.ts';
+import type { SeasonState } from '../engine/season.ts';
 import { isTrait } from '../engine/traits.ts';
 import type { Mentality, Philosophy, Player, Role, SetPieceTakers, TeamSheet } from '../engine/types.ts';
 
@@ -57,8 +58,8 @@ export function toPlayer(f: FootballerRow): Player {
 }
 
 /** Best XI for a formation, by position-specific attributes and familiarity. */
-export function autoXI(players: Player[], formation: string): string[] {
-  return bestXI(players, formation);
+export function autoXI(players: Player[], formation: string, condition?: Record<string, number>): string[] {
+  return bestXI(players, formation, condition);
 }
 
 // Only known instructions reach the engine; anything else falls back to the middle option.
@@ -95,13 +96,13 @@ export function cleanTakers(t: SetPieceTakers | Record<string, unknown> | null |
 }
 
 /** Build a team sheet from a club and its drafted players. */
-export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
+export function buildSheet(club: ClubRow, squad: FootballerRow[], season?: SeasonState): TeamSheet {
   const players = squad.map(toPlayer);
   if (players.length < 11) throw new Error(`${club.name} has only ${players.length} players`);
   const ids = new Set(players.map((p) => p.id));
   const formation = FORMATIONS[club.formation] ? club.formation : '4-3-3';
   const chosen = (club.starting_xi ?? []).filter((id) => ids.has(id));
-  const startingXI = chosen.length === 11 && new Set(chosen).size === 11 ? chosen : autoXI(players, formation);
+  const startingXI = chosen.length === 11 && new Set(chosen).size === 11 ? chosen : autoXI(players, formation, season?.condition);
   const onPitch = new Set(startingXI);
   const bench = (club.bench?.length ? club.bench : players.map((p) => p.id)).filter((id) => ids.has(id) && !onPitch.has(id)).slice(0, 9);
   const takers = cleanTakers(club.set_pieces, (id) => onPitch.has(id) || bench.includes(id));
@@ -119,6 +120,8 @@ export function buildSheet(club: ClubRow, squad: FootballerRow[]): TeamSheet {
     tactics: cleanTactics(club.tactics),
     ...(Object.keys(takers).length ? { takers } : {}),
     ...(PHILOSOPHIES.includes(club.philosophy as Philosophy) ? { philosophy: club.philosophy as Philosophy } : {}),
+    ...(season && Object.keys(season.condition).length ? { condition: season.condition } : {}),
+    ...(season?.familiarity ? { familiarity: season.familiarity } : {}),
     ...(club.owner_id && !club.is_bot ? { managed: true } : {}),
   };
 }

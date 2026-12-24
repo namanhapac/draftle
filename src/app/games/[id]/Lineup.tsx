@@ -3,6 +3,7 @@ import { useContext, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon } from '@/components/ui';
 import { LineupEditor, normalizeLineup, type LineupValue } from './LineupEditor';
+import type { SeasonState } from '@/lib/engine/season';
 import type { Club, SquadPlayer } from './types';
 import { DemoMode } from './demo';
 
@@ -12,7 +13,7 @@ import { DemoMode } from './demo';
 /** Ready-up for the next match from the lineup page: 'can' shows Save and ready, 'waiting' means you are ready already. */
 export interface ReadyUp { state: 'can' | 'waiting'; go: () => Promise<void>; open: () => void }
 
-export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode; ready?: ReadyUp }) {
+export function Lineup({ club, squad, onSaved, readOnly, header, ready, season }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode; ready?: ReadyUp; season?: SeasonState }) {
   const supabase = useMemo(() => createClient(), []);
   const demo = useContext(DemoMode);
   const [value, setValue] = useState<LineupValue>(() =>
@@ -91,6 +92,8 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready }: { club
         onChange={(v) => { setValue(v); setDirty(true); setMsg(null); }}
         readOnly={readOnly}
         kitColor={club.primary_color}
+        condition={season?.condition}
+        familiarity={season?.familiarity}
       />
     </div>
   );

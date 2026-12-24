@@ -1,5 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PLAYED_COLUMNS, playedMatches } from '@/lib/played';
+import { seasonState } from '@/lib/engine/season';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
@@ -24,7 +26,7 @@ import { useMoveOn } from './useMoveOn';
 
 export type Tab = 'hub' | 'draft' | 'squad' | 'table';
 
-export interface MatchLines { fixture_id: string; player_lines: { id: string; name: string; team: 0 | 1; minutes?: number; goals: number; assists: number; shots?: number; xg?: number; rating: number | null }[] }
+export interface MatchLines { fixture_id: string; home_formation?: string | null; away_formation?: string | null; player_lines: { id: string; name: string; team: 0 | 1; minutes?: number; energy?: number; goals: number; assists: number; shots?: number; xg?: number; rating: number | null }[] }
 
 const STEPS = ['Lobby', 'Draft'] as const;
 
@@ -173,8 +175,8 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
       return [x.id, { name: shortName(pr?.display_name ?? 'Manager'), look: asLook(pr?.manager_look), bot: false, staff: !!pr?.is_staff }];
     })));
     if ((f.data ?? []).some((x) => x.status === 'played')) {
-      const { data } = await supabase.from('matches').select('fixture_id, player_lines').eq('game_id', gameId);
-      setMatches((data ?? []) as MatchLines[]);
+      const { data } = await supabase.from('matches').select(PLAYED_COLUMNS).eq('game_id', gameId);
+      setMatches((data ?? []) as unknown as MatchLines[]);
     }
   }, [supabase, gameId]);
 
@@ -334,6 +336,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
       open: () => router.push(`/games/${gameId}/match/${myNext.id}`),
     };
   })() : undefined;
+  const mySeason = myClub && seasonState(playedMatches(myClub.id, fixtures.filter((f) => f.status === 'played' && (f.home_club_id === myClub.id || f.away_club_id === myClub.id)).sort((a, b) => a.matchday - b.matchday), matches));
   const byId = new Map(pool.map((f) => [f.id, f]));
   const lastDay = fixtures.length ? Math.max(...fixtures.map((f) => f.matchday)) : 0;
   const season = game.status === 'in_season' && open.length ? `MD ${Math.min(...open.map((f) => f.matchday))}/${lastDay}` : undefined;
@@ -356,7 +359,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
           {!setup && current === 'squad' && (
             myClub && squad.length >= 11 && (!viewClub || viewClub === myClub.id)
-              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'} ready={readyUp}
+              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'} ready={readyUp} season={mySeason}
                   header={<ClubSwitcher clubs={clubs} current={myClub} myClubId={myClub.id} managers={managers} onPick={setViewClub} />} />
               : myClub || viewClub
                 ? (() => {

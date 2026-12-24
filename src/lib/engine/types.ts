@@ -119,6 +119,10 @@ export interface TeamSheet {
   philosophy?: Philosophy; // the manager's attitude; absent = neutral
   /** A person manages this club: the engine never swaps tired players for them (injuries and red cards aside). */
   managed?: boolean;
+  /** Energy at kick-off for players who haven't recovered from earlier matches (see season.ts); absent = fresh. */
+  condition?: Record<string, number>;
+  /** How well the team knows each formation (see season.ts); absent = every shape is known. */
+  familiarity?: { base: number; shapes: Record<string, number> };
 }
 
 /** Manager philosophy: attitude and energy, small nudges to how a team plays. */

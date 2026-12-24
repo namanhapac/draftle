@@ -5,6 +5,7 @@ import { DUTY_BY_KEY, dutiesFor, dutySuit, validDuty } from '@/lib/engine/duties
 import { autoXI, cleanTakers, TACTIC_OPTIONS, toPlayer } from '@/lib/engine-server/sheet';
 import type { CornerPlan, SetPieceTakers, Slot, TakerKind } from '@/lib/engine/types';
 import { takerSkill } from '@/lib/engine/explain';
+import { shapeKnown, type ShapeFamiliarity } from '@/lib/engine/season';
 import { Icon, initials, lineOf, PlayerFace, PosTag } from '@/components/ui';
 import { portraitUrl } from '@/lib/portraits';
 import type { SquadPlayer } from './types';
@@ -83,6 +84,22 @@ function Rating({ overall, now }: { overall: number | null; now: number }) {
   );
 }
 
+/** Shown only when he hasn't recovered from the matches before. */
+function Legs({ energy }: { energy: number | undefined }) {
+  if (energy === undefined || energy > 95) return null;
+  return <span style={{ color: energy < 85 ? '#a8700c' : 'var(--ink-2)' }} title={`Still tired from earlier matches: he kicks off with ${energy}% energy`}> · Legs {energy}%</span>;
+}
+
+/** How well the team knows a shape, as a bar under it. */
+function Known({ share }: { share: number }) {
+  const pct = Math.round(100 * share);
+  return (
+    <span className="shape-known" title={`Your team knows this shape ${pct}%`} role="img" aria-label={`Known ${pct}%`}>
+      <span style={{ width: `${pct}%` }} />
+    </span>
+  );
+}
+
 /** Who takes a set piece: the engine's pick, or any outfield starter, best first, with how good he is at it. */
 function TakerSelect({ kind, label, starters, value, readOnly, onPick }: {
   kind: TakerKind; label: string; starters: SquadPlayer[]; value: string | undefined; readOnly?: boolean; onPick: (id: string | undefined) => void;
@@ -124,7 +141,7 @@ function CornerSelect({ value, readOnly, onPick }: { value: CornerPlan | undefin
 type Drag = { id: string; from: 'pitch' | 'list' } | null;
 
 export function LineupEditor({
-  squad, value, onChange, readOnly, locked = [], maxSubs, baseXI, kitColor,
+  squad, value, onChange, readOnly, locked = [], maxSubs, baseXI, kitColor, condition, familiarity,
 }: {
   squad: SquadPlayer[];
   value: LineupValue;
@@ -136,6 +153,10 @@ export function LineupEditor({
   maxSubs?: number;
   baseXI?: string[];
   kitColor: string;
+  /** Energy at kick-off of players who haven't recovered from earlier matches; everyone else is fresh. */
+  condition?: Record<string, number>;
+  /** How well the club knows each shape, once it has played. */
+  familiarity?: ShapeFamiliarity;
 }) {
   const players = useMemo(() => squad.map((s) => toPlayer({ ...s, form: 0, splits: null, spells: [] })), [squad]);
   const byId = useMemo(() => new Map(squad.map((s) => [s.id, s])), [squad]);
@@ -218,7 +239,7 @@ export function LineupEditor({
 
   function autoPick() {
     const pool = players.filter((p) => !lockedSet.has(p.id) || onPitch.has(p.id));
-    const nx = autoXI(pool, formation);
+    const nx = autoXI(pool, formation, condition);
     const oldRole = new Map(xi.map((id, i) => [id, roles[i]]));
     commit({ xi: nx, roles: slots.map((s, i) => validDuty(s, oldRole.get(nx[i]))) });
   }
@@ -323,9 +344,11 @@ export function LineupEditor({
                   <button key={f} aria-pressed={formation === f} onClick={() => setFormation(f)}>
                     <MiniFormation formation={f} size={56} />
                     <span>{f}</span>
+                    {familiarity && <Known share={shapeKnown(familiarity, f)} />}
                   </button>
                 ))}
               </div>
+              {familiarity && <p className="muted" style={{ margin: 0, fontSize: 14 }}>Your players learn a shape by playing it. In one they don&apos;t know well yet, they read the game a little worse.</p>}
               <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={value.mentality} onChange={(m) => commit({ mentality: m })} />
               <button className="btn primary large full" onClick={() => setPicking(false)}><Icon name="check" /> Done</button>
             </div>
@@ -420,7 +443,7 @@ export function LineupEditor({
                       <PlayerFace id={p.id} name={p.name} role={p.roles[0]} portrait={portraitUrl(p.id)} size={32} />
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span className="lineup-pname">{p.name}</span>
-                        <span className="mono muted" style={{ fontSize: 11, color: fit < 0.9 ? 'var(--gold)' : undefined }}>{p.roles.join(' ')}</span>
+                        <span className="mono muted" style={{ fontSize: 11, color: fit < 0.9 ? 'var(--gold)' : undefined }}>{p.roles.join(' ')}<Legs energy={condition?.[p.id]} /></span>
                       </span>
                       <RolePicker player={p} value={roles[i]} options={dutiesFor(s)} best={bestRole(i)} readOnly={readOnly} hover={roleHover(i)}
                         onPick={(key) => { const nr = [...roles]; nr[i] = key; commit({ roles: nr }); }} />
@@ -452,7 +475,7 @@ export function LineupEditor({
                       <PlayerFace id={p.id} name={p.name} role={p.roles[0]} portrait={portraitUrl(p.id)} size={32} />
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span className="lineup-pname">{p.name}</span>
-                        <span className="mono muted" style={{ fontSize: 11, color: fit < 0.9 ? 'var(--gold)' : undefined }}>{p.roles.join(' ')}</span>
+                        <span className="mono muted" style={{ fontSize: 11, color: fit < 0.9 ? 'var(--gold)' : undefined }}>{p.roles.join(' ')}<Legs energy={condition?.[p.id]} /></span>
                       </span>
                       <span className="px" style={{ fontSize: 18, width: 26, textAlign: 'right' }}>{p.overall}</span>
                     </div>
