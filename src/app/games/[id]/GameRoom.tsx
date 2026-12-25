@@ -16,11 +16,12 @@ import { ClubSwitcher, OtherSquad } from './SquadView';
 import { Lineup } from './Lineup';
 import { Squads } from './Squads';
 import { DraftRail, LobbyRail, MatchRail, TableRail } from './Rail';
-import { ClubSheet, InviteSheet, Sheet } from './Sheets';
+import { ClubSheet, InviteSheet, LeaveDialog, Sheet } from './Sheets';
 import { DemoMode } from './demo';
 import { takenTo } from './taken';
 import { StartsIn } from './StartsIn';
 import { useMoveOn } from './useMoveOn';
+import { useStayOnBack, waitingToPlay } from './staying';
 
 // The game room: lobby, draft, season hub, squads and tables in one page.
 // Realtime pushes every pick and status change to everyone in the game.
@@ -33,9 +34,9 @@ const STEPS = ['Lobby', 'Draft'] as const;
 
 /** One bar for the whole game. Setup (lobby, draft) shows the two steps and the
  *  invite code; the season room shows its own tabs and how far the season is. */
-export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite, onClub, season }: {
+export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite, onClub, onHome, season }: {
   game: Game; myClub?: Club; tabs: [Tab, string, IconName][]; current: Tab; onTab: (t: Tab) => void;
-  onLeave?: () => void; onInvite: () => void; onClub?: () => void; season?: string;
+  onLeave?: () => void; onInvite: () => void; onClub?: () => void; onHome?: () => void; season?: string;
 }) {
   const [menu, setMenu] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -64,10 +65,17 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
   const step = game.status === 'drafting' ? 1 : 0;
   return (
     <header className="appbar" style={{ position: 'relative', gap: 14 }}>
-      <Link href="/games" className="bar-home" aria-label="My games">
-        <Icon name="back" size={12} />
-        <span style={{ display: 'inline-flex' }}><Logo size={15} /></span>
-      </Link>
+      {onHome ? (
+        <button type="button" className="bar-home" aria-label="My games" onClick={onHome}>
+          <Icon name="back" size={12} />
+          <span style={{ display: 'inline-flex' }}><Logo size={15} /></span>
+        </button>
+      ) : (
+        <Link href="/games" className="bar-home" aria-label="My games">
+          <Icon name="back" size={12} />
+          <span style={{ display: 'inline-flex' }}><Logo size={15} /></span>
+        </Link>
+      )}
       <span className="row" style={{ gap: 10, flexWrap: 'nowrap', minWidth: 0 }}>
         {myClub && <Crest primary={myClub.primary_color} secondary={myClub.secondary_color} look={myClub.club_look} size={22} />}
         <span style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{game.name}</span>
@@ -113,7 +121,8 @@ export function RoomBar({ game, myClub, tabs, current, onTab, onLeave, onInvite,
         <button className="icon-btn" aria-label="Game menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="list" size={14} /></button>
       {menu && (
         <div className="room-menu">
-          <Link href="/games"><Icon name="home" size={12} /> My games</Link>
+          {onHome ? <button onClick={() => { setMenu(false); onHome(); }}><Icon name="home" size={12} /> My games</button>
+            : <Link href="/games"><Icon name="home" size={12} /> My games</Link>}
           {onClub && <button onClick={() => { setMenu(false); onClub(); }}><Icon name="shirt" size={12} /> Edit club</button>}
           {onLeave && (
             <button style={{ color: 'var(--red)' }} onClick={() => (confirming ? onLeave() : setConfirming(true))}>
@@ -286,6 +295,12 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     if (!res.ok) return setErr(body.error ?? 'Could not kick off');
   }
 
+  // In the lobby, the draft and the wait for kick-off, going out is always asked first:
+  // the logo, My games and the browser's Back all open the same question.
+  const [leaving, setLeaving] = useState(false);
+  const stage = !game || !myClub ? null : game.status === 'lobby' || game.status === 'drafting' ? game.status : waitingToPlay(game, myClub.id, fixtures, lives) ? 'kickoff' : null;
+  useStayOnBack(!!stage && !isDemo, () => setLeaving(true));
+
   /** Not ready any more: the lineup is being changed. */
   async function standDown(fixtureId: string) {
     if (demo) return;
@@ -308,9 +323,10 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
 
   async function call(fn: string, args: Record<string, unknown>, quiet = false) {
     if (!quiet) setErr(null);
-    if (demo) return;
+    if (demo) return true;
     const { error } = await supabase.rpc(fn, args);
     if (error && !quiet) setErr(error.message);
+    return !error;
   }
 
   async function leave() {
@@ -364,7 +380,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
   return (
     <DemoMode.Provider value={!!demo}>
       <RoomBar game={game} myClub={myClub} tabs={tabs} current={current} onTab={setTab} season={season}
-        onLeave={myClub ? leave : undefined} onInvite={() => setSheet('invite')} onClub={game.status === 'lobby' && myClub ? () => setSheet('club') : undefined} />
+        onLeave={myClub ? leave : undefined} onInvite={() => setSheet('invite')} onHome={stage ? () => setLeaving(true) : undefined} onClub={game.status === 'lobby' && myClub ? () => setSheet('club') : undefined} />
       {err && <div className="toast" role="alert" onClick={() => setErr(null)}>{err}</div>}
 
       <div className="room">
@@ -408,6 +424,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
         </div>
       </div>
 
+      {leaving && stage && <LeaveDialog stage={stage} onStay={() => setLeaving(false)} onLeave={leave} />}
       {sheet === 'invite' && <InviteSheet game={game} onClose={() => setSheet(null)} />}
       {sheet === 'lineup' && myClub && squad.length >= 11 && (
         <Sheet title="Your lineup" onClose={() => setSheet(null)} width={1280} firm>

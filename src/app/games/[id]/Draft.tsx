@@ -2,11 +2,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Crest, Icon, lineOf, PlayerFace, PosTag } from '@/components/ui';
 import { portraitUrl } from '@/lib/portraits';
-import { snake, type Club, type Footballer, type Game, type Manager, type Pick } from './types';
+import { isInjured, snake, type Club, type Footballer, type Game, type Manager, type Pick } from './types';
 import { Figurine } from '@/components/Figurine';
 import { DUTY_BY_KEY } from '@/lib/engine/duties';
 import { perStarter, randomPick, spendWarning, type SpendWarning } from '@/lib/draft';
-import { activeCount, applyFilters, FilterModal, NO_FILTERS, roleFit, type Filters, type SortKey } from './DraftFilters';
+import { activeCount, applyFilters, FilterModal, clearFilters, NO_FILTERS, roleFit, type Filters, type SortKey } from './DraftFilters';
 
 type View = 'board' | 'players';
 
@@ -21,7 +21,7 @@ function useClock(deadline: string | null) {
   return deadline ? Math.max(0, Math.ceil((new Date(deadline).getTime() - now) / 1000)) : null;
 }
 
-export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, startView }: Props & { userId: string; managers: Map<string, Manager>; call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void>; startView?: View }) {
+export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, startView }: Props & { userId: string; managers: Map<string, Manager>; call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<boolean>; startView?: View }) {
   const n = clubs.length;
   const total = n * game.squad_size;
   const byPos = useMemo(() => new Map(clubs.map((c) => [c.draft_position, c])), [clubs]);
@@ -45,7 +45,9 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
   const [view, setView] = useState<View>(startView ?? (onClock?.owner_id === userId ? 'players' : 'board'));
 
   const taken = useMemo(() => new Set(picks.map((p) => p.footballer_id)), [picks]);
-  const available = useMemo(() => pool.filter((f) => !taken.has(f.id)), [pool, taken]);
+  // the host can leave injured players out: they stay in the list, but nobody can draft them
+  const noInjured = game.injured_players === false;
+  const available = useMemo(() => pool.filter((f) => !taken.has(f.id) && !(noInjured && isInjured(f))), [pool, taken, noInjured]);
   const byId = useMemo(() => new Map(pool.map((f) => [f.id, f])), [pool]);
   const myPicks = picks.filter((p) => p.club_id === myClub?.id);
 
@@ -55,7 +57,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
     const cheap = available.map((f) => f.price_m).sort((a, b) => a - b);
     return cheap.slice(0, slotsAfter).reduce((s, v) => s + v, 0);
   }, [available, game.squad_size, myPicks.length]);
-  const canAfford = (f: Footballer) => !!myClub && f.price_m <= myClub.budget_left_m - reserve;
+  const canAfford = (f: Footballer) => !!myClub && !(noInjured && isInjured(f)) && f.price_m <= myClub.budget_left_m - reserve;
 
   // When the clock runs out, any manager's page asks the server to auto pick.
   const asked = useRef(-1);
@@ -97,7 +99,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
   const rows = matching.slice(0, 100);
   const nFilters = activeCount(filters);
   const role = filters.role ? DUTY_BY_KEY.get(filters.role) : undefined;
-  const sel = (selId && !taken.has(selId) ? byId.get(selId) : undefined) ?? rows.find((f) => !taken.has(f.id));
+  const sel = (selId && !taken.has(selId) ? byId.get(selId) : undefined) ?? rows.find((f) => !taken.has(f.id) && !(noInjured && isInjured(f)));
 
   // A pick that leaves too little for the rest of your eleven says so before you make it.
   const warnFor = (f: Footballer, pool: Footballer[] = []) => myClub && canAfford(f)
@@ -113,8 +115,10 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
   async function pick(f: Footballer) {
     setConfirmSpend(null);
     setBusy(true);
-    await call('make_pick', { p_game_id: game.id, p_footballer_id: f.id });
+    const done = await call('make_pick', { p_game_id: game.id, p_footballer_id: f.id });
     setBusy(false);
+    // the next search looks at everyone again; only the sorting stays
+    if (done) { setQ(''); setFilters(clearFilters); }
   }
 
   // Random pick: one of the best players you can afford for a place you still need, from the current filters when they leave someone.
@@ -198,7 +202,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                 <Icon name={filters.fits ? 'check' : 'bolt'} /> Fits budget
               </button>
               {nFilters > 0 && (
-                <button className="btn ghost" onClick={() => setFilters({ ...NO_FILTERS, fits: filters.fits, sort: filters.sort === 'fit' ? 'price' : filters.sort, asc: filters.sort !== 'fit' && filters.asc })}><Icon name="x" size={12} /> Clear</button>
+                <button className="btn ghost" onClick={() => setFilters({ ...clearFilters(filters), fits: filters.fits })}><Icon name="x" size={12} /> Clear</button>
               )}
             </div>
 
@@ -263,11 +267,11 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                         <td className="num">{f.overall}</td>
                         {role && <td className="num"><Fit f={f} role={role.key} /></td>}
                         <td className="num"><FormBadge form={f.form} /></td>
-                        <td className="num" title={pricey ? 'Leaves little for the rest of your eleven' : undefined} style={{ color: afford || !myTurn ? undefined : 'var(--red)', whiteSpace: 'nowrap' }}>
+                        <td className="num" title={pricey ? 'Leaves little for the rest of your eleven' : undefined} style={{ color: afford || !myTurn || (noInjured && isInjured(f)) ? undefined : 'var(--red)', whiteSpace: 'nowrap' }}>
                           {pricey && <span style={{ display: 'inline-block', marginRight: 5 }}><Icon name="warn" size={12} color="#8a5a00" label="Leaves little for the rest of your eleven" /></span>}£{f.price_m}M
                         </td>
                         <td style={{ width: 90 }}>
-                          {myTurn && (
+                          {noInjured && isInjured(f) ? <span className="muted" style={{ fontSize: 13, fontWeight: 700 }}>Injured</span> : myTurn && (
                             <button className="btn primary small" disabled={!afford || busy} onClick={(e) => { e.stopPropagation(); if (pricey) { setSelId(f.id); setConfirmSpend(f); } else pick(f); }}>
                               <Icon name="plus" size={12} /> Pick
                             </button>
@@ -320,7 +324,7 @@ export function DraftRoom({ game, clubs, picks, pool, userId, call, managers, st
                   </div>
                 </div>
                 {selWarning && <SpendNote w={selWarning} />}
-                {myTurn && (
+                {myTurn && !(noInjured && isInjured(sel)) && (
                   <div style={{ padding: 14, borderTop: '2px solid var(--ink)' }}>
                     <button className="btn primary full" disabled={!canAfford(sel) || busy} onClick={() => pick(sel)}>
                       <Icon name="plus" /> {canAfford(sel) ? `Draft ${sel.short_name}` : 'Over budget'}

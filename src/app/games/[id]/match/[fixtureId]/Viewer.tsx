@@ -144,7 +144,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     <>
     <header className="appbar">
       <Link href={`/games/${gameId}`} className="bar-home"><Icon name="back" size={12} /> <Logo size={15} /></Link>
-      <span style={{ fontWeight: 700 }}>Match</span>
+      <span style={{ fontWeight: 700 }}>{fixture ? stageLabel(fixture) : 'Match'}</span>
       {live && ['first_half', 'halftime', 'second_half'].includes(live.phase) && <span className="tag" style={{ marginLeft: 'auto', background: 'var(--red)' }}>Live</span>}
     </header>
     {!isDemo && <MyMatch gameId={gameId} fixtureId={fixtureId} userId={userId} ownPage={!!mySide} />}
@@ -162,7 +162,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
 
   if (inPlay && live?.seed != null) {
-    return <>{appbar}<LiveMatch live={live} clubs={clubs} fixture={fixture} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} awaited={awaited} /></>;
+    return <>{appbar}<LiveMatch live={live} clubs={clubs} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} awaited={awaited} /></>;
   }
 
   if (fixture.status !== 'played') {
@@ -191,12 +191,12 @@ function Replay({ row, clubs, fixture, atEnd, watchers, onContinue }: { row: Mat
   // a replay that doesn't match the stored result (never expected) shows the result only
   const usable = m && m.score[0] === row.home_score && m.score[1] === row.away_score ? m : null;
   if (!m && !failed) return <Loader label="Loading match" />;
-  return <Playback key={usable ? 'sim' : 'none'} m={usable} row={row} clubs={clubs} fixture={fixture} startAtEnd={atEnd} watchers={watchers} onContinue={onContinue} />;
+  return <Playback key={usable ? 'sim' : 'none'} m={usable} row={row} clubs={clubs} startAtEnd={atEnd} watchers={watchers} onContinue={onContinue} />;
 }
 
 /** The match as it happens: same moment on every screen. */
-function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, actionErr, talksOn, look, awaited }: {
-  awaited: boolean; talksOn: boolean; look: Look | null; live: LiveRow; clubs: [Club, Club]; fixture: Fixture; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
+function LiveMatch({ live, clubs, mySide, offset, watchers, act, busy, actionErr, talksOn, look, awaited }: {
+  awaited: boolean; talksOn: boolean; look: Look | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
   act: (a: string, extra?: Record<string, unknown>, quiet?: boolean) => Promise<boolean>; busy: boolean; actionErr: string | null;
 }) {
   const second = live.phase === 'second_half';
@@ -267,7 +267,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
     home_score: 0, away_score: 0, home_pens: null, away_pens: null, stats: [{}, {}] as unknown as MatchRow['stats'], player_lines: [],
   };
   return (
-    <Playback m={m} row={row} clubs={clubs} fixture={fixture} watchers={watchers}
+    <Playback m={m} row={row} clubs={clubs} watchers={watchers}
       live={{
         vt, countdown, replay, speed: live.speed, halftime: live.phase === 'halftime',
         paused: live.paused && live.phase !== 'halftime',
@@ -306,8 +306,8 @@ export interface LiveControl {
   panel: React.ReactNode;
 }
 
-export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, onContinue }: {
-  m: MatchView | null; row: MatchRow; clubs: [Club, Club]; fixture: Fixture; startAtEnd?: boolean; watchers: Watcher[]; live?: LiveControl; onContinue?: () => void;
+export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue }: {
+  m: MatchView | null; row: MatchRow; clubs: [Club, Club]; startAtEnd?: boolean; watchers: Watcher[]; live?: LiveControl; onContinue?: () => void;
 }) {
   const [home, away] = clubs;
   const awayColour = hexDist(home.primary_color, away.primary_color) < 120 ? away.secondary_color : away.primary_color;
@@ -318,7 +318,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   const [ownVt, setVt] = useState(m && !startAtEnd ? 0 : lastT);
   const [playing, setPlaying] = useState(false);
   const [ownSpeed, setSpeed] = useState<Speed>('normal');
-  const [tab, setTab] = useState<'stats' | 'lineups' | 'watching'>('stats');
+  const [tab, setTab] = useState<'commentary' | 'stats' | 'lineups' | 'watching'>('commentary');
   const [lineupTeam, setLineupTeam] = useState<0 | 1>(0);
   const vtRef = useRef(ownVt);
   const vt = live ? live.vt : ownVt;
@@ -515,6 +515,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
       </section>
 
       <div className="page match-page">
+        <div className="match-row">
         <div className="match-stage">
           {m && live && (
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -607,12 +608,14 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
           {m && <Caption line={rp ? null : feed[0] ?? null} vt={vt} replay={rp} m={m} clubs={clubs} />}
           </div>
         </div>
-        {live?.panel}
-
-        <div className="match-below">
-          <section className="panel match-feed" aria-label="Commentary">
-            <div className="panel-head"><span className="lbl">Commentary</span><span className="lbl" style={{ color: 'var(--ink)' }}>{stageLabel(fixture)}</span></div>
-            {feed.length ? (
+          <section className="match-side" aria-label="Match details">
+            <div className="panel match-card">
+            <div className="deck-tabs" role="tablist">
+              {([['commentary', 'Commentary'], ['stats', 'Stats'], ['lineups', 'Line-ups'], ['watching', watchers.length]] as const).map(([k, label]) => (
+                <button key={k} role="tab" aria-selected={tab === k} aria-label={k === 'watching' ? `Watching: ${label}` : undefined} title={k === 'watching' ? 'Watching' : undefined} onClick={() => setTab(k)}>{k === 'watching' && <Icon name="user" size={12} />}{label}</button>
+              ))}
+            </div>
+            {tab === 'commentary' && (feed.length ? (
               <ol className="feed">
                 {feed.map((l, i) => {
                   const ended = l.end <= vt;
@@ -628,14 +631,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
                   );
                 })}
               </ol>
-            ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>}
-          </section>
-          <section className="panel match-side" aria-label="Match details">
-            <div className="deck-tabs" role="tablist">
-              {([['stats', 'Stats'], ['lineups', 'Line-ups'], ['watching', `Watching · ${watchers.length}`]] as const).map(([k, label]) => (
-                <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
-              ))}
-            </div>
+            ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>)}
             {tab === 'stats' && (
               <div className="deck-body">
                 <div className="row deck-teams">
@@ -700,8 +696,10 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
               </div>
             )}
             {tab === 'watching' && <div className="deck-body"><Watchers list={watchers} clubs={clubs} bare /></div>}
+            </div>
           </section>
         </div>
+        {live?.panel}
       </div>
     </>
   );
