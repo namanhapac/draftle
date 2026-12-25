@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useContext, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Icon } from '@/components/ui';
@@ -23,6 +24,37 @@ export function Sheet({ title, onClose, width = 520, firm, children }: { title: 
           {!firm && <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={12} /></button>}
         </div>
         <div style={{ padding: 24 }}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+const LEAVING = {
+  lobby: { title: 'Leave the lobby?', line: 'My games keeps your seat. Leaving gives it up.', leave: 'Leave lobby' },
+  drafting: { title: 'Leave the draft?', line: 'It goes on without you, and the clock picks for you.', leave: 'Leave game' },
+  kickoff: { title: 'Leave before kick-off?', line: 'The match can start while you are away.', leave: 'Leave game' },
+} as const;
+
+/** The one way out of the lobby, the draft and the wait for kick-off. */
+export function LeaveDialog({ stage, onStay, onLeave }: { stage: keyof typeof LEAVING; onStay: () => void; onLeave: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onStay(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onStay]);
+  const t = LEAVING[stage];
+  return (
+    <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) onStay(); }}>
+      <div className="modal" role="alertdialog" aria-modal="true" aria-label={t.title} style={{ ['--modal-w' as string]: '480px' }}>
+        <div className="sheet-head"><span className="px" style={{ fontSize: 24 }}>{t.title}</span></div>
+        <div style={{ padding: 24, fontWeight: 700 }}>{t.line}</div>
+        <div className="row" style={{ justifyContent: 'space-between', gap: 10, padding: '14px 24px', borderTop: '2px solid var(--ink)', background: 'var(--card)' }}>
+          <span className="row" style={{ gap: 10 }}>
+            <button className="btn" style={{ color: 'var(--red)' }} onClick={onLeave}><Icon name="out" size={12} /> {t.leave}</button>
+            <Link className="btn" href="/games"><Icon name="home" size={12} /> My games</Link>
+          </span>
+          <button className="btn primary" autoFocus onClick={onStay}><Icon name="check" size={12} /> Stay</button>
+        </div>
       </div>
     </div>
   );

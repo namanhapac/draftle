@@ -7,7 +7,7 @@ import { snake, tablesFor, type Club, type Fixture, type Footballer, type Game, 
 // The managers column on the left of the game room. Same people, same place,
 // in every phase: who's in (lobby), whose pick it is (draft), the table (season).
 
-type Call = (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void>;
+type Call = (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<boolean>;
 
 export function useClock(deadline: string | null) {
   const [now, setNow] = useState(() => Date.now());

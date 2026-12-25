@@ -9,7 +9,7 @@ export interface Manager { name: string; look: Look | null; bot: boolean; staff?
 export interface Game {
   id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished';
   host_id: string; lobby_code: string; min_players: number; max_players: number; squad_size: number; budget_m: number;
-  draft_type: string; pick_seconds: number; pick_no: number; pick_deadline: string | null; draft_starts_at?: string | null; is_public?: boolean; region?: string | null; legs?: number; knockout?: string; fill_bots?: boolean; bot_level?: string; team_talks?: boolean; test_engine?: boolean;
+  draft_type: string; pick_seconds: number; pick_no: number; pick_deadline: string | null; draft_starts_at?: string | null; is_public?: boolean; region?: string | null; legs?: number; knockout?: string; fill_bots?: boolean; bot_level?: string; team_talks?: boolean; injured_players?: boolean; test_engine?: boolean;
   /** The game played after this one with the same clubs, and the one this follows. */
   rematch_id?: string | null; rematch_of?: string | null;
 }
@@ -22,6 +22,8 @@ export interface Club {
 export interface Pick { id: number; club_id: string; footballer_id: string; pick_no: number; price_m: number; auto: boolean }
 export interface Footballer { id: string; name: string; short_name: string; nation: string; roles: string[]; price_m: number; club: string | null; overall: number | null; position: string | null;
   form: number | string; attrs?: Player['attrs'] | null; season_stats: { apps: number; minutes: number; rating: number | null; goals: number; assists: number; recent?: number[]; out?: { type: string; reason: string } | null } | null }
+/** Out of his club's next real match (doubtful still counts as fit). Same rule as _injured in the database. */
+export const isInjured = (f: Footballer) => f.season_stats?.out?.type === 'Missing Fixture';
 export interface Fixture {
   id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null;
   stage: 'league' | 'group' | 'semi' | 'final'; group_label: string | null; home_pens: number | null; away_pens: number | null; winner_club_id: string | null;

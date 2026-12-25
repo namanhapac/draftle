@@ -39,7 +39,7 @@ function Seg<T extends string | number>({ options, value, onChange, label, fmt =
 
 export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub, onInvite, awaited }: {
   game: Game; clubs: Club[]; managers: Map<string, Manager>; userId: string; onStart: () => void; onEditClub: () => void; onInvite: () => void; awaited: string | null;
-  call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<void>;
+  call: (fn: string, args: Record<string, unknown>, quiet?: boolean) => Promise<boolean>;
 }) {
   const isHost = game.host_id === userId;
   const myClub = clubs.find((c) => c.owner_id === userId);
@@ -136,6 +136,9 @@ export function Lobby({ game, clubs, managers, userId, onStart, call, onEditClub
             <span style={{ fontWeight: 700 }}>Team talks</span>
             <Seg label="Team talks" options={['On', 'Off']} value={game.team_talks === false ? 'Off' : 'On'} disabled={!isHost}
               onChange={(v) => call('set_team_talks', { p_game_id: game.id, p_on: v === 'On' })} />
+            <span style={{ fontWeight: 700 }}>Injured players</span>
+            <Seg label="Injured players" options={['Can play', "Can't play"]} value={game.injured_players === false ? "Can't play" : 'Can play'} disabled={!isHost}
+              onChange={(v) => call('set_injured_players', { p_game_id: game.id, p_on: v === 'Can play' })} />
             {TEST_ENGINE_OPEN && pickEngine && (
               <>
                 <span className="row" style={{ gap: 8, fontWeight: 700 }}>Engine <span className="tag" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>Staff</span></span>
