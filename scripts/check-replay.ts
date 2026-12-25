@@ -24,6 +24,12 @@ const h = { ...buildSheet(club('Home'), squad()), managed: true }, a = buildShee
 let fails = 0;
 const check = (ok: boolean, what: string) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) fails++; };
 
+/** The first match, by seed, with what a check needs in it (an engine change moves which one that is). */
+function matchWith(play: (seed: number) => ReturnType<typeof runMatch>, has: (m: ReturnType<typeof runMatch>) => boolean, what: string) {
+  for (let s = 1; s <= 80; s++) { const x = play(s); if (has(x)) return { s, m: x }; }
+  throw new Error(`no match with ${what} in 80 seeds`);
+}
+
 // 1. round trip
 const seed = 11;
 let t0 = performance.now();
@@ -179,18 +185,19 @@ check(replayKey(asInput) === replayKey(shuffle(asInput) as typeof asInput) && ma
     }
   }
   check(!wrong.length && count.freeKicks > 0 && count.cornersLeft > 0 && count.cornersRight > 0, `named takers take their set pieces ${JSON.stringify(count)} ${wrong.join(', ')}`);
-  // penalties are rare: this seed has one
+  // penalties are rare
   const kicker = { ...h, takers: { penalties: h.startingXI[3] } };
-  const pens = runMatch(kicker, a, 10, []).setPieces.filter((sp) => sp.kind === 'penalty' && sp.team === 0);
+  const isPen = (sp: (typeof m)['setPieces'][number]) => sp.kind === 'penalty' && sp.team === 0;
+  const pens = matchWith((s) => runMatch(kicker, a, s, []), (x) => x.setPieces.some(isPen), 'a home penalty').m.setPieces.filter(isPen);
   check(pens.length > 0 && pens.every((sp) => sp.taker === h.startingXI[3]), `the named man takes the penalties (${pens.length})`);
   check(JSON.stringify(sideState(runMatch(home, a, 7, [], undefined, { stopAt: 600 }), 0, 7, false).takers) === JSON.stringify(home.takers), 'the team management panel gets the takers');
 }
 
 // 5b. injuries: a person's club gets nobody sent on for it, and whoever the manager picks goes on at that moment
 {
-  // this seed has a home injury in the first half
-  const s = 5;
-  const alone = runMatch(h, a, s, []);
+  // one home injury, in the first half, and no red card to blur the count
+  const home = (x: typeof m, kind: string) => x.events.filter((e) => e.kind === kind && e.team === 0);
+  const { s, m: alone } = matchWith((s) => runMatch(h, a, s, []), (x) => home(x, 'injury').length === 1 && home(x, 'injury')[0].minute < 40 && !home(x, 'red').length, 'a first-half home injury');
   const e = openInjury(alone.events, 0)!;
   check(!!e && e.team === 0, `a home player goes down (${e?.minute}')`);
   check(!alone.events.some((x) => x.kind === 'sub' && x.team === 0), 'no substitution is ever made for a person');

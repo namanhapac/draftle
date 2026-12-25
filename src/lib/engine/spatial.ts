@@ -224,6 +224,15 @@ export const SPATIAL = {
      * League in 2023-24, Opta). No lab figure exists for `open`, so it is inferred from how many unblocked shots miss in the Premier League.
      */
     strike: { err: 0.09, open: 5, wall: 2.5 },
+    /**
+     * What a finisher adds to a shot in open play (0.23): his error shrinks by up to `edge` for the best and grows by as much for
+     * the worst, level at skill `at`, most of it within `span` points. Between the best and the worst tenth of regular forwards
+     * real scoring from the same chances differs by about 32% (occasionalinference.substack.com, "Does finishing skill matter in
+     * soccer?"); it was 21% here.
+     */
+    finish: { at: 14.4, span: 1.5, edge: 0.08 },
+    /** A shot already this far (m) off the target strays only by `keep` of what is left: it misses just the same, not by half the pitch. */
+    wild: { free: 2, keep: 0.35 },
     /** Carrying it, he reads this far ahead (s) whether a defender will be in his way, and decides again if so. */
     lookUp: 0.5,
     /** Which way to carry it counts as one choice against each pass, so nine ways to dribble don't make a dribble nine times as likely. */
@@ -691,6 +700,7 @@ export class SpatialMatch {
   private readonly b5: boolean;
   /** Good feet, traits, a referee and sides that react (0.19): see SPATIAL.tune. */
   private readonly b6: boolean;
+  private readonly b7: boolean;
   /** This match's referee: how often he blows, how quick with a card, how often he plays advantage. */
   private readonly ref = { whistle: 1, cards: 1, advantage: 0 };
   /** Draws that aren't about the play (the referee, corner plans) come from their own stream. */
@@ -782,6 +792,7 @@ export class SpatialMatch {
     this.b4 = this.b3 && this.opts.brain !== 3;
     this.b5 = this.b4 && this.opts.brain !== 4;
     this.b6 = this.b5 && this.opts.brain !== 5;
+    this.b7 = this.b6 && this.opts.brain !== 6;
     this.side = new Rng((opts.seed ^ 0x4ef) >>> 0);
     if (this.b6) {
       const R = SPATIAL.tune.referee;
@@ -4696,7 +4707,9 @@ export class SpatialMatch {
     // A free kick or a shot from range off the good foot can be bent round the wall or the keeper.
     const curls = this.b6 && !!s.player.foot && !opts.header && !opts.penalty && !weak && (opts.freekick || (this.has(s, 'curls_shots') && hyp(fx(t, s.x) - W, fy(t, s.y) - H / 2) > 12));
     const foot = (weak ? this.weakFoot(s) : 1) * (curls && !placed ? T.curl : 1) * (placed && this.has(s, 'dead_ball') ? T.dead : 1);
-    const sd0 = base * (1.35 - skill / 20) * (1 + 0.5 * p) * (opts.header ? 1.5 : 1) * foot;
+    const F = SPATIAL.brain.finish;
+    const finisher = this.b7 && !placed && !opts.header ? Math.exp(-F.edge * Math.tanh((skill - F.at) / F.span)) : 1;
+    const sd0 = base * (1.35 - skill / 20) * (1 + 0.5 * p) * (opts.header ? 1.5 : 1) * foot * finisher;
     // Where he aims: inside a post, usually the side the keeper has left open.
     const gx = fx(t, W + 0.6);
     const gkY = gk ? gk.y : H / 2;
@@ -4712,7 +4725,10 @@ export class SpatialMatch {
     const dist = hyp(gx - this.ball.x, aimY - this.ball.y);
     const power = opts.header ? 10 + 0.3 * this.e(s, 'heading') : opts.penalty ? 23 : 20 + 0.4 * this.e(s, far ? 'longShots' : 'finishing') + (far && this.has(s, 'long_shots') ? T.power : 0);
     const sd = sd0 * (1 + Math.max(0, dist - 12) * 0.01);
-    const aim = Math.atan2(aimY - this.ball.y, gx - this.ball.x) + this.rng.normal() * sd;
+    const target = Math.atan2(aimY - this.ball.y, gx - this.ball.x);
+    let stray = this.rng.normal() * sd;
+    if (this.b7) stray = this.tameYaw(target, stray, gx);
+    const aim = target + stray;
     const vh = Math.min(BALL.maxKick, power * (1 + this.rng.normal() * 0.05));
     let vz: number;
     let g = BALL.g;
@@ -4726,6 +4742,12 @@ export class SpatialMatch {
       g = dip.g;
     } else vz = (aimZ - z0 + 0.5 * g * tg * tg) / tg;
     vz += this.rng.normal() * sd * vh * (this.br ? 1 : 0.35);
+    if (this.b7) {
+      // How high it would cross the line; well over the bar is over the bar.
+      const top = 2.44 + SPATIAL.brain.wild.free;
+      const over = z0 + vz * tg - 0.5 * g * tg * tg - top;
+      if (over > 0) vz -= (over * (1 - SPATIAL.brain.wild.keep)) / tg;
+    }
     const log = this.logFlight('shot', gx, aimY, tg, Math.max(0.8, (vz * vz) / (2 * g)));
     this.lastPass = null;
     const k: Kick = {
@@ -4733,6 +4755,20 @@ export class SpatialMatch {
       shot: { s, xg, chance, creator, minute: this.clockMinute(), extra: this.clockExtra(), t0: this.t, pos: this.evPos(s.x, s.y), keeper: null, penalty: !!opts.penalty },
     };
     this.strikeBall(k, Math.cos(yaw) * vh, Math.sin(yaw) * vh, vz, g, bend);
+  }
+
+  /** A shot's sideways error: untouched until it is well wide of a post, then most of what is left is taken off. */
+  private tameYaw(target: number, stray: number, gx: number): number {
+    const { free, keep } = SPATIAL.brain.wild;
+    const dx = Math.abs(gx - this.ball.x);
+    const dir = gx > this.ball.x ? 1 : -1;
+    // the line runs up the y axis, so turning one way raises y for one side and lowers it for the other
+    const up = stray * dir > 0;
+    const edge = Math.atan2(H / 2 + (up ? 1 : -1) * (GOAL_HALF + free) - this.ball.y, dx);
+    const aimed = Math.atan2(Math.sin(target), Math.cos(target) * dir);
+    const room = Math.abs(edge - aimed);
+    const off = Math.abs(stray);
+    return off <= room ? stray : Math.sign(stray) * (room + (off - room) * keep);
   }
 
   /** A shot is over: write it to the ledger. */
