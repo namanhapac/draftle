@@ -7,7 +7,7 @@ import { currentXI, availableSubs, runLive, runMatch, runToHalftime } from '../s
 import { buildReplay, replayFile, halftimeState, replayKey, sideState, simulateReplay } from '../src/lib/engine-server/replay.ts';
 import { allChanges, openInjury, type TimedChange } from '../src/lib/live-shared.ts';
 import { unpackReplay, liveRatings } from '../src/lib/engine/match-view.ts';
-import { buildPacing } from '../src/lib/engine/pacing.ts';
+import { buildPacing, isPenaltyView, matchCuts } from '../src/lib/engine/pacing.ts';
 import { ENGINE_VERSION } from '../src/lib/engine-server/run.ts';
 import { forgetAll, matchKey } from '../src/lib/engine-server/match-cache.ts';
 
@@ -57,6 +57,22 @@ const lr1 = liveRatings(m, 3000), lr2 = liveRatings(r, 3000);
 check([...lr1].every(([id, v]) => lr2.get(id) === v), 'live ratings the same from the replay');
 const offAtHt = m.events.filter((e) => e.kind === 'red' && e.team === 0 && e.minute <= 45).length;
 check(!!r.ht && r.ht.sides[0].xi.length === 11 - offAtHt && r.ht.sides[0].talks.length > 0, 'half-time state included');
+
+// 1b. every penalty gets its goal view, the same from the file as from the match
+{
+  let pens = 0, right = true;
+  for (const s of [19, 34, 84]) {
+    const live = runLive(h, a, s, null), file = unpackReplay(replayFile(live, ENGINE_VERSION, null));
+    const kicks = file.events.filter((e) => e.shot?.chance === 'penalty');
+    const views = matchCuts(file).filter(isPenaltyView), direct = matchCuts(live).filter(isPenaltyView);
+    pens += kicks.length;
+    right &&= views.length === kicks.length && views.every((v, i) => {
+      const goal = v.end === 'goal' || v.end === 'beaten';
+      return v.at < v.pen.t! + 2 && v.back > v.at && goal === (v.pen.kind === 'goal') && v.end === direct[i].end && v.at === direct[i].at && v.back === direct[i].back;
+    });
+  }
+  check(pens > 0 && right, `penalties: ${pens} goal views, each ending as the kick did`);
+}
 
 // 2. half-time changes through runMatch give the same match as before
 const ht = runLive(h, a, 7, null, true);
