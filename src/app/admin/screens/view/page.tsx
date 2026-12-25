@@ -29,7 +29,7 @@ function matchDemo(o: Opts, s: Sample, me: Me): DemoMatch {
     fixture_id: s.fixture.id, game_id: 'demo-game', phase: 'pregame', home_ready: false, away_ready: true, seed: Number(s.row.seed),
     home_sheet: s.row.home_sheet, away_sheet: s.row.away_sheet, ht_changes: {}, ht_home_ready: false, ht_away_ready: true,
     speed: 'normal', anchor_vt: 0, anchor_at: null, phase_at: new Date(now).toISOString(), paused: false, paused_by: null,
-    changes: [], managing: null, starts_at: null,
+    changes: [], managing: null, starts_at: null, injury: null,
   };
   const at = (ms: number) => new Date(now + ms).toISOString();
   const watchers: DemoMatch['watchers'] = [
@@ -42,6 +42,7 @@ function matchDemo(o: Opts, s: Sample, me: Me): DemoMatch {
     case 'pregame': return { fixture: { ...playing, status: 'scheduled' }, clubs, row: null, live: base, watchers };
     case 'kickoff': return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 0, anchor_at: at(0), paused: true }, watchers };
     case 'paused': return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 1200, anchor_at: at(0), paused: true, paused_by: 'home' }, watchers };
+    case 'injury': { const { startingXI, bench } = s.row.home_sheet; return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 1200, anchor_at: at(0), paused: true, injury: { side: 'home', id: startingXI[8], t: 1200, until: at(20_000), bench } }, watchers }; }
     case 'countdown': return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 0, anchor_at: at(4000) }, watchers };
     case 'first': return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 1200, anchor_at: at(0) }, watchers };
     case 'halftime': return { fixture: playing, clubs, row: null, live: { ...base, phase: 'halftime', home_ready: true, anchor_vt: 2800, anchor_at: at(0) }, watchers };

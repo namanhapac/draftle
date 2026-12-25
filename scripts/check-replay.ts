@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { buildSheet, type FootballerRow } from '../src/lib/engine-server/sheet.ts';
 import { currentXI, availableSubs, runLive, runMatch, runToHalftime } from '../src/lib/engine-server/live.ts';
 import { buildReplay, replayFile, halftimeState, replayKey, sideState, simulateReplay } from '../src/lib/engine-server/replay.ts';
-import { allChanges, type TimedChange } from '../src/lib/live-shared.ts';
+import { allChanges, openInjury, type TimedChange } from '../src/lib/live-shared.ts';
 import { unpackReplay, liveRatings } from '../src/lib/engine/match-view.ts';
 import { buildPacing } from '../src/lib/engine/pacing.ts';
 import { ENGINE_VERSION } from '../src/lib/engine-server/run.ts';
@@ -168,6 +168,39 @@ check(replayKey(asInput) === replayKey(shuffle(asInput) as typeof asInput) && ma
   const pens = runMatch(kicker, a, 10, []).setPieces.filter((sp) => sp.kind === 'penalty' && sp.team === 0);
   check(pens.length > 0 && pens.every((sp) => sp.taker === h.startingXI[3]), `the named man takes the penalties (${pens.length})`);
   check(JSON.stringify(sideState(runMatch(home, a, 7, [], undefined, { stopAt: 600 }), 0, 7, false).takers) === JSON.stringify(home.takers), 'the team management panel gets the takers');
+}
+
+// 5b. injuries: a person's club gets nobody sent on for it, and whoever the manager picks goes on at that moment
+{
+  // this seed has a home injury in the first half
+  const s = 5;
+  const alone = runMatch(h, a, s, []);
+  const e = openInjury(alone.events, 0)!;
+  check(!!e && e.team === 0, `a home player goes down (${e?.minute}')`);
+  check(!alone.events.some((x) => x.kind === 'sub' && x.team === 0), 'no substitution is ever made for a person');
+  const eleven = (x: typeof alone, t: number) => [...x.byId.keys()].filter((id) => x.teamOf(id) === 0 && x.slotAt(id, t).slot).length;
+  check(eleven(alone, e.t!) === 10 && eleven(alone, e.t! + 600) === 10, 'without a choice the team plays on with ten');
+  const held = runMatch(h, a, s, [], undefined, { stopAt: e.t! });
+  const state = sideState(held, 0, s, false);
+  check(state.xi.length === 11 && state.hurt?.[0] === e.players[0] && !state.available.includes(e.players[0]), 'team management still shows his place, marked injured');
+  const on: TimedChange = { at: e.t!, half: 1, side: 'home', change: { forHurt: { out: e.players[0], in: state.available[2] } } };
+  const res: (string | null)[] = [];
+  const with1 = runMatch(h, a, s, [on], undefined, { results: res });
+  const sub = with1.events.find((x) => x.kind === 'sub' && x.team === 0);
+  check(res[0] === null && sub?.t === e.t && sub?.players[0] === state.available[2] && eleven(with1, e.t!) === 11, 'the man picked comes on at once');
+  check(openInjury(with1.events, 0)?.t !== e.t, 'and the match is not held for it again');
+  const k = with1.frames.findIndex((f) => f[0] >= e.t!);
+  let before = true;
+  for (let i = 0; i < k; i++) if (alone.frames[i].some((v, c) => !Object.is(v, with1.frames[i][c]))) { before = false; break; }
+  check(before, 'everything before the injury is identical');
+  const later: TimedChange = { at: e.t! + 300, half: 1, side: 'home', change: { formation: '4-4-2', xi: state.xi.map((id) => (id === e.players[0] ? state.available[0] : id)), mentality: 'balanced', tactics: {} } };
+  const with2 = runMatch(h, a, s, [later], undefined, { results: res });
+  check(res[0] === null && eleven(with2, with2.t) === 11 && with2.formationOf(0) === '4-4-2', 'his place can still be filled later, in a new shape');
+  const twice: (string | null)[] = [];
+  runMatch(h, a, s, [on, on], undefined, { results: twice });
+  check(!!twice[1], 'the same place is filled once');
+  const bots = runMatch({ ...h, managed: false }, a, s, []);
+  check(bots.events.some((x) => x.kind === 'sub' && x.team === 0 && x.t === e.t), 'a bot still replaces its own');
 }
 
 // 6. carrying on from a remembered moment gives the same match as from kick-off, through a whole live match, on every engine

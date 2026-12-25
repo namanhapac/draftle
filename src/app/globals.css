@@ -518,6 +518,7 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 .lineup-row.xi { background: #fbf6ea; }
 .lineup-row[data-over], .lineup-row[data-sel] { background: #f3d9c4; box-shadow: inset 4px 0 0 var(--red); }
 .lineup-row[data-locked] { opacity: 0.45; cursor: not-allowed; }
+.injury-pick { width: 100%; min-height: 52px; font: inherit; color: inherit; text-align: left; background: var(--card); border-width: 0 0 2px; cursor: pointer; }
 .lineup-pname { display: block; font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lineup-sep { padding: 10px 14px 8px; background: var(--ground); border-bottom: 2px solid var(--ink); border-top: 2px solid var(--ink); }
 .lineup-list > div[role='group'] + div[role='group'] { border-top: 2px solid var(--ink-2); }

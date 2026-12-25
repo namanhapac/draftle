@@ -50,6 +50,8 @@ export interface HalftimeSide {
   takers?: SetPieceTakers;
   /** Bench players who can still come on. */
   available: string[];
+  /** Hurt players still in xi: off the pitch, their place empty until someone comes on for them. */
+  hurt?: string[];
   subsUsed: number;
   /** The five talk lines on offer and how each would land (team lift, each player's). */
   talks: { id: string; text: string; own: boolean; lift: number; players: Record<string, number> }[];

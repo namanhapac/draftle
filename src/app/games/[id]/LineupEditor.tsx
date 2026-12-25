@@ -141,7 +141,7 @@ function CornerSelect({ value, readOnly, onPick }: { value: CornerPlan | undefin
 type Drag = { id: string; from: 'pitch' | 'list' } | null;
 
 export function LineupEditor({
-  squad, value, onChange, readOnly, locked = [], maxSubs, baseXI, kitColor, condition, familiarity,
+  squad, value, onChange, readOnly, locked = [], hurt = [], maxSubs, baseXI, kitColor, condition, familiarity,
 }: {
   squad: SquadPlayer[];
   value: LineupValue;
@@ -149,6 +149,8 @@ export function LineupEditor({
   readOnly?: boolean;
   /** Players who can't be picked (subbed off, sent off, injured). */
   locked?: string[];
+  /** Hurt players still in the XI during a match: their place is empty until someone comes on for them. */
+  hurt?: string[];
   /** At most this many players outside baseXI may be in the XI (subs left at half-time). */
   maxSubs?: number;
   baseXI?: string[];
@@ -238,7 +240,7 @@ export function LineupEditor({
   }
 
   function autoPick() {
-    const pool = players.filter((p) => !lockedSet.has(p.id) || onPitch.has(p.id));
+    const pool = players.filter((p) => (!lockedSet.has(p.id) || onPitch.has(p.id)) && !(hurt.includes(p.id) && maxSubs));
     const nx = autoXI(pool, formation, condition);
     const oldRole = new Map(xi.map((id, i) => [id, roles[i]]));
     commit({ xi: nx, roles: slots.map((s, i) => validDuty(s, oldRole.get(nx[i]))) });
@@ -400,7 +402,7 @@ export function LineupEditor({
                 </span>
                 <span className="lineup-name">{p?.short_name ?? '–'}</span>
                 <span className="mono lineup-role" style={{ color: fit < 0.9 ? 'var(--gold)' : '#FFF7E8' }}>
-                  {slotLabel(s)} · {duty?.short ?? ''}
+                  {hurt.includes(id) ? 'Injured' : <>{slotLabel(s)} · {duty?.short ?? ''}</>}
                 </span>
               </button>
             );
@@ -443,7 +445,7 @@ export function LineupEditor({
                       <PlayerFace id={p.id} name={p.name} role={p.roles[0]} portrait={portraitUrl(p.id)} size={32} />
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span className="lineup-pname">{p.name}</span>
-                        <span className="mono muted" style={{ fontSize: 11, color: fit < 0.9 ? 'var(--gold)' : undefined }}>{p.roles.join(' ')}<Legs energy={condition?.[p.id]} /></span>
+                        <span className="mono muted" style={{ fontSize: 11, color: fit < 0.9 ? 'var(--gold)' : undefined }}>{hurt.includes(p.id) ? <span style={{ color: 'var(--red)' }}>Injured: bring someone on for him</span> : p.roles.join(' ')}<Legs energy={condition?.[p.id]} /></span>
                       </span>
                       <RolePicker player={p} value={roles[i]} options={dutiesFor(s)} best={bestRole(i)} readOnly={readOnly} hover={roleHover(i)}
                         onPick={(key) => { const nr = [...roles]; nr[i] = key; commit({ roles: nr }); }} />
