@@ -141,8 +141,8 @@ export interface MatchOptions {
   tactics?: 1 | 2;
   /** The ball (spatial-0.14): 1 = outcomes drawn at the kick, for older matches; 2 = physical ball (default). */
   ball?: 1 | 2;
-  /** Off the ball (spatial-0.15): 1 = shape formulas, for older matches; 2 = every player decides (needs ball 2); 3 = and tactics decide how much a side wants the ball (spatial-0.16); 4 = and so does its players' skill on the ball (spatial-0.17); 5 = and players settle on the ball, a deep side guards its box and keepers stay home (spatial-0.18); 6 = and players have a good foot and traits, the referee plays advantage and bots react to the score (spatial-0.19, default). */
-  brain?: 1 | 2 | 3 | 4 | 5 | 6;
+  /** Off the ball (spatial-0.15): 1 = shape formulas, for older matches; 2 = every player decides (needs ball 2); 3 = and tactics decide how much a side wants the ball (spatial-0.16); 4 = and so does its players' skill on the ball (spatial-0.17); 5 = and players settle on the ball, a deep side guards its box and keepers stay home (spatial-0.18); 6 = and players have a good foot and traits, the referee plays advantage and bots react to the score (spatial-0.19); 7 = and good finishers stand out more, and misses are less wild (spatial-0.23, default). */
+  brain?: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   /** Ending a half (spatial-0.20): 1 = on the minute unless a penalty, corner or shot is on, for older matches; 2 = an attacking free kick is taken first too, and the attack from any set piece is played out (default). */
   whistle?: 1 | 2;
   /** Taking a free kick, throw-in or goal kick (spatial-0.21): 1 = the taker could set off with the ball, for older matches; 2 = he has to pass, cross, shoot or clear it (default). */
