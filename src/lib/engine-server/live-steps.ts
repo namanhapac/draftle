@@ -3,7 +3,7 @@ import { after } from 'next/server';
 import type { createAdminClient } from '@/lib/supabase/admin';
 import { SPATIAL } from '../engine/spatial.ts';
 import { botTalk, type TalkTone } from '../engine/talks.ts';
-import { holdsUpOthers, KICKOFF_COUNTDOWN, LIVE_SERVER_COLUMNS, movesOnAt, READY_LIMIT, READY_STALE } from '../live-shared.ts';
+import { holdsUpOthers, LIVE_SERVER_COLUMNS, movesOnAt, READY_LIMIT, READY_STALE } from '../live-shared.ts';
 import { engineFor } from './engine-for.ts';
 import { finishFixture, loadSheets, playBotFixtures, type FixtureRef } from './play-fixture.ts';
 import { resultOf, runToHalftime, type HalftimeChanges, type LiveRow } from './live.ts';
@@ -19,27 +19,60 @@ type Admin = ReturnType<typeof createAdminClient>;
 
 /**
  * Kicks the match off with both clubs as they are saved now (a club with no saved lineup gets the
- * best one from its squad). It opens paused for a manager to press play, or running when nobody is
- * there to. False when it has already started.
+ * best one from its squad). It opens paused for a manager to press play. False when it has already started.
  */
-export async function kickOffMatch(admin: Admin, fixture: FixtureRef, paused: boolean): Promise<boolean> {
-  const { data: claimed } = await admin.from('fixtures').update({ status: 'playing' }).eq('id', fixture.id).eq('status', 'scheduled').select('id').maybeSingle();
-  if (!claimed) return false;
-  try {
-    // the engine is settled here and kept for the whole match
-    const [sheets, engine] = await Promise.all([loadSheets(admin, fixture), engineFor(admin, fixture.game_id)]);
-    const seed = newSeed();
+export async function kickOffMatch(admin: Admin, fixture: FixtureRef): Promise<boolean> {
+  return claimed(admin, fixture, async (sheets, engine, seed) => {
     // the first half's replay is stored before any screen asks for it
     const input = inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half', engine_version: engine }, 'first')!;
     await storeReplay(admin, fixture.game_id, fixture.id, input, simulateReplay(input, undefined, true));
     // from now, not from when Ready was pressed: with other matches kicking off, this can take a while
-    const now = Date.now(), at = new Date(now).toISOString();
+    const at = new Date().toISOString();
     const { error } = await admin.from('live_matches').update({
       phase: 'first_half', seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
       ht_home_ready: false, ht_away_ready: false, speed: 'normal', anchor_vt: 0,
-      anchor_at: paused ? at : new Date(now + KICKOFF_COUNTDOWN * 1000).toISOString(), phase_at: at, paused, paused_by: null, starts_at: null, updated_at: at,
+      anchor_at: at, phase_at: at, paused: true, paused_by: null, starts_at: null, updated_at: at,
     }).eq('fixture_id', fixture.id).eq('phase', 'pregame');
     if (error) throw error;
+  });
+}
+
+/**
+ * Neither manager pressed Ready while others waited: the match is simulated straight to its result,
+ * with the lineups as saved and an assistant looking after each absent side from half-time.
+ */
+async function simulateUnready(admin: Admin, fixture: FixtureRef, before: LiveRow, homeHuman: boolean, awayHuman: boolean): Promise<boolean> {
+  const done = await claimed(admin, fixture, async (sheets, engine, seed) => {
+    const live: LiveRow = { ...before, seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], changes: [], ht_changes: {}, phase: 'second_half' };
+    const changes: HalftimeChanges = {};
+    if (await teamTalksOn(admin, fixture.game_id)) addBotTalks(live, changes, homeHuman, awayHuman);
+    if (homeHuman) changes.home = { assistant: true };
+    if (awayHuman) changes.away = { assistant: true };
+    const input = inputFromLive({ ...live, ht_changes: changes }, 'final')!;
+    const sim = simulateReplay(input, undefined, true);
+    await Promise.all([storeMatch(admin, fixture, live, changes, sim.m), storeReplay(admin, fixture.game_id, fixture.id, input, sim)]);
+    const { data: match, error: e2 } = await admin.from('matches').select('home_score, away_score, home_pens, away_pens').eq('fixture_id', fixture.id).single();
+    if (e2) throw e2;
+    await finishFixture(admin, fixture, match);
+    const at = new Date().toISOString();
+    const { error } = await admin.from('live_matches').update({
+      phase: 'done', seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: changes,
+      home_ready: false, away_ready: false, phase_at: at, starts_at: null, updated_at: at,
+    }).eq('fixture_id', fixture.id).eq('phase', 'pregame');
+    if (error) throw error;
+  });
+  if (done) after(() => playBotFixtures(admin, fixture.game_id));
+  return done;
+}
+
+/** Takes the match for one caller and hands over what it is played with. False when someone else has it. */
+async function claimed(admin: Admin, fixture: FixtureRef, play: (sheets: Awaited<ReturnType<typeof loadSheets>>, engine: string, seed: number) => Promise<void>): Promise<boolean> {
+  const { data: mine } = await admin.from('fixtures').update({ status: 'playing' }).eq('id', fixture.id).eq('status', 'scheduled').select('id').maybeSingle();
+  if (!mine) return false;
+  try {
+    // the engine is settled here and kept for the whole match
+    const [sheets, engine] = await Promise.all([loadSheets(admin, fixture), engineFor(admin, fixture.game_id)]);
+    await play(sheets, engine, newSeed());
   } catch (e) {
     // let the managers press Ready again rather than hold up the matchday
     await admin.from('fixtures').update({ status: 'scheduled' }).eq('id', fixture.id).eq('status', 'playing');
@@ -59,6 +92,18 @@ export async function startKickOffClock(admin: Admin, gameId: string, fixtures: 
   const { error: e2 } = await admin.from('live_matches').update({ starts_at: new Date(Date.now() + READY_LIMIT * 1000).toISOString() })
     .in('fixture_id', ids).eq('phase', 'pregame').is('starts_at', null);
   if (e2) throw e2;
+}
+
+/** Puts every match of the matchday that a person plays in, and that hasn't kicked off, on the clock. */
+export async function startMatchdayClock(admin: Admin, gameId: string, matchday: number) {
+  const [{ data: day, error }, { data: clubs, error: e2 }] = await Promise.all([
+    admin.from('fixtures').select('id, home_club_id, away_club_id').eq('game_id', gameId).eq('matchday', matchday).eq('status', 'scheduled'),
+    admin.from('clubs').select('id, owner_id, is_bot').eq('game_id', gameId),
+  ]);
+  if (error ?? e2) throw error ?? e2;
+  const human = (id: string) => clubs!.some((c) => c.id === id && !c.is_bot && !!c.owner_id);
+  // bot v bot matches play themselves
+  await startKickOffClock(admin, gameId, day!.filter((f) => human(f.home_club_id) || human(f.away_club_id)));
 }
 
 /** Whether the game uses half-time team talks (a lobby setting, on by default). */
@@ -122,7 +167,7 @@ export async function finishLive(admin: Admin, fixture: FixtureRef, now: number)
 
 /**
  * Moves on the game's matches that have stood still for too long while other managers wait
- * (movesOnAt): a match starts without a manager who isn't ready, a pause ends, half-time restarts, an unwatched half reaches its whistle. Each step
+ * (movesOnAt): a match starts without a manager who isn't ready, or is simulated when neither is, a pause ends, half-time restarts, an unwatched half reaches its whistle. Each step
  * counts from when it was due, so a match everyone walked away from an hour ago goes straight to
  * its result. Safe to call from several screens at once: every step only applies to the row it read.
  */
@@ -155,8 +200,7 @@ async function moveOnce(admin: Admin, fixture: FixtureRef, homeHuman: boolean, a
       await admin.from('live_matches').update({ starts_at: again }).eq('fixture_id', fixture.id).eq('phase', 'pregame').eq('starts_at', live.starts_at!);
       return false;
     }
-    // someone who pressed Ready gets to press play; with nobody ready it just starts
-    return kickOffMatch(admin, fixture, live.home_ready || live.away_ready);
+    return live.home_ready || live.away_ready ? kickOffMatch(admin, fixture) : simulateUnready(admin, fixture, live, homeHuman, awayHuman);
   }
   const at = new Date(due).toISOString();
   /** Applies only while the match still stands where it was read. */

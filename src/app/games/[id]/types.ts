@@ -7,10 +7,12 @@ import type { InjuryHold } from '@/lib/live-shared';
 export interface Manager { name: string; look: Look | null; bot: boolean; staff?: boolean }
 
 export interface Game {
-  id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished';
+  id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished' | 'cancelled';
   host_id: string; lobby_code: string; min_players: number; max_players: number; squad_size: number; budget_m: number;
   draft_type: string; pick_seconds: number; pick_no: number; pick_deadline: string | null; draft_starts_at?: string | null; is_public?: boolean; region?: string | null; legs?: number; knockout?: string; fill_bots?: boolean; bot_level?: string; team_talks?: boolean; injured_players?: boolean; test_engine?: boolean;
   /** The game played after this one with the same clubs, and the one this follows. */
+  /** A quick game between two people: when it is cancelled if neither presses Ready (null while either is ready). */
+  cancel_at?: string | null;
   rematch_id?: string | null; rematch_of?: string | null;
 }
 export interface Club {

@@ -77,7 +77,7 @@ export function MyMatch({ gameId, fixtureId, userId, ownPage }: { gameId: string
     : `Your match against ${mine.them} can kick off`;
   return (
     <div className="my-match" role="status" data-on={on || (mine.themReady && !mine.meReady)}>
-      <span>{text}{!on && mine.live?.starts_at && <>. It starts in <StartsIn at={mine.live.starts_at} />, ready or not.</>}</span>
+      <span>{text}{!on && mine.live?.starts_at && (mine.meReady || mine.themReady ? <>. It starts in <StartsIn at={mine.live.starts_at} />, ready or not.</> : <>. It is simulated in <StartsIn at={mine.live.starts_at} /> if neither of you is ready.</>)}</span>
       {on ? <Link className="btn primary small" href={`/games/${gameId}/match/${mine.id}`}><Icon name="play" size={12} /> Into your match</Link>
         : !mine.meReady && <Link className="btn dark small" href={`/games/${gameId}`}><Icon name="ball" size={12} /> Go to kick-off</Link>}
     </div>
