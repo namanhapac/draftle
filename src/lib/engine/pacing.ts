@@ -246,3 +246,25 @@ export function replayClock(r: GoalReplay, s: number): number {
   if (s <= fast) return r.from + s * REPLAY.move;
   return Math.min(r.to, r.slowFrom + (s - fast) * REPLAY.slow);
 }
+
+/** Real seconds a stretch between highlights must last before the viewer calls it a wait. */
+const MIN_WAIT = 3;
+
+/** The stretches between highlights at a speed, in match seconds: no shot, big chance or shown set piece in them.
+ * Shorter ones are left out, so the pitch never flickers between shaded and clear. */
+export function quietSpells(frames: ArrayLike<number>[], pacing: Pacing, moments: SetPieceMoment[], speed: Speed): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  let start = -1, real = 0;
+  for (let i = 0; i < frames.length; i++) {
+    const t = frames[i][0];
+    const quiet = i + 1 < frames.length && pacing.levels[i] <= 1 && !moments.some((sm) => t >= sm.from && t <= sm.to);
+    if (quiet) {
+      if (start < 0) { start = i; real = 0; }
+      real += (frames[i + 1][0] - t) / pacing.rate(i, speed);
+    } else if (start >= 0) {
+      if (real >= MIN_WAIT) out.push({ from: frames[start][0], to: t });
+      start = -1;
+    }
+  }
+  return out;
+}

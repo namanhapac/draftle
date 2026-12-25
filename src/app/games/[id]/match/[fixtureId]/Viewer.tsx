@@ -7,7 +7,7 @@ import { type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { clock, Narrator, worthTelling } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { holdsUpOthers, INJURY_GRACE, LIVE_COLUMNS, movesOnAt, openInjury, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
-import { buildPacing, HALFTIME_HOLD, isPenaltyView, matchCuts, MATCH_MINUTES, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
+import { buildPacing, HALFTIME_HOLD, isBigChance, isPenaltyView, matchCuts, MATCH_MINUTES, quietSpells, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { hexDist, Pitch } from './Pitch';
 import { PenaltyCut } from './PenaltyCut';
@@ -141,16 +141,21 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     return res.ok;
   }, [fixtureId, isDemo]);
 
+  const back = <Link href={`/games/${gameId}`} className="bar-home"><Icon name="back" size={12} /> <Logo size={15} /></Link>;
+  const stage = fixture ? stageLabel(fixture) : 'Match';
+  const myMatch = !isDemo && <MyMatch gameId={gameId} fixtureId={fixtureId} userId={userId} ownPage={!!mySide} />;
   const appbar = (
     <>
     <header className="appbar">
-      <Link href={`/games/${gameId}`} className="bar-home"><Icon name="back" size={12} /> <Logo size={15} /></Link>
-      <span style={{ fontWeight: 700 }}>{fixture ? stageLabel(fixture) : 'Match'}</span>
+      {back}
+      <span style={{ fontWeight: 700 }}>{stage}</span>
       {live && ['first_half', 'halftime', 'second_half'].includes(live.phase) && <span className="tag" style={{ marginLeft: 'auto', background: 'var(--red)' }}>Live</span>}
     </header>
-    {!isDemo && <MyMatch gameId={gameId} fixtureId={fixtureId} userId={userId} ownPage={!!mySide} />}
+    {myMatch}
     </>
   );
+  // While a match is on screen the score takes the top bar's place.
+  const top: TopBar = { plain: appbar, back, stage, under: myMatch };
 
   // Before kick-off, a manager's place is the Kick-off tab: ready, lineup and waiting are all there.
   const early = !isDemo && !!mySide && fixture?.status === 'scheduled' && (!live || live.phase === 'pregame');
@@ -163,7 +168,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
 
   if (inPlay && live?.seed != null) {
-    return <>{appbar}<LiveMatch live={live} clubs={clubs} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} awaited={awaited} /></>;
+    return <LiveMatch top={top} live={live} clubs={clubs} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} awaited={awaited} />;
   }
 
   if (fixture.status !== 'played') {
@@ -183,21 +188,24 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
 
   if (!row) return <>{appbar}<Loader label="Loading match" /></>;
   if (showResult) return <>{appbar}<Result gameId={gameId} fixture={fixture} pair={clubs} userId={userId} onBack={() => setShowResult(false)} /></>;
-  return <>{appbar}<Replay row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done'} watchers={watchers} onContinue={isDemo ? undefined : () => { setShowResult(true); window.scrollTo(0, 0); }} /></>;
+  return <Replay top={top} row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done'} watchers={watchers} onContinue={isDemo ? undefined : () => { setShowResult(true); window.scrollTo(0, 0); }} />;
 }
 
+/** The top bar: `plain` while a match loads; with a match on screen, its parts sit around the score. */
+interface TopBar { plain: React.ReactNode; back: React.ReactNode; stage: string; under: React.ReactNode }
+
 /** A played match, from its stored replay. */
-function Replay({ row, clubs, fixture, atEnd, watchers, onContinue }: { row: MatchRow; clubs: [Club, Club]; fixture: Fixture; atEnd: boolean; watchers: Watcher[]; onContinue?: () => void }) {
+function Replay({ top, row, clubs, fixture, atEnd, watchers, onContinue }: { top: TopBar; row: MatchRow; clubs: [Club, Club]; fixture: Fixture; atEnd: boolean; watchers: Watcher[]; onContinue?: () => void }) {
   const { m, failed } = useReplay(fixture.id, 'final', `${row.seed}:${JSON.stringify(row.ht_changes ?? {})}`);
   // a replay that doesn't match the stored result (never expected) shows the result only
   const usable = m && m.score[0] === row.home_score && m.score[1] === row.away_score ? m : null;
-  if (!m && !failed) return <Loader label="Loading match" />;
-  return <Playback key={usable ? 'sim' : 'none'} m={usable} row={row} clubs={clubs} startAtEnd={atEnd} watchers={watchers} onContinue={onContinue} />;
+  if (!m && !failed) return <>{top.plain}<Loader label="Loading match" /></>;
+  return <Playback key={usable ? 'sim' : 'none'} top={top} m={usable} row={row} clubs={clubs} startAtEnd={atEnd} watchers={watchers} onContinue={onContinue} />;
 }
 
 /** The match as it happens: same moment on every screen. */
-function LiveMatch({ live, clubs, mySide, offset, watchers, act, busy, actionErr, talksOn, look, awaited }: {
-  awaited: boolean; talksOn: boolean; look: Look | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
+function LiveMatch({ top, live, clubs, mySide, offset, watchers, act, busy, actionErr, talksOn, look, awaited }: {
+  top: TopBar; awaited: boolean; talksOn: boolean; look: Look | null; live: LiveRow; clubs: [Club, Club]; mySide: 'home' | 'away' | null; offset: number; watchers: Watcher[];
   act: (a: string, extra?: Record<string, unknown>, quiet?: boolean) => Promise<boolean>; busy: boolean; actionErr: string | null;
 }) {
   const second = live.phase === 'second_half';
@@ -293,7 +301,7 @@ function LiveMatch({ live, clubs, mySide, offset, watchers, act, busy, actionErr
     if (!ok) setPicked({ at: injury.t, err: body.error ?? 'The substitution could not be made' });
   };
 
-  if (!m) return <Loader label="Loading match" />;
+  if (!m) return <>{top.plain}<Loader label="Loading match" /></>;
   const managingName = live.managing ? clubs[live.managing === 'home' ? 0 : 1].name : null;
   const row: MatchRow = {
     seed: Number(live.seed), engine_version: m.engine, home_sheet: live.home_sheet!, away_sheet: live.away_sheet!,
@@ -303,7 +311,7 @@ function LiveMatch({ live, clubs, mySide, offset, watchers, act, busy, actionErr
   return (
     <>
     {choosing && <InjurySub m={m} injury={injury} left={injuryLeft} onPick={replaceHurt} err={pickedNow?.err ?? null} />}
-    <Playback m={m} row={row} clubs={clubs} watchers={watchers}
+    <Playback top={top} m={m} row={row} clubs={clubs} watchers={watchers}
       live={{
         injury: injury ? { name: m.byId.get(injury.id)?.shortName ?? 'A player', on: injury.on ? m.byId.get(injury.on)?.shortName ?? null : null, club: clubs[injury.side === 'home' ? 0 : 1].name, left: injuryLeft } : null,
         vt, countdown, replay, speed: live.speed, halftime: live.phase === 'halftime',
@@ -346,7 +354,8 @@ export interface LiveControl {
   panel: React.ReactNode;
 }
 
-export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue }: {
+export function Playback({ top, m, row, clubs, startAtEnd, watchers, live, onContinue }: {
+  top: TopBar;
   m: MatchView | null; row: MatchRow; clubs: [Club, Club]; startAtEnd?: boolean; watchers: Watcher[]; live?: LiveControl; onContinue?: () => void;
 }) {
   const [home, away] = clubs;
@@ -423,6 +432,7 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
 
   // Fixed real length per speed (see pacing.ts); levels mark highlights.
   const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces, m.firstHalfOnly) : null), [m, frames]);
+  const quiet = useMemo(() => (m && pacing ? quietSpells(frames, pacing, setPieceMoments(m.events, m.setPieces), speed) : []), [m, frames, pacing, speed]);
   const htT = useMemo(() => m?.events.find((e) => e.kind === 'halftime')?.t ?? null, [m]);
   const cuts = useMemo(() => (m ? matchCuts(m, htT) : []), [m, htT]);
   const holdRef = useRef(0);
@@ -526,7 +536,9 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
   const second = ht ? vt > (ht.t ?? 0) : false;
   const clockText = live?.countdown != null ? (vt > 0 ? `Back in ${live.countdown}` : `Kick-off in ${live.countdown}`) : live?.halftime ? 'Half-time' : live?.injury ? 'Injury' : live?.paused && vt > 0 ? 'Paused' : done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
-  const big = (playing || (!!live && !live.halftime && !live.paused && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 4;
+  const running = playing || (!!live && !live.halftime && !live.paused && !live.injury && live.countdown == null && !done);
+  const big = running && !!pacing && pacing.levels[fi] >= 4;
+  const spell = running && started && !cut && flash == null ? quiet.find((q) => vt >= q.from && vt <= q.to) ?? null : null;
   const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
   // a second yellow comes with its red: list the sending-off once
   const keyMoments = events.filter((e) => ['goal', 'yellow', 'red', 'sub', 'injury'].includes(e.kind) && !(e.kind === 'yellow' && e.importance >= 3) && seen(e)).reverse();
@@ -537,88 +549,29 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
 
   return (
     <>
-      <section style={{ background: 'var(--ink)', color: 'var(--ground)', borderTop: '2px solid #3a3e40' }} aria-label="Score">
-        <div className="page" style={{ padding: '14px 24px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px 1fr', alignItems: 'center', gap: 24 }}>
-            <div className="row" style={{ justifyContent: 'flex-end', gap: 14, flexWrap: 'nowrap' }}>
-              <span className="px" style={{ fontSize: 26, textAlign: 'right' }}>{home.name}</span>
-              <Crest primary={home.primary_color} secondary={home.secondary_color} look={home.club_look} size={48} />
-            </div>
-            <div style={{ textAlign: 'center' }}>
-              <div className="px" style={{ fontSize: 48, lineHeight: 1 }} aria-live="polite">{score[0]} – {score[1]}</div>
-              <div className="px" style={{ fontSize: 22, color: done ? 'var(--gold)' : 'var(--red-l)', marginTop: 8 }}>{clockText}</div>
-              {shown && <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>{row.home_pens}–{row.away_pens} on penalties</div>}
-            </div>
-            <div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
-              <Crest primary={away.primary_color} secondary={away.secondary_color} look={away.club_look} size={48} />
-              <span className="px" style={{ fontSize: 26 }}>{away.name}</span>
-            </div>
+      <header className="match-top">
+        <div>{top.back}</div>
+        <div className="match-score" aria-label="Score">
+          <div className="side home">
+            <div><div className="px name">{home.name}</div><Scorers goals={goals} team={0} m={m} /></div>
+            <Crest primary={home.primary_color} secondary={home.secondary_color} look={home.club_look} size={38} />
           </div>
-          {goals.length > 0 && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px 1fr', gap: 24, marginTop: 12, fontSize: 13 }}>
-              {[0, 1].map((t) => (
-                <div key={t} style={{ textAlign: t === 0 ? 'right' : 'left', gridColumn: t === 0 ? 1 : 3, color: 'var(--muted)' }}>
-                  {goals.filter((g) => g.team === t).map((g, i) => (
-                    <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: t === 0 ? 14 : 0, marginRight: t === 1 ? 14 : 0 }}>
-                      <Icon name="ball" size={10} /> {m?.byId.get(g.players[0])?.shortName} {clock(g)}
-                    </span>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
+          <div className="mid">
+            <div className="px score" aria-live="polite">{score[0]} – {score[1]}</div>
+            <div className="px time" data-done={done}>{clockText}{shown ? ` · ${row.home_pens}–${row.away_pens} pens` : ''}</div>
+          </div>
+          <div className="side">
+            <Crest primary={away.primary_color} secondary={away.secondary_color} look={away.club_look} size={38} />
+            <div><div className="px name">{away.name}</div><Scorers goals={goals} team={1} m={m} /></div>
+          </div>
         </div>
-      </section>
+        <div className="end"><span className="lbl">{top.stage}</span>{live && <span className="tag">Live</span>}</div>
+      </header>
+      {top.under}
 
       <div className="page match-page">
         <div className="match-row">
         <div className="match-stage">
-          {m && live && (
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div className="row">
-              {live.onPlay && !live.halftime && !done && (
-                live.paused ? (
-                  <button className="btn primary" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
-                ) : (
-                  <button className="btn" disabled={!!pen} onClick={live.onPause}><Icon name="pause" /> Pause</button>
-                )
-              )}
-              {live.onManage && (
-                <button className="btn dark" disabled={!!pen} onClick={live.onManage} title="Subs, shape, roles and game plan. The match is held while you decide."><Icon name="shirt" /> Team management</button>
-              )}
-              <div className="seg" role="group" aria-label="Speed">
-                {(['slow', 'normal', 'fast'] as const).map((s) => (
-                  <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime || !!pen} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
-                ))}
-              </div>
-              </div>
-              <span className="muted" style={{ fontSize: 13 }}>{live.onSpeed ? 'Live: either manager can pause, change the speed or make changes' : 'Live: the managers control the match'}</span>
-            </div>
-          )}
-          {m && !live && (
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div className="row">
-                {done ? (
-                  <button className="btn dark" onClick={restart}><Icon name="play" /> Watch again</button>
-                ) : (
-                  <button className="btn primary" onClick={() => setPlaying(!playing)}>
-                    <Icon name={playing ? 'pause' : 'play'} /> {playing ? 'Pause' : started ? 'Resume' : 'Kick off'}
-                  </button>
-                )}
-                {cut && !live && <button className="btn" onClick={skipCut}><Icon name="skip" /> {pen ? 'Skip penalty' : 'Skip replay'}</button>}
-                <div className="seg" role="group" aria-label="Speed">
-                  {(['slow', 'normal', 'fast'] as const).map((s) => (
-                    <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
-                  ))}
-                </div>
-              </div>
-              {!done && <button className="btn" onClick={skip}><Icon name="skip" /> Skip to result</button>}
-              {done && onContinue && <button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button>}
-            </div>
-          )}
-          {!m && done && onContinue && (
-            <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button></div>
-          )}
           <div className="match-screen">
           <div className={rp ? 'pitch-box replaying' : 'pitch-box'}>
             {m ? <Pitch m={m} vt={rvt} fi={rp ? frameIndex(rvt) : fi} colours={colours} moment={rp ? null : moment} /> : (
@@ -627,6 +580,7 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
             {rp && (
               <div className="replay-badge"><Icon name="play" size={12} /><span className="px">Replay</span></div>
             )}
+            <Waiting clock={clockText} spell={spell} vt={vt} />
             {penEnd.size > 0 && <PenaltyCut view={pen} s={replay?.s ?? 0} home={[colours[0], home.secondary_color]} away={[colours[1], awayColour === away.primary_color ? away.secondary_color : away.primary_color]} />}
             {moment && !cut && <SetPieceBanner m={m!} sm={moment} vt={vt} clubs={clubs} />}
             {big && !cut && (
@@ -670,8 +624,54 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
               </div>
             )}
           </div>
-          {m && <Caption line={rp ? null : feed[0] ?? null} ended={!!feed[0] && endOf(feed[0].e) <= vt} replay={rp} m={m} clubs={clubs} />}
+          {m && <Timeline m={m} minute={minute} second={second} seen={seen} htT={htT} />}
           </div>
+          {m && live && (
+            <div className="row match-controls">
+              <div className="row">
+              {live.onPlay && !live.halftime && !done && (
+                live.paused ? (
+                  <button className="btn primary" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
+                ) : (
+                  <button className="btn" disabled={!!pen} onClick={live.onPause}><Icon name="pause" /> Pause</button>
+                )
+              )}
+              {live.onManage && (
+                <button className="btn dark" disabled={!!pen} onClick={live.onManage} title="Subs, shape, roles and game plan. The match is held while you decide."><Icon name="shirt" /> Team management</button>
+              )}
+              </div>
+              <div className="seg" role="group" aria-label="Speed">
+                {(['slow', 'normal', 'fast'] as const).map((s) => (
+                  <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime || !!pen} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {m && !live && (
+            <div className="row match-controls">
+              <div className="row">
+                {done ? (
+                  <button className="btn dark" onClick={restart}><Icon name="play" /> Watch again</button>
+                ) : (
+                  <button className="btn primary" onClick={() => setPlaying(!playing)}>
+                    <Icon name={playing ? 'pause' : 'play'} /> {playing ? 'Pause' : started ? 'Resume' : 'Kick off'}
+                  </button>
+                )}
+                {cut && !live && <button className="btn" onClick={skipCut}><Icon name="skip" /> {pen ? 'Skip penalty' : 'Skip replay'}</button>}
+                {!done && <button className="btn" onClick={skip}><Icon name="skip" /> Skip to result</button>}
+              </div>
+              {done && onContinue ? <button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button> : (
+                <div className="seg" role="group" aria-label="Speed">
+                  {(['slow', 'normal', 'fast'] as const).map((s) => (
+                    <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {!m && done && onContinue && (
+            <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={onContinue}>Continue <Icon name="arrow" /></button></div>
+          )}
         </div>
           <section className="match-side" aria-label="Match details">
             <div className="panel match-card">
@@ -680,13 +680,14 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
                 <button key={k} role="tab" aria-selected={tab === k} aria-label={k === 'watching' ? `Watching: ${label}` : undefined} title={k === 'watching' ? 'Watching' : undefined} onClick={() => setTab(k)}>{k === 'watching' && <Icon name="user" size={12} />}{label}</button>
               ))}
             </div>
-            {tab === 'commentary' && (feed.length ? (
+            {tab === 'commentary' && (feed.length && m ? (<>
+              <NowLine line={rp ? null : feed[0]} ended={endOf(feed[0].e) <= vt} replay={rp} m={m} clubs={clubs} />
               <ol className="feed">
-                {feed.map((l, i) => {
+                {(rp ? feed : feed.slice(1)).map((l, i, list) => {
                   const ended = endOf(l.e) <= vt;
                   const goal = l.e.kind === 'goal' && ended;
                   return (
-                    <li key={feed.length - i} className={goal ? 'goal' : KEY.includes(l.e.kind) ? 'key' : l.tag ?? (l.e.importance >= 2 ? 'big' : undefined)}>
+                    <li key={list.length - i} className={goal ? 'goal' : KEY.includes(l.e.kind) ? 'key' : l.tag ?? (l.e.importance >= 2 ? 'big' : undefined)}>
                       <span className="m">{clock(l.e)}</span>
                       <span>
                         {l.label && !goal && <span className="feed-tag">{l.label}</span>}
@@ -696,7 +697,7 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
                   );
                 })}
               </ol>
-            ) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>)}
+            </>) : <div className="pad"><div className="empty">{m ? 'Waiting for kick-off' : 'Replay unavailable'}</div></div>)}
             {tab === 'stats' && (
               <div className="deck-body">
                 <div className="row deck-teams">
@@ -778,25 +779,72 @@ function PlaysOn({ at }: { at: number }) {
   return <span style={{ color: 'var(--ground)', fontSize: 14 }}>Others are waiting, so it plays on in <span className="mono" style={{ fontWeight: 700, color: 'var(--gold)' }}>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span></span>;
 }
 
-/** The newest commentary line, large under the pitch, so nobody has to look away from the play. */
-function Caption({ line, ended, replay, m, clubs }: { line: Line | null; ended: boolean; replay: GoalReplay | null; m: MatchView; clubs: [Club, Club] }) {
+/** Who scored for one side, under its name: "Kane 24', 61'". */
+function Scorers({ goals, team, m }: { goals: MatchEvent[]; team: 0 | 1; m: MatchView | null }) {
+  const by = new Map<string, string[]>();
+  for (const g of goals) if (g.team === team) by.set(g.players[0], [...(by.get(g.players[0]) ?? []), clock(g)]);
+  if (!by.size) return null;
+  return <div className="scorers">{[...by].map(([id, at]) => `${m?.byId.get(id)?.shortName ?? 'Goal'} ${at.join(', ')}`).join(' · ')}</div>;
+}
+
+/** The match so far under the pitch: goals, cards and big chances that have already happened, never what is to come. */
+function Timeline({ m, minute, second, seen, htT }: { m: MatchView; minute: number; second: boolean; seen: (e: MatchEvent) => boolean; htT: number | null }) {
+  // stoppage time stays inside its own half
+  const pos = (min: number, late: boolean) => `${(100 * (late ? Math.min(90, Math.max(45, min)) : Math.min(45, min))) / 90}%`;
+  const marks = m.events.filter((e) => seen(e) && (e.kind === 'goal' || e.kind === 'yellow' || e.kind === 'red' || isBigChance(e)));
+  const now = pos(minute, second);
+  return (
+    <div className="timeline">
+      <span>0&apos;</span>
+      <div className="track" role="img" aria-label="Match so far">
+        <i className="done" style={{ width: now }} />
+        <i className="half" />
+        {marks.map((e, i) => {
+          const kind = e.kind === 'goal' ? 'goal' : e.kind === 'red' || (e.kind === 'yellow' && e.importance >= 3) ? 'red' : e.kind === 'yellow' ? 'yellow' : 'chance';
+          const what = { goal: 'Goal', red: 'Red card', yellow: 'Yellow card', chance: 'Big chance' }[kind];
+          return <i key={i} className={kind} style={{ left: pos(e.minute, htT != null && (e.t ?? 0) > htT) }} title={`${clock(e)} ${what}: ${m.byId.get(e.players[0])?.shortName ?? ''}`}>{kind === 'goal' && <Icon name="ball" size={12} />}</i>;
+        })}
+        <i className="now" style={{ left: now }} />
+      </div>
+      <span>90&apos;</span>
+    </div>
+  );
+}
+
+/** Between highlights: the pitch is lightly shaded, the play goes on under it, and a small card fills up until the next highlight. */
+function Waiting({ clock: time, spell, vt }: { clock: string; spell: { from: number; to: number } | null; vt: number }) {
+  const filled = spell ? Math.min(5, 1 + Math.floor((5 * (vt - spell.from)) / (spell.to - spell.from))) : 5;
+  return (
+    <div className="between" data-on={!!spell} aria-hidden={!spell}>
+      <div className="between-card">
+        <span className="px t">{time}</span>
+        <span className="stack" style={{ gap: 7 }}>
+          <span className="px w">Waiting for next highlight</span>
+          <span className="dots" aria-hidden="true">{[1, 2, 3, 4, 5].map((n) => <i key={n} data-on={n <= filled} />)}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** The newest commentary line, large at the top of the commentary. */
+function NowLine({ line, ended, replay, m, clubs }: { line: Line | null; ended: boolean; replay: GoalReplay | null; m: MatchView; clubs: [Club, Club] }) {
   if (replay) {
     const g = replay.goal;
     const club = clubs[g.team];
     const scorer = m.byId.get(g.players[0])?.shortName ?? 'Goal';
     const assist = g.shot?.assist ? m.byId.get(g.shot.assist)?.shortName : null;
     return (
-      <div className="caption replay" aria-live="polite">
+      <div className="now-line replay" aria-live="polite">
         <span className="m">{clock(g)}</span>
-        <Crest primary={club.primary_color} secondary={club.secondary_color} look={club.club_look} size={20} />
         <span><b>{scorer}</b> scores for {club.name}{assist ? `, set up by ${assist}` : ''}.</span>
       </div>
     );
   }
-  if (!line) return <div className="caption" />;
+  if (!line) return <div className="now-line" />;
   const goal = line.e.kind === 'goal' && ended;
   return (
-    <div key={line.at} className={`caption ${goal ? 'goal' : line.tag ?? ''}`} aria-live="polite">
+    <div key={line.at} className={`now-line ${goal ? 'goal' : line.tag ?? ''}`} aria-live="polite">
       <span className="m">{clock(line.e)}</span>
       <span>
         {line.label && !goal && <span className="feed-tag">{line.label}</span>}
