@@ -27,10 +27,11 @@ export const UNMARKED_LIVE_ENGINE = 'spatial-0.13';
  * up to 0.17 midfield gave the ball away too soon, a deep side didn't protect its goal and keepers wandered;
  * up to 0.18 players had no good foot or traits, every foul stopped play and bots ignored the score;
  * up to 0.19 a half could end with an attacking free kick waiting to be taken;
+ * up to 0.20 the taker of a free kick or throw-in could carry the ball off;
  * up to 0.21 the engine replaced a person's injured players, and an absent manager's tired ones.
  * No version means the live one.
  */
-export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 | 3 | 4 | 5 | 6; whistle: 1 | 2; injuries: 1 | 2 } {
+export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 | 3 | 4 | 5 | 6; whistle: 1 | 2; restarts: 1 | 2; injuries: 1 | 2 } {
   const version = v ?? ENGINE_VERSION;
   const old = version === 'spatial-0.11' || version === 'spatial-0.12';
   const drawnBall = old || version === 'spatial-0.13';
@@ -40,8 +41,9 @@ export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics:
   const before18 = before17 || version === 'spatial-0.17';
   const before19 = before18 || version === 'spatial-0.18';
   const before20 = before19 || version === 'spatial-0.19';
-  const before22 = before20 || version === 'spatial-0.20' || version === 'spatial-0.21';
-  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : before16 ? 2 : before17 ? 3 : before18 ? 4 : before19 ? 5 : 6, whistle: before20 ? 1 : 2, injuries: before22 ? 1 : 2 };
+  const before21 = before20 || version === 'spatial-0.20';
+  const before22 = before21 || version === 'spatial-0.21';
+  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : before16 ? 2 : before17 ? 3 : before18 ? 4 : before19 ? 5 : 6, whistle: before20 ? 1 : 2, restarts: before21 ? 1 : 2, injuries: before22 ? 1 : 2 };
 }
 
 /**

@@ -757,6 +757,8 @@ export class SpatialMatch {
   private turning: { dir: number; until: number } | null = null;
   private carry: { x: number; y: number; until: number; pace?: number } | null = null;
   private gkHold = false;
+  /** He is taking a free kick, throw-in or goal kick: he plays the ball away, he can't carry it or stand on it (0.21). */
+  private placed: RestartKind | null = null;
   private lastPass: { from: Body; to: Body; kind: FlightKind; t: number; fromX: number; fromY: number; toX: number } | null = null;
   private carried = 0; // metres carried by the current owner
   private beatMan = false;
@@ -1845,7 +1847,8 @@ export class SpatialMatch {
     const sit = this.b3 ? Math.max(0, 1 - ment.risk) * clamp((SPATIAL.brain.ball.sitTo - cx) / 20, 0, 1) : 0;
 
     // 1. Shoot
-    const xgNow = cx > 66 && !this.isGk(c) ? this.shotXg(c, false) : 0;
+    // Nobody can score straight from a throw-in.
+    const xgNow = cx > 66 && !this.isGk(c) && this.placed !== 'throw' ? this.shotXg(c, false) : 0;
     if (xgNow >= 0.03) {
       const xg = xgNow;
       const tendency = 0.8 + this.e(c, 'finishing') / 40;
@@ -1919,7 +1922,7 @@ export class SpatialMatch {
     }
 
     // 3. Carry
-    if (!this.isGk(c) || press > 12) {
+    if (!this.placed && (!this.isGk(c) || press > 12)) {
       const goalAng = Math.atan2(H / 2 - cy, W - cx);
       const runLen = this.br && cx > 25 && theirX.filter((ox) => ox > cx - 1).length <= SPATIAL.brain.breakAt ? Math.min(18, this.roomAhead(t, cx, cy) * 0.7) : 0;
       // He can also take it sideways or back, away from trouble.
@@ -1969,7 +1972,7 @@ export class SpatialMatch {
     }
 
     // Or keep it where he is for a moment, his body between the ball and whoever is near, while the others move.
-    if (this.br && !this.isGk(c)) {
+    if (this.br && !this.placed && !this.isGk(c)) {
       const pLose = clamp(0.04 + SPATIAL.brain.hold.lose * Math.exp(-press / 3), 0.04, 0.4);
       const U = (1 - pLose) * val(cx, cy, false, cx > 60 ? this.openAt(t, c.x, c.y) : 1) - pLose * lossHere;
       opts.push({ U, go: () => { this.carry = null; this.decideAt = this.t + SPATIAL.brain.hold.time; }, k: 'hold', keep: 1 - pLose });
@@ -1988,6 +1991,8 @@ export class SpatialMatch {
     }
 
     if (!opts.length) {
+      // Nobody to give a dead ball to: it goes long.
+      if (this.placed) return this.clearance(c, c.x, c.y);
       this.decideAt = this.t + 0.5;
       return;
     }
@@ -1998,7 +2003,8 @@ export class SpatialMatch {
       if (keep) for (const o of opts) o.U += keep * (o.keep ?? 0);
     }
     // Playing it behind him means turning first, with whoever is near closing in on him.
-    if (this.br) for (const o of opts) {
+    // (Not at a dead ball: he has walked round it before he takes it.)
+    if (this.br && !this.placed) for (const o of opts) {
       const turn = o.dir === undefined ? 0 : this.turnTime(c, o.dir);
       if (!turn) continue;
       const T = SPATIAL.brain.turn;
@@ -2933,7 +2939,9 @@ export class SpatialMatch {
     this.gkHold = r.kind === 'goalkick';
     this.decideAt = this.t + 0.1;
     tk.face = null;
+    this.placed = this.opts.restarts === 1 ? null : r.kind;
     this.decide(tk);
+    this.placed = null;
     this.gkHold = false;
   }
 
