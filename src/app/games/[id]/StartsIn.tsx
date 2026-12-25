@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useServerOffset } from './useServerOffset';
 
-/** Time left until a match kicks off without whoever isn't ready (live_matches.starts_at), on the server's clock. */
+/** Time left on the server's clock, e.g. until a match goes ahead without whoever isn't ready (live_matches.starts_at). */
 export function StartsIn({ at }: { at: string }) {
   const offset = useServerOffset();
   const [now, setNow] = useState(() => Date.now());
@@ -12,7 +12,8 @@ export function StartsIn({ at }: { at: string }) {
 }
 
 /** What the clock means for the person looking at it. */
-export function StartsWithout({ at, me, meReady, lineupSet, them }: { at: string; me: boolean; meReady: boolean; lineupSet: boolean; them?: string }) {
+export function StartsWithout({ at, me, meReady, themReady, lineupSet, them }: { at: string; me: boolean; meReady: boolean; themReady: boolean; lineupSet: boolean; them?: string }) {
+  if (!meReady && !themReady) return <span>Others are waiting. If neither {me ? 'of you' : 'manager'} is ready in <StartsIn at={at} />, the match is simulated.</span>;
   return (
     <span>
       Others are waiting, so this match starts in <StartsIn at={at} />{me && !meReady ? '. ' : ' '}

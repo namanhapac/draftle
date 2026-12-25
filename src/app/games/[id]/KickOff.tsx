@@ -4,10 +4,9 @@ import Link from 'next/link';
 import { Crest, Icon, Sprite, lineOf } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { FORMATIONS, xiRating } from '@/lib/engine/formations';
-import { MatchList } from './Hub';
+import { FixtureRow, MatchList } from './Hub';
 import { StartsIn, StartsWithout } from './StartsIn';
 import { useRematch } from './useRematch';
-import { READY_LIMIT } from '@/lib/live-shared';
 import { DemoMode } from './demo';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
 
@@ -49,10 +48,10 @@ function useNow(until: number) {
   return now;
 }
 
-export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, onLineup, onTheirSquad, onKickOff, onStartClock }: {
+export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, onLineup, onTheirSquad, onKickOff }: {
   game: Game; clubs: Club[]; fixtures: Fixture[]; lives: LiveLite[]; picks: Pick[]; byId: Map<string, Footballer>;
   managers: Map<string, Manager>; myClub?: Club; userId: string; squadSize: number;
-  onLineup: () => void; onTheirSquad: (clubId: string) => void; onKickOff: (fixtureId: string) => Promise<void>; onStartClock: () => Promise<void>;
+  onLineup: () => void; onTheirSquad: (clubId: string) => void; onKickOff: (fixtureId: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const again = useRematch(game, clubs, userId, useContext(DemoMode));
@@ -77,7 +76,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   const mine = mineF(f);
   const flip = mine && a.id === myClub?.id; // you are always on the left
   const [L, R] = flip ? [a, h] : [h, a];
-  const done = f.status === 'played';
+    const done = f.status === 'played';
   const live = isLive(lv);
   const up = !done && f.matchday === nextDay;
   const readyOf = (c: Club) => c.is_bot || (!!lv && (c.id === f.home_club_id ? lv.home_ready : lv.away_ready));
@@ -85,18 +84,23 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   // your match comes after this matchday: list what it waits for. Otherwise, the other matches being played.
   const waiting = mine && !done && !up;
   const others = waiting ? open.filter((x) => x.matchday === nextDay) : open.filter((x) => x.id !== f.id && isLive(liveBy.get(x.id)));
-  // Nothing left for you to play this matchday: the matches nobody has started yet can be put on a clock.
+  // Nothing left for you to play this matchday: the matches that haven't started are on the clock (GameRoom).
   const free = !!myClub && !done && game.status === 'in_season' && !open.some((x) => x.matchday === nextDay && mineF(x));
   const idle = free ? open.filter((x) => x.matchday === nextDay && x.status === 'scheduled' && !(clubById.get(x.home_club_id)?.is_bot && clubById.get(x.away_club_id)?.is_bot)) : [];
   const clocks = idle.map((x) => liveBy.get(x.id)?.starts_at).filter((t): t is string => !!t).sort();
   const startsAt = mine && up && lv?.phase === 'pregame' ? lv.starts_at : null;
+  const cancelsAt = mine && up && game.status === 'in_season' ? game.cancel_at : null;
+  // my last match, when it was simulated because neither of us was ready
+  const last = [...played].reverse().find(mineF);
+  const lastLive = last && liveBy.get(last.id);
+  const simulated = last && !done && !live && lastLive?.phase === 'done' && !lastLive.home_ready && !lastLive.away_ready ? last : undefined;
   const meReady = mine && !!myClub && readyOf(myClub);
   const them = mine ? (L.id === myClub?.id ? R : L) : undefined;
   const counting = countingTo > now ? Math.ceil((countingTo - now) / 1000) - 1 : null;
   const score = (c: Club) => (c.id === f.home_club_id ? f.home_score : f.away_score);
 
   const lamp = (c: Club) => {
-    if (done) return null;
+    if (done || game.status === 'cancelled') return null;
     if (live) return { text: 'Live', on: true };
     if (!up) return { text: 'Not yet', on: false };
     if (readyOf(c)) return { text: 'Ready', on: true };
@@ -122,21 +126,8 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
     try { await onKickOff(f!.id); } finally { setBusy(false); }
   }
 
-  async function startClock() {
-    setBusy(true);
-    try { await onStartClock(); } finally { setBusy(false); }
-  }
-
-  const clock = idle.length > 0 && (
-    <>
-      {clocks.length > 0 && <p role="status" style={{ margin: 0 }}>{idle.length === 1 ? 'It starts' : 'The next one starts'} in <StartsIn at={clocks[0]} />, even if a manager is away.</p>}
-      {clocks.length < idle.length && (
-        <>
-          <p style={{ margin: 0 }}>Tired of waiting? Give them {READY_LIMIT / 60} minutes, then {idle.length - clocks.length === 1 ? 'it starts' : 'they start'} without whoever is away.</p>
-          <button className="btn dark ko-cta" onClick={startClock} disabled={busy}><Icon name="clock" size={16} /> Start the clock</button>
-        </>
-      )}
-    </>
+  const clock = clocks.length > 0 && (
+    <p role="status" style={{ margin: 0 }}>{idle.length === 1 ? 'It goes' : 'The next one goes'} ahead in <StartsIn at={clocks[0]} />, ready or not.</p>
   );
 
   return (
@@ -149,6 +140,12 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
             <div className="lbl" style={{ color: 'var(--gold)' }}>Champions</div>
             <div className="px" style={{ fontSize: 32, lineHeight: 1 }}>{champion.name}</div>
           </div>
+        </section>
+      )}
+      {simulated && (
+        <section className="panel" style={{ overflow: 'hidden' }} aria-label="Your last match">
+          <div className="panel-head"><span className="lbl">Simulated: nobody was ready</span></div>
+          <FixtureRow game={game} f={simulated} clubs={clubById} myClub={myClub} />
         </section>
       )}
       {others.length > 0 && <MatchList title={waiting ? `Still to finish · ${stageLabel(others[0])}` : 'Live now'} game={game} clubs={clubs} list={others} myClub={myClub} lives={lives} />}
@@ -195,7 +192,14 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
         </div>
 
         <section className="ko-card" aria-label="Your lineup">
-          {mine && !done ? (
+          {game.status === 'cancelled' ? (
+            <>
+              <span className="px" style={{ fontSize: 22 }}>Game cancelled</span>
+              <p role="status" style={{ margin: 0 }}>Neither of you pressed Ready in time.</p>
+              <Link className="btn primary ko-cta" href="/games/new"><Icon name="ball" size={16} /> New game</Link>
+              <Link className="btn small" href="/games"><Icon name="home" size={12} /> My games</Link>
+            </>
+          ) : mine && !done ? (
             <>
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <span className="lbl">Your lineup</span>
@@ -219,7 +223,8 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
               ) : (
                 <button className="btn primary ko-cta" onClick={ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
               )}
-              {startsAt && !live && counting == null && <p role="status" style={{ margin: 0 }}><StartsWithout at={startsAt} me meReady={meReady} lineupSet={lineupSet} them={them?.name} /></p>}
+              {startsAt && !live && counting == null && <p role="status" style={{ margin: 0 }}><StartsWithout at={startsAt} me meReady={meReady} themReady={!!them && readyOf(them)} lineupSet={lineupSet} them={them?.name} /></p>}
+              {cancelsAt && counting == null && <p role="status" style={{ margin: 0 }}>If neither of you is ready in <StartsIn at={cancelsAt} />, this game is cancelled.</p>}
               {!live && counting == null && (
                 <div className="ko-more">
                   {them && <button className="btn small" onClick={() => onTheirSquad(them.id)}><Icon name="shirt" size={12} /> See their squad</button>}

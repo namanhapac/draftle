@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
-import { startKickOffClock } from '@/lib/engine-server/live-steps';
+import { startMatchdayClock } from '@/lib/engine-server/live-steps';
 
-// A manager who has nothing left to play this matchday puts the clock on the matches they wait
-// for: those kick off READY_LIMIT later, whether or not their managers are there. Nobody's match
-// is started by the calendar alone, so a league played over several days keeps its own pace.
+// A manager with nothing left to play this matchday has the game open, so the matches they wait
+// for go on the clock: READY_LIMIT later those start, or are simulated if neither manager is ready.
+// Their screen asks for this by itself. (Pressing Ready does the same for the whole matchday.)
 export async function POST(_req: Request, ctx: RouteContext<'/api/games/[id]/start-clock'>) {
   const { id } = await ctx.params;
   const err = (error: string, status: number) => NextResponse.json({ error }, { status });
@@ -24,10 +24,8 @@ export async function POST(_req: Request, ctx: RouteContext<'/api/games/[id]/sta
   if (game?.status !== 'in_season' || !open?.length) return err('There is nothing left to play', 409);
   const day = open.filter((f) => f.matchday === open[0].matchday);
   if (day.some((f) => f.home_club_id === mine.id || f.away_club_id === mine.id)) return err('Play your own match first', 409);
-  const human = (clubId: string) => clubs!.some((c) => c.id === clubId && !c.is_bot && !!c.owner_id);
   try {
-    // bot v bot matches play themselves
-    await startKickOffClock(admin, id, day.filter((f) => f.status === 'scheduled' && (human(f.home_club_id) || human(f.away_club_id))));
+    await startMatchdayClock(admin, id, open[0].matchday);
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error('starting the kick-off clock failed', id, e);

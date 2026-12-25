@@ -193,7 +193,7 @@ export function Pregame({ clubs, live }: { clubs: [Club, Club]; live: LiveRow | 
         ))}
         <span className="px" style={{ fontSize: 40, color: 'var(--red)', order: 1 }}>VS</span>
       </div>
-      {startsAt ? <p role="status"><StartsWithout at={startsAt} me={false} meReady={false} lineupSet /></p>
+      {startsAt ? <p role="status"><StartsWithout at={startsAt} me={false} meReady={ready(0)} themReady={ready(1)} lineupSet /></p>
         : <p className="muted">The match starts when both managers kick off. Stay here to watch it live.</p>}
     </div>
   );

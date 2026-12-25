@@ -4,7 +4,7 @@ import type { DailyRow } from '@/lib/first/daily';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { snake, tableFor, type Club as RoomClub, type Fixture as RoomFixture } from './[id]/types';
 
-export interface HGame { id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished'; lobby_code: string; max_players: number; squad_size: number; pick_no: number; pick_deadline: string | null; created_at: string; started_at: string | null; rematch_id?: string | null }
+export interface HGame { id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished' | 'cancelled'; lobby_code: string; max_players: number; squad_size: number; pick_no: number; pick_deadline: string | null; created_at: string; started_at: string | null; rematch_id?: string | null }
 export interface HClub { id: string; game_id: string; name: string; short_code: string; owner_id: string | null; is_bot: boolean; manager_name: string | null; manager_look: unknown; draft_position: number | null; primary_color: string; secondary_color: string; club_look?: unknown; formation: string; mentality: string; tactics: Record<string, string> | null; created_at: string }
 export interface HFixture { id: string; game_id: string; matchday: number; home_club_id: string; away_club_id: string; status: string; home_score: number | null; away_score: number | null; stage: 'league' | 'group' | 'semi' | 'final'; group_label: string | null; home_pens: number | null; away_pens: number | null; winner_club_id: string | null; played_at: string | null }
 /** A played match: team stats, and the shape and plan each side kicked off with (from the stored team sheets). */
@@ -146,10 +146,11 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
     } else {
       const f = lastPlayed ?? nextFx;
       const head = f ? { home: name(f.home_club_id), away: name(f.away_club_id), score: f.status === 'played' ? `${f.home_score}-${f.away_score}` : undefined } : { home: me.name };
-      const when = g.status === 'finished'
+      const over = g.status === 'finished' || g.status === 'cancelled';
+      const when = g.status === 'cancelled' ? 'Cancelled, nobody was ready' : g.status === 'finished'
         ? day(lastPlayed?.played_at ?? null)
         : nextFx ? `Next: ${nextFx.stage === 'final' ? 'Final' : nextFx.stage === 'semi' ? 'Semi' : `matchday ${nextFx.matchday} of ${totalDays}`}` : 'Waiting on other games';
-      rows.push({ ...base, kind: g.status === 'finished' ? 'done' : 'live', ...head, when, pos, sort: (g.status === 'finished' ? 1e13 : 3e13) + Date.parse(lastPlayed?.played_at ?? g.started_at ?? g.created_at) });
+      rows.push({ ...base, kind: over ? 'done' : 'live', ...head, when, pos, sort: (over ? 1e13 : 3e13) + Date.parse(lastPlayed?.played_at ?? g.started_at ?? g.created_at) });
       // another manager is waiting in the lobby of the next one
       if (again.includes(g.id) && Date.now() - Date.parse(lastPlayed?.played_at ?? g.created_at) < 2 * 86400_000) {
         const them = inGame.find((c) => c.id !== me.id);

@@ -2,7 +2,7 @@ import { after, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { playBotFixtures, type FixtureRef } from '@/lib/engine-server/play-fixture';
-import { addBotTalks, finishLive, kickOffMatch, startKickOffClock, startSecondHalf, storeMatch, teamTalksOn } from '@/lib/engine-server/live-steps';
+import { addBotTalks, finishLive, kickOffMatch, startMatchdayClock, startSecondHalf, storeMatch, teamTalksOn } from '@/lib/engine-server/live-steps';
 import { UNMARKED_LIVE_ENGINE } from '@/lib/engine-server/run';
 import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
 import { prepareReplay, sideState, simulateReplay } from '@/lib/engine-server/replay';
@@ -78,13 +78,12 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (fixture.status === 'played') return err('This match has been played');
         if (live && live.phase !== 'pregame') return NextResponse.json({ ok: true });
         if (body.action === 'unready') {
-          if (live) {
-            await update({ [`${side}_ready`]: false }, { phase: 'pregame' });
-            // nobody is ready any more: the wait for the other manager ends too
-            await update({ starts_at: null }, { phase: 'pregame', home_ready: false, away_ready: false });
-          }
+          // a clock that is on stays on: others in the game still wait for this match
+          if (live) await update({ [`${side}_ready`]: false }, { phase: 'pregame' });
           return NextResponse.json({ ok: true });
         }
+        const { data: game } = await admin.from('games').select('status').eq('id', fixture.game_id).single();
+        if (game?.status === 'cancelled') return err('This game was cancelled');
         const mine = side === 'home' ? home : away;
         if ((mine.starting_xi ?? []).length !== 11) return err('Set your lineup first');
         // earlier matchdays first (bot-only ones play themselves)
@@ -98,15 +97,15 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
           if (error) await update({ [`${side}_ready`]: true });
         } else await update({ [`${side}_ready`]: true });
 
+        // someone wants to play: every match of the matchday that isn't ready yet is now on the clock
+        await startMatchdayClock(admin, fixture.game_id, fixture.matchday);
+
         const { data: fresh } = await admin.from('live_matches').select('home_ready, away_ready, phase').eq('fixture_id', id).single();
         const homeOk = fresh!.home_ready || !human(home);
         const awayOk = fresh!.away_ready || !human(away);
-        if (!homeOk || !awayOk) {
-          await startKickOffClock(admin, fixture.game_id, [fixture as FixtureRef]);
-          return NextResponse.json({ ok: true, waiting: true });
-        }
+        if (!homeOk || !awayOk) return NextResponse.json({ ok: true, waiting: true });
 
-        if (!(await kickOffMatch(admin, fixture as FixtureRef, true))) return NextResponse.json({ ok: true });
+        if (!(await kickOffMatch(admin, fixture as FixtureRef))) return NextResponse.json({ ok: true });
         return NextResponse.json({ ok: true, started: true });
       }
 

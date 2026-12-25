@@ -279,6 +279,11 @@ export function buildRoom(o: Opts, pool: Footballer[], me: Me): DemoRoom {
     }
     if (o.state === 'clock') lives.push({ fixture_id: mine.id, phase: 'pregame', home_ready: home, away_ready: !home, phase_at: iso(now), paused: false, speed: 'normal', anchor_at: null, starts_at: iso(now + 270_000) });
     if (o.state === 'absent') play(mine, r);
+    if (o.state === 'warned') {
+      if (quick) game.cancel_at = iso(now + 170_000);
+      else lives.push({ fixture_id: mine.id, phase: 'pregame', home_ready: false, away_ready: false, phase_at: iso(now), paused: false, speed: 'normal', anchor_at: null, starts_at: iso(now + 290_000) });
+    }
+    if (o.state === 'cancelled' && quick) game.status = 'cancelled';
     if (o.state === 'fulltime') {
       fixtures.filter((f) => f.matchday === mine.matchday).forEach((f) => play(f, r));
       if (quick) game.status = 'finished';

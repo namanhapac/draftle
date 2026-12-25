@@ -19,6 +19,7 @@ import { DraftRail, LobbyRail, MatchRail, TableRail } from './Rail';
 import { ClubSheet, InviteSheet, LeaveDialog, Sheet } from './Sheets';
 import { DemoMode } from './demo';
 import { takenTo } from './taken';
+import { ReadyWarning, type Missed } from './ReadyWarning';
 import { StartsIn } from './StartsIn';
 import { useMoveOn } from './useMoveOn';
 import { useStayOnBack, waitingToPlay } from './staying';
@@ -275,6 +276,23 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
 
   useMoveOn(gameId, clubs, fixtures, lives, isDemo);
 
+  // I have nothing left to play this matchday and others haven't started: that puts them on the clock.
+  const heldUp = useMemo(() => {
+    const me = clubs.find((c) => c.owner_id === userId);
+    if (game?.status !== 'in_season' || !me) return null;
+    const open = fixtures.filter((f) => f.status !== 'played');
+    const next = Math.min(...open.map((f) => f.matchday));
+    const day = open.filter((f) => f.matchday === next);
+    if (day.some((f) => f.home_club_id === me.id || f.away_club_id === me.id)) return null;
+    const bot = (id: string) => !!clubs.find((c) => c.id === id)?.is_bot;
+    const ids = day.filter((f) => f.status === 'scheduled' && !(bot(f.home_club_id) && bot(f.away_club_id)) && !lives.find((l) => l.fixture_id === f.id)?.starts_at).map((f) => f.id);
+    return ids.length ? ids.sort().join() : null;
+  }, [game?.status, clubs, fixtures, lives, userId]);
+  useEffect(() => {
+    if (!heldUp || isDemo) return;
+    fetch(`/api/games/${gameId}/start-clock`, { method: 'POST' }).then(() => load(), () => {});
+  }, [heldUp, gameId, load, isDemo]);
+
   // When my match kicks off (both managers confirmed), take me to it.
   const myClubId = myClub?.id;
   useEffect(() => {
@@ -305,14 +323,6 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
   async function standDown(fixtureId: string) {
     if (demo) return;
     await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'unready' }) }).catch(() => {});
-  }
-
-  async function startClock() {
-    setErr(null);
-    if (demo) return;
-    const res = await fetch(`/api/games/${gameId}/start-clock`, { method: 'POST' });
-    if (!res.ok) return setErr((await res.json().catch(() => ({}))).error ?? 'Could not start the clock');
-    await load();
   }
 
   useEffect(() => {
@@ -362,9 +372,14 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     const lv = lives.find((l) => l.fixture_id === myNext.id);
     const home = myNext.home_club_id === myClub!.id;
     const me = !!lv && (home ? lv.home_ready : lv.away_ready);
+    const them = clubs.find((c) => c.id === (home ? myNext.away_club_id : myNext.home_club_id));
+    const themReady = !!lv && !them?.is_bot && (home ? lv.away_ready : lv.home_ready);
+    const startsAt = !me && lv?.phase === 'pregame' ? lv.starts_at : null;
+    const deadline = startsAt ?? (!me && !themReady && !them?.is_bot && !isLive(lv) ? game.cancel_at : null) ?? null;
     return {
       // on the clock: it starts without me unless I'm ready (the Kick-off tab says so itself)
-      startsAt: !me && lv?.phase === 'pregame' ? lv.starts_at : null,
+      startsAt, deadline, them: them?.name ?? 'your opponent',
+      missed: (startsAt ? (themReady ? 'starts' : 'simulated') : 'cancelled') as Missed,
       state: (me || isLive(lv) ? 'waiting' : 'can') as 'can' | 'waiting',
       go: async () => { await kickOff(myNext.id); setTab('hub'); setSheet(null); },
       hold: () => standDown(myNext.id),
@@ -387,12 +402,12 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
         {game.status === 'lobby' && <LobbyRail game={game} clubs={clubs} managers={managers} userId={userId} call={call} onInvite={() => setSheet('invite')} />}
         {game.status === 'drafting' && <DraftRail game={game} clubs={clubs} picks={picks} byId={byId} managers={managers} userId={userId} />}
         {!setup && (quick
-          ? <MatchRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />
+          ? <MatchRail cancelled={game.status === 'cancelled'} clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />
           : <TableRail clubs={clubs} fixtures={fixtures} managers={managers} userId={userId} />)}
         <div className="room-main">
           {!setup && current !== 'hub' && readyUp?.startsAt && (
             <div className="my-match" role="status" data-on="true">
-              <span>Others are waiting, so your match starts in <StartsIn at={readyUp.startsAt} />, ready or not.</span>
+              <span>{readyUp.missed === 'simulated' ? 'Others are waiting. Your match is simulated in ' : 'Others are waiting, so your match starts in '}<StartsIn at={readyUp.startsAt} />{readyUp.missed === 'simulated' ? ' if neither of you is ready.' : ', ready or not.'}</span>
               {current !== 'squad' && <button className="btn dark small" onClick={() => setTab('hub')}><Icon name="ball" size={12} /> Go to kick-off</button>}
             </div>
           )}
@@ -401,7 +416,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
           {!setup && current === 'draft' && <DraftBoard game={game} clubs={clubs} picks={picks} pool={pool} />}
           {!setup && current === 'squad' && (
             myClub && squad.length >= 11 && (!viewClub || viewClub === myClub.id)
-              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished'} ready={readyUp} season={mySeason}
+              ? <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} readOnly={game.status === 'finished' || game.status === 'cancelled'} ready={readyUp} season={mySeason}
                   header={<ClubSwitcher clubs={clubs} current={myClub} myClubId={myClub.id} managers={managers} onPick={setViewClub} />} />
               : myClub || viewClub
                 ? (() => {
@@ -418,12 +433,16 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
                 : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
           )}
           {!setup && current === 'hub' && (
-            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} userId={userId} squadSize={squad.length} onLineup={() => setSheet('lineup')} onTheirSquad={(id) => setSheet({ squad: id })} onKickOff={kickOff} onStartClock={startClock} />
+            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} userId={userId} squadSize={squad.length} onLineup={() => setSheet('lineup')} onTheirSquad={(id) => setSheet({ squad: id })} onKickOff={kickOff} />
           )}
           {!setup && current === 'table' && !quick && <TableTab game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} onKickOff={() => setTab('hub')} />}
         </div>
       </div>
 
+      {readyUp?.deadline && (
+        <ReadyWarning at={readyUp.deadline} missed={readyUp.missed} them={readyUp.them} lineupSet={myClub?.starting_xi?.length === 11}
+          editing={sheet === 'lineup' || current === 'squad'} onReady={readyUp.go} onLineup={() => { setViewClub(null); setSheet('lineup'); }} />
+      )}
       {leaving && stage && <LeaveDialog stage={stage} onStay={() => setLeaving(false)} onLeave={leave} />}
       {sheet === 'invite' && <InviteSheet game={game} onClose={() => setSheet(null)} />}
       {sheet === 'lineup' && myClub && squad.length >= 11 && (

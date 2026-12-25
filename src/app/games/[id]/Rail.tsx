@@ -156,14 +156,14 @@ export function TableRail({ clubs, fixtures, managers, userId }: { clubs: Club[]
 }
 
 /** Quick game (1v1): the two managers face to face, with the score once played. */
-export function MatchRail({ clubs, fixtures, managers, userId }: { clubs: Club[]; fixtures: Fixture[]; managers: Map<string, Manager>; userId: string }) {
+export function MatchRail({ clubs, fixtures, managers, userId, cancelled }: { cancelled: boolean; clubs: Club[]; fixtures: Fixture[]; managers: Map<string, Manager>; userId: string }) {
   const f = fixtures[0];
   const order = f ? [f.home_club_id, f.away_club_id].map((id) => clubs.find((c) => c.id === id)).filter(Boolean) as Club[] : clubs;
   const played = f?.status === 'played';
   const score = (i: number) => (played ? (i === 0 ? f!.home_score : f!.away_score) : null);
   return (
     <aside className="rail" aria-label="1v1">
-      <Head title="1v1" right={played ? 'FT' : f?.status === 'playing' ? 'Live' : 'Kick-off'} />
+      <Head title="1v1" right={played ? 'FT' : cancelled ? 'Cancelled' : f?.status === 'playing' ? 'Live' : 'Kick-off'} />
       {order.map((c, i) => (
         <div key={c.id}>
           {i === 1 && <div className="px" style={{ textAlign: 'center', fontSize: 18, color: 'var(--red)', padding: '6px 0' }}>VS</div>}
