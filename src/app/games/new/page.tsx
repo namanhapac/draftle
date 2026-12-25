@@ -192,6 +192,7 @@ function Play() {
   const [opp, setOpp] = useState<'friend' | 'bot'>('friend');
   const [botLevel, setBotLevel] = useState<'easy' | 'normal' | 'hard'>('normal');
   const [talks, setTalks] = useState(true);
+  const [injured, setInjured] = useState(true);
   const [testEngine, setTestEngine] = useState(false);
   const setMode = (m: Mode) => { setModeRaw(m); setBudget(DEFAULTS[m].budget); setSquad(DEFAULTS[m].squad); setTimer(DEFAULTS[m].timer); };
   const vsBot = mode === 'quick' && opp === 'bot';
@@ -240,6 +241,10 @@ function Play() {
     });
     if (rules.error) { setBusy(false); return setErr(rules.error.message); }
     if (!talks) await sb.rpc('set_team_talks', { p_game_id: data.id, p_on: false });
+    if (!injured) {
+      const inj = await sb.rpc('set_injured_players', { p_game_id: data.id, p_on: false });
+      if (inj.error) { setBusy(false); return setErr(inj.error.message); }
+    }
     if (staff && testEngine) {
       const engine = await sb.rpc('set_test_engine', { p_game_id: data.id, p_on: true });
       if (engine.error) { setBusy(false); return setErr(engine.error.message); }
@@ -251,7 +256,7 @@ function Play() {
       const start = await sb.rpc('start_draft', { p_game_id: data.id });
       if (start.error) { setBusy(false); return setErr(start.error.message); }
     }
-    router.push(`/games/${data.id}`);
+    router.replace(`/games/${data.id}`);
   }
 
   async function join(l: OpenLobby) {
@@ -261,7 +266,7 @@ function Play() {
     const { data, error } = await createClient().rpc('join_game', { p_lobby_code: l.lobby_code, ...clubArgs(club) });
     if (error) { setBusy(false); load(); return setErr(error.message); }
     if (userId) await saveClubIdentity(data.id, userId, club);
-    router.push(`/games/${data.id}`);
+    router.replace(`/games/${data.id}`);
   }
 
   async function quickMatch() {
@@ -394,6 +399,9 @@ function Play() {
                     </div>
                     <div className="ng-set"><span className="ng-set-k">Team talks</span>
                       <Seg<string> label="Team talks" value={talks ? 'on' : 'off'} onChange={(v) => setTalks(v === 'on')} options={[['on', 'On'], ['off', 'Off']]} />
+                    </div>
+                    <div className="ng-set"><span className="ng-set-k">Injured players</span>
+                      <Seg<string> label="Injured players" value={injured ? 'on' : 'off'} onChange={(v) => setInjured(v === 'on')} options={[['on', 'Can play'], ['off', "Can't play"]]} />
                     </div>
                     {staff && TEST_ENGINE_OPEN && (
                       <div className="ng-set"><span className="ng-set-k">Engine&nbsp; <span className="tag" style={{ background: 'var(--gold)', color: 'var(--ink)' }}>Staff</span></span>

@@ -68,7 +68,7 @@ function JoinForm() {
     if (error) { setBusy(false); return setErr(error.message); }
     // the look is cosmetic: a failed save still lets you into the game
     if (userId && club) await saveClubIdentity(data.id, userId, club);
-    router.push(`/games/${data.id}`);
+    router.replace(`/games/${data.id}`);
   }
 
 
