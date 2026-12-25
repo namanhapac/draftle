@@ -50,8 +50,8 @@ function Standings({ title, rows, myClub, compact }: { title: string; rows: Tabl
   );
 }
 
-export function FixtureRow({ game, f, clubs, next, myClub, live }: {
-  game: Game; f: Fixture; clubs: Map<string, Club>; next?: number; myClub?: Club; live?: LiveLite;
+export function FixtureRow({ game, f, clubs, next, myClub, live, onKickOff }: {
+  game: Game; f: Fixture; clubs: Map<string, Club>; next?: number; myClub?: Club; live?: LiveLite; onKickOff?: () => void;
 }) {
   const h = clubs.get(f.home_club_id);
   const a = clubs.get(f.away_club_id);
@@ -86,7 +86,9 @@ export function FixtureRow({ game, f, clubs, next, myClub, live }: {
       <span className="fx-act">
         {played && <Link className="btn small" href={href}><Icon name="play" size={12} /> Watch</Link>}
         {onAir && <Link className="btn primary small" href={href}><Icon name="play" size={12} /> Watch live</Link>}
-        {playable && !onAir && <Link className={mine ? 'btn dark small' : 'btn small'} href={href}><Icon name="ball" size={12} /> {mine ? 'Match' : 'Watch'}</Link>}
+        {playable && !onAir && (mine && onKickOff
+          ? <button className="btn dark small" onClick={onKickOff}><Icon name="ball" size={12} /> Kick-off</button>
+          : <Link className="btn small" href={href}><Icon name="ball" size={12} /> Watch</Link>)}
       </span>
     </div>
   );
@@ -104,7 +106,7 @@ export function MatchList({ title, game, clubs, list, myClub, lives }: { title: 
   );
 }
 
-export function FixtureList({ game, clubs, fixtures, myClub, lives }: { game: Game; clubs: Club[]; fixtures: Fixture[]; myClub?: Club; lives: LiveLite[] }) {
+export function FixtureList({ game, clubs, fixtures, myClub, lives, onKickOff }: { game: Game; clubs: Club[]; fixtures: Fixture[]; myClub?: Club; lives: LiveLite[]; onKickOff: () => void }) {
   const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const next = fixtures.find((f) => f.status !== 'played')?.matchday;
@@ -122,7 +124,7 @@ export function FixtureList({ game, clubs, fixtures, myClub, lives }: { game: Ga
               {current && <span className="lbl" style={{ color: 'var(--gold)' }}>Next</span>}
             </div>
             {list.map((f) => (
-              <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={next} myClub={myClub} live={liveBy.get(f.id)} />
+              <FixtureRow key={f.id} game={game} f={f} clubs={clubById} next={next} myClub={myClub} live={liveBy.get(f.id)} onKickOff={onKickOff} />
             ))}
           </div>
         );
@@ -151,7 +153,7 @@ function StatCard({ title, rows, value, fmt = (v) => String(v) }: { title: strin
   );
 }
 
-export function TableTab({ game, clubs, fixtures, matches, lives, myClub }: { game: Game; clubs: Club[]; fixtures: Fixture[]; matches: MatchLines[]; lives: LiveLite[]; myClub?: Club }) {
+export function TableTab({ game, clubs, fixtures, matches, lives, myClub, onKickOff }: { onKickOff: () => void; game: Game; clubs: Club[]; fixtures: Fixture[]; matches: MatchLines[]; lives: LiveLite[]; myClub?: Club }) {
   const tables = tablesFor(clubs, fixtures);
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const fixtureById = new Map(fixtures.map((f) => [f.id, f]));
@@ -187,7 +189,7 @@ export function TableTab({ game, clubs, fixtures, matches, lives, myClub }: { ga
     <div className="page">
       <div className="stack" style={{ gap: 24 }}>
         {tables.map((t) => <Standings key={t.title} title={t.title} rows={t.rows} myClub={myClub} />)}
-        <FixtureList game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} />
+        <FixtureList game={game} clubs={clubs} fixtures={fixtures} myClub={myClub} lives={lives} onKickOff={onKickOff} />
         <div className="stat-grid">
           <StatCard title="Top scorers" rows={rows} value={(s) => s.goals} />
           <StatCard title="Assists" rows={rows} value={(s) => s.assists} />

@@ -175,13 +175,9 @@ export function Watchers({ list, clubs, bare }: { list: Watcher[]; clubs: [Club,
 
 // ---------------------------------------------------------------- pre-match
 
-export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnready, err }: {
-  clubs: [Club, Club]; live: LiveRow | null; mySide: 'home' | 'away' | null; myLineupSet: boolean; busy: boolean;
-  onReady: () => void; onUnready: () => void; err: string | null;
-}) {
+/** Before kick-off, for the people watching: the two managers wait on the Kick-off tab. */
+export function Pregame({ clubs, live }: { clubs: [Club, Club]; live: LiveRow | null }) {
   const ready = (i: 0 | 1) => clubs[i].is_bot || !clubs[i].owner_id || !!(i === 0 ? live?.home_ready : live?.away_ready);
-  const meReady = mySide ? ready(mySide === 'home' ? 0 : 1) : false;
-  const other = mySide === 'home' ? 1 : 0;
   const startsAt = live?.phase === 'pregame' ? live.starts_at : null;
   return (
     <div className="stack" style={{ gap: 20, alignItems: 'center', textAlign: 'center' }}>
@@ -197,25 +193,8 @@ export function Pregame({ clubs, live, mySide, myLineupSet, busy, onReady, onUnr
         ))}
         <span className="px" style={{ fontSize: 40, color: 'var(--red)', order: 1 }}>VS</span>
       </div>
-      {mySide ? (
-        <>
-          {!meReady ? (
-            <button className="btn primary large" onClick={onReady} disabled={busy || !myLineupSet}>
-              <Icon name="ball" /> {ready(other) ? 'Confirm kick-off' : 'Kick off'}
-            </button>
-          ) : (
-            <div className="stack" style={{ gap: 10, alignItems: 'center' }}>
-              <span className="px" style={{ fontSize: 20 }}>Waiting for {clubs[other].name} to confirm</span>
-              <button className="btn small" onClick={onUnready} disabled={busy}><Icon name="x" size={12} /> Not ready</button>
-            </div>
-          )}
-          {!myLineupSet && <p className="muted">Set your lineup first (Squad tab), then kick off.</p>}
-          {startsAt && <p role="status" style={{ maxWidth: 460, margin: 0 }}><StartsWithout at={startsAt} me meReady={meReady} lineupSet={myLineupSet} them={clubs[other].name} /></p>}
-          {!startsAt && <p className="muted" style={{ maxWidth: 460, fontSize: 14 }}>Kick-off needs both managers. When you both confirm, the match opens paused at kick-off and either of you presses play to start it.</p>}
-        </>
-      ) : startsAt ? <p role="status"><StartsWithout at={startsAt} me={false} meReady={false} lineupSet /></p>
+      {startsAt ? <p role="status"><StartsWithout at={startsAt} me={false} meReady={false} lineupSet /></p>
         : <p className="muted">The match starts when both managers kick off. Stay here to watch it live.</p>}
-      {err && <p className="err">{err}</p>}
     </div>
   );
 }

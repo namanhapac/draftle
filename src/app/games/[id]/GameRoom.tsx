@@ -16,7 +16,7 @@ import { ClubSwitcher, OtherSquad } from './SquadView';
 import { Lineup } from './Lineup';
 import { Squads } from './Squads';
 import { DraftRail, LobbyRail, MatchRail, TableRail } from './Rail';
-import { ClubSheet, InviteSheet } from './Sheets';
+import { ClubSheet, InviteSheet, Sheet } from './Sheets';
 import { DemoMode } from './demo';
 import { takenTo } from './taken';
 import { StartsIn } from './StartsIn';
@@ -146,7 +146,7 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
   const [squad, setSquad] = useState<SquadPlayer[]>(demo?.squad ?? []);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab | null>(demo?.tab ?? null);
-  const [sheet, setSheet] = useState<'invite' | 'club' | null>(demo?.sheet ?? null);
+  const [sheet, setSheet] = useState<'invite' | 'club' | 'lineup' | { squad: string } | null>(demo?.sheet ?? null);
   const [viewClub, setViewClub] = useState<string | null>(demo?.viewClub ?? null);
   const router = useRouter();
 
@@ -278,13 +278,18 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
     return () => clearTimeout(t);
   }, [lives, fixtures, myClubId, gameId, router, isDemo]);
 
-  async function kickOff(fixtureId: string, stay = false) {
+  async function kickOff(fixtureId: string) {
     setErr(null);
     if (demo) return;
     const res = await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ready' }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) return setErr(body.error ?? 'Could not kick off');
-    if (!stay) { takenTo.add(fixtureId); router.push(`/games/${gameId}/match/${fixtureId}`); }
+  }
+
+  /** Not ready any more: the lineup is being changed. */
+  async function standDown(fixtureId: string) {
+    if (demo) return;
+    await fetch(`/api/fixtures/${fixtureId}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'unready' }) }).catch(() => {});
   }
 
   async function startClock() {
@@ -345,12 +350,14 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
       // on the clock: it starts without me unless I'm ready (the Kick-off tab says so itself)
       startsAt: !me && lv?.phase === 'pregame' ? lv.starts_at : null,
       state: (me || isLive(lv) ? 'waiting' : 'can') as 'can' | 'waiting',
-      go: async () => { await kickOff(myNext.id, true); setTab('hub'); },
-      open: () => router.push(`/games/${gameId}/match/${myNext.id}`),
+      go: async () => { await kickOff(myNext.id); setTab('hub'); setSheet(null); },
+      hold: () => standDown(myNext.id),
+      back: () => setTab('hub'),
     };
   })() : undefined;
   const mySeason = myClub && seasonState(playedMatches(myClub.id, fixtures.filter((f) => f.status === 'played' && (f.home_club_id === myClub.id || f.away_club_id === myClub.id)).sort((a, b) => a.matchday - b.matchday), matches));
   const byId = new Map(pool.map((f) => [f.id, f]));
+  const theirs = sheet && typeof sheet === 'object' ? clubs.find((c) => c.id === sheet.squad) : undefined;
   const lastDay = fixtures.length ? Math.max(...fixtures.map((f) => f.matchday)) : 0;
   const season = game.status === 'in_season' && open.length ? `MD ${Math.min(...open.map((f) => f.matchday))}/${lastDay}` : undefined;
 
@@ -395,13 +402,23 @@ export function GameRoom({ gameId, userId, demo }: { gameId: string; userId: str
                 : <Squads game={game} clubs={clubs} picks={picks} pool={pool} managers={managers} userId={userId} />
           )}
           {!setup && current === 'hub' && (
-            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} userId={userId} squadSize={squad.length} onTab={setTab} onKickOff={(id) => kickOff(id, true)} onStartClock={startClock} />
+            <KickOff game={game} clubs={clubs} fixtures={fixtures} lives={lives} picks={picks} byId={byId} managers={managers} myClub={myClub} userId={userId} squadSize={squad.length} onLineup={() => setSheet('lineup')} onTheirSquad={(id) => setSheet({ squad: id })} onKickOff={kickOff} onStartClock={startClock} />
           )}
-          {!setup && current === 'table' && !quick && <TableTab game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} />}
+          {!setup && current === 'table' && !quick && <TableTab game={game} clubs={clubs} fixtures={fixtures} matches={matches} lives={lives} myClub={myClub} onKickOff={() => setTab('hub')} />}
         </div>
       </div>
 
       {sheet === 'invite' && <InviteSheet game={game} onClose={() => setSheet(null)} />}
+      {sheet === 'lineup' && myClub && squad.length >= 11 && (
+        <Sheet title="Your lineup" onClose={() => setSheet(null)} width={1280} firm>
+          <Lineup key={`${myClub.id}:${squad.length}`} club={myClub} squad={squad} onSaved={load} ready={readyUp} season={mySeason} onClose={() => setSheet(null)} />
+        </Sheet>
+      )}
+      {theirs && (
+        <Sheet title={theirs.name} onClose={() => setSheet(null)} width={1120}>
+          <OtherSquad club={theirs} picks={picks} byId={byId} manager={managers.get(theirs.id)} />
+        </Sheet>
+      )}
       {sheet === 'club' && myClub && <ClubSheet club={myClub} onClose={() => setSheet(null)} onSaved={load} />}
     </DemoMode.Provider>
   );

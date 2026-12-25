@@ -1,5 +1,5 @@
 'use client';
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Crest, Icon } from '@/components/ui';
 import { LineupEditor, normalizeLineup, type LineupValue } from './LineupEditor';
@@ -10,10 +10,11 @@ import { DemoMode } from './demo';
 // The Set lineup page: the lineup editor plus saving to your club row. The
 // match runner reads formation, XI, roles and instructions at kickoff.
 
-/** Ready-up for the next match from the lineup page: 'can' shows Save and ready, 'waiting' means you are ready already. */
-export interface ReadyUp { state: 'can' | 'waiting'; go: () => Promise<void>; open: () => void }
+/** Ready-up for the next match from the lineup page: 'can' shows Save and ready, 'waiting' means you are ready already.
+ *  `hold` takes you off ready while you make changes, so the match can't start with the old lineup. */
+export interface ReadyUp { state: 'can' | 'waiting'; go: () => Promise<void>; hold: () => Promise<void>; back: () => void }
 
-export function Lineup({ club, squad, onSaved, readOnly, header, ready, season }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode; ready?: ReadyUp; season?: SeasonState }) {
+export function Lineup({ club, squad, onSaved, readOnly, header, ready, season, onClose }: { club: Club; squad: SquadPlayer[]; onSaved: () => void; readOnly?: boolean; header?: React.ReactNode; ready?: ReadyUp; season?: SeasonState; /** Set when shown in a panel over the kick-off screen: the buttons sit in its foot, and this closes it. */ onClose?: () => void }) {
   const supabase = useMemo(() => createClient(), []);
   const demo = useContext(DemoMode);
   const [value, setValue] = useState<LineupValue>(() =>
@@ -48,9 +49,60 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready, season }
   async function saveAndReady() {
     setReadying(true);
     try {
+      await held.current;
       if (dirty && !(await save())) return;
       await ready?.go();
     } finally { setReadying(false); }
+  }
+
+  // Off ready from the first change on; back on with Save and ready, or by closing the panel.
+  const held = useRef<Promise<void> | null>(null);
+  function change(v: LineupValue) {
+    if (!held.current && ready?.state === 'waiting') held.current = ready.hold();
+    setValue(v); setDirty(true); setMsg(null);
+  }
+  async function cancel() {
+    if (!held.current || !ready) return onClose?.();
+    setReadying(true);
+    try { await held.current; await ready.go(); } finally { setReadying(false); }
+    onClose?.();
+  }
+
+  const editor = (
+    <LineupEditor
+      squad={squad}
+      value={value}
+      onChange={change}
+      readOnly={readOnly}
+      kitColor={club.primary_color}
+      condition={season?.condition}
+      familiarity={season?.familiarity}
+    />
+  );
+
+  if (onClose) {
+    const busy = saving || readying;
+    return (
+      <div className="stack" style={{ gap: 24 }}>
+        {editor}
+        <div className="row sheet-foot">
+          {msg && <span className="err" role="alert">{msg}</span>}
+          {!dirty && ready?.state !== 'can' ? (
+            <button className="btn primary large" onClick={onClose}><Icon name="back" /> Back to kick-off</button>
+          ) : (
+            <>
+              <button className="btn ghost" onClick={cancel} disabled={busy}><Icon name="x" size={12} /> Cancel</button>
+              {dirty && <button className={ready ? 'btn large' : 'btn primary large'} disabled={busy} onClick={async () => { if (await save()) onClose(); }}><Icon name="check" /> Save lineup</button>}
+              {ready && (
+                <button className="btn primary large" disabled={busy || value.xi.length !== 11} onClick={async () => { await saveAndReady(); }}>
+                  <Icon name="ball" /> {readying ? 'Getting ready…' : dirty ? 'Save lineup and ready' : 'Ready up'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -70,8 +122,8 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready, season }
                 <button className={dirty ? 'btn large' : 'btn large'} disabled={!dirty || saving || readying} onClick={save}>
                   <Icon name="check" /> {dirty ? 'Save lineup' : 'Lineup saved'}
                 </button>
-                {ready.state === 'waiting' ? (
-                  <button className="btn dark large" onClick={ready.open}><Icon name="clock" /> Ready · waiting</button>
+                {ready.state === 'waiting' && !dirty ? (
+                  <button className="btn dark large" onClick={ready.back}><Icon name="back" /> Back to kick-off</button>
                 ) : (
                   <button className="btn primary large" disabled={saving || readying || value.xi.length !== 11} onClick={saveAndReady}>
                     <Icon name="ball" /> {readying ? 'Getting ready…' : dirty ? 'Save lineup and ready' : 'Ready up'}
@@ -86,15 +138,7 @@ export function Lineup({ club, squad, onSaved, readOnly, header, ready, season }
           </div>
         )}
       </div>
-      <LineupEditor
-        squad={squad}
-        value={value}
-        onChange={(v) => { setValue(v); setDirty(true); setMsg(null); }}
-        readOnly={readOnly}
-        kitColor={club.primary_color}
-        condition={season?.condition}
-        familiarity={season?.familiarity}
-      />
+      {editor}
     </div>
   );
 }
