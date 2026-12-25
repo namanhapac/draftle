@@ -117,7 +117,7 @@ export interface TeamSheet {
   setPieceTaker?: string; // player id
   penaltyTaker?: string; // player id
   philosophy?: Philosophy; // the manager's attitude; absent = neutral
-  /** A person manages this club: the engine never swaps tired players for them (injuries and red cards aside). */
+  /** A person manages this club: the engine never makes a substitution for them. */
   managed?: boolean;
   /** Energy at kick-off for players who haven't recovered from earlier matches (see season.ts); absent = fresh. */
   condition?: Record<string, number>;
@@ -145,6 +145,8 @@ export interface MatchOptions {
   brain?: 1 | 2 | 3 | 4 | 5 | 6;
   /** Ending a half (spatial-0.20): 1 = on the minute unless a penalty, corner or shot is on, for older matches; 2 = an attacking free kick is taken first too, and the attack from any set piece is played out (default). */
   whistle?: 1 | 2;
+  /** A hurt player in a person's club (spatial-0.22): 1 = swapped by the engine, for older matches; 2 = his place stays empty until the manager fills it, and nobody comes off for them on any other ground (default). */
+  injuries?: 1 | 2;
 }
 
 export type EventKind =
@@ -181,6 +183,8 @@ export interface MatchEvent {
   pos?: { x: number; y: number };
   shot?: { xg: number; outcome: ShotOutcome; chance: ChanceType; assist?: string; onTarget: boolean };
   injuryGames?: number;
+  /** An injury the manager can bring someone on for: the match is held while they choose. */
+  choice?: boolean;
   /** A foul the referee let go because the attack was still on: no free kick. */
   advantage?: boolean;
   subOut?: string;

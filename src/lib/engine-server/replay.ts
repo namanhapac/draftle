@@ -118,11 +118,12 @@ export function sideState(ht: SpatialMatch, team: 0 | 1, seed: number, withTalks
   return {
     formation: ht.formationOf(team),
     xi,
-    duties: xi.map((id) => ht.states.get(id)?.duty ?? ''),
+    duties: xi.map((id) => (ht.hurtOf(team).find((h) => h.id === id) ?? ht.states.get(id))?.duty ?? ''),
     mentality: ht.mentalityOf(team),
     tactics: { pressing: tac.pressing, tempo: tac.tempo, width: tac.width, line: tac.line },
     takers: ht.takersOf(team),
     available: availableSubs(ht, team),
+    hurt: ht.hurtOf(team).map((h) => h.id),
     subsUsed: Math.min(SPATIAL.maxSubs, ht.events.filter((e) => e.kind === 'sub' && e.team === team).length),
     talks,
   };

@@ -19,12 +19,12 @@ export {
 import { timedFromHalftime, type HalftimeChange, type HalftimeChanges, type TimedChange } from '../live-shared.ts';
 const MENTALITIES: Mentality[] = ['defensive', 'balanced', 'attacking'];
 
-/** The team on the pitch now, in formation slot order (empty slots dropped, e.g. after a red card). */
+/** The team on the pitch now, in formation slot order (empty slots dropped, e.g. after a red card; a hurt player who can still be replaced keeps his). */
 export function currentXI(m: SpatialMatch, team: 0 | 1): string[] {
   const slots = FORMATIONS[m.formationOf(team)];
-  const on = m.onPitch(team);
+  const on = [...m.onPitch(team).map((o) => ({ id: o.player.id, slot: o.slot })), ...m.hurtOf(team)];
   return on
-    .map((o) => ({ id: o.player.id, i: slots.indexOf(o.slot) }))
+    .map((o) => ({ id: o.id, i: slots.indexOf(o.slot) }))
     .sort((a, b) => a.i - b.i)
     .map((o) => o.id);
 }
@@ -38,6 +38,7 @@ export function availableSubs(m: SpatialMatch, team: 0 | 1): string[] {
 
 /** Applies one side's half-time changes. Returns an error message, or null when it all went in. */
 export function applyChange(m: SpatialMatch, team: 0 | 1, ch: HalftimeChange): string | null {
+  if (ch.forHurt) return m.hurtOf(team).some((h) => h.id === ch.forHurt!.out) && m.substitute(team, ch.forHurt.out, ch.forHurt.in) ? null : 'He cannot come on';
   if (ch.talk && !m.teamTalk(team, ch.talk)) return 'Unknown team talk';
   if (ch.assistant) m.setAssistant(team, true);
   if (!ch.xi) return null;
@@ -117,7 +118,8 @@ const REMEMBER_EVERY = 300;
 
 /**
  * Runs a match from its seed with managers' changes at any minute: the match
- * plays to each change, it goes in at the next stoppage, and the rest is
+ * plays to each change, it goes in at the next stoppage (a sub for a hurt
+ * player at once), and the rest is
  * simulated from there. Everything before a change is the same as without it.
  * Changes that can't go in (say, no subs left) are skipped.
  */
@@ -175,7 +177,7 @@ export function runMatch(home: TeamSheet, away: TeamSheet, seed: number, changes
     if (hooks.stopAt != null && k[0] !== 1 && (c.at as number) > hooks.stopAt) break;
     if (k[0] >= 1) halftime();
     if (c.at === 'ht') toWhistle();
-    else { playTo(c.at); m.runToDeadBall(); }
+    else { playTo(c.at); if (!c.change.forHurt) m.runToDeadBall(); }
     if (m.isFinished) { if (hooks.results) hooks.results[i] = 'The match is over'; outcomes.push('The match is over'); continue; }
     const problem = applyChange(m, c.side === 'home' ? 0 : 1, c.change);
     outcomes.push(problem);

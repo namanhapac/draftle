@@ -7,12 +7,12 @@ import { type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { clock, Narrator, worthTelling } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { buildPacing, goalReplays, HALFTIME_HOLD, MATCH_MINUTES, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
-import { holdsUpOthers, LIVE_COLUMNS, movesOnAt, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
+import { holdsUpOthers, INJURY_GRACE, LIVE_COLUMNS, movesOnAt, openInjury, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { hexDist, Pitch } from './Pitch';
 import { Result } from './Result';
 import { MyMatch } from '../../MyMatch';
-import { Halftime, Lineups, makeTimeline, Pregame, TeamManagement, TopRatings, useLiveVt, useReplay, useWatchers, Watchers, type ManageState, type Watcher } from './live';
+import { Halftime, InjurySub, Lineups, makeTimeline, Pregame, TeamManagement, TopRatings, useInjuryClock, useLiveVt, useReplay, useWatchers, Watchers, type ManageState, type Watcher } from './live';
 import { useServerOffset } from '../../useServerOffset';
 import type { HalftimeChange } from '@/lib/live-shared';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
@@ -215,7 +215,10 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
   const replays = useMemo(() => (m ? goalReplays(m.events, frames, htT) : []), [m, frames, htT]);
   const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing, replays) : null), [frames, pacing, replays]);
   const lastT = frames.length ? frames[frames.length - 1][0] : 0;
-  const { vt, countdown, replay } = useLiveVt(m ? live : null, timeline, htT, lastT, offset);
+  // a hurt player whose manager has to choose who comes on: the clock stops there
+  const down = useMemo(() => (m ? openInjury(m.events, live.anchor_vt) : null), [m, live.anchor_vt]);
+  const downAt = down?.t ?? Infinity;
+  const { vt, countdown, replay } = useLiveVt(m ? live : null, timeline, htT, lastT, offset, downAt);
 
   // the first screen to reach the whistle tells the server, and asks again if that didn't get through
   const told = useRef('');
@@ -234,11 +237,33 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
     }
   }, [m, vt, htT, lastT, live.phase, live.fixture_id, act, retry]);
 
+  // Injuries: the first screen to get there has the server hold the match, and any screen tells it when the time is up.
+  const injury = live.injury;
+  const injuryLeft = useInjuryClock(injury, offset);
+  const atInjury = !!m && !injury && (live.phase === 'first_half' || live.phase === 'second_half') && vt >= downAt;
+  useEffect(() => {
+    if (!atInjury) return;
+    const tell = () => { act('injury', { vt: downAt }, true); };
+    tell();
+    const t = setInterval(tell, 4000);
+    return () => clearInterval(t);
+  }, [atInjury, downAt, act]);
+  const until = injury?.until;
+  useEffect(() => {
+    if (!until) return;
+    let t: ReturnType<typeof setTimeout>;
+    const over = () => { act('injury_over', {}, true); t = setTimeout(over, 3000); };
+    t = setTimeout(over, Math.max(0, Date.parse(until) - Date.now() - offset) + INJURY_GRACE * 1000 + 200);
+    return () => clearTimeout(t);
+  }, [until, offset, act]);
+  const [picked, setPicked] = useState<{ at: number; err: string | null } | null>(null);
+  const pickedNow = picked && picked.at === injury?.t ? picked : null;
+
   // team management: the match holds for everyone while a manager has it open
   const [manageRaw, setManage] = useState<{ open: boolean; phase?: string; state: ManageState | null; busy: boolean; err: string | null }>({ open: false, state: null, busy: false, err: null });
   // a new half (or full time) closes it
   const manage = manageRaw.open && manageRaw.phase !== live.phase ? { ...manageRaw, open: false } : manageRaw;
-  const manageable = !!mySide && (live.phase === 'first_half' || live.phase === 'second_half') && !!m && (second ? vt < lastT : vt < htT);
+  const manageable = !!mySide && !live.injury && (live.phase === 'first_half' || live.phase === 'second_half') && !!m && (second ? vt < lastT : vt < htT);
   const post = useCallback(async (action: string, extra: Record<string, unknown>) => {
     const res = await fetch(`/api/fixtures/${live.fixture_id}/live`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) });
     return { ok: res.ok, body: await res.json().catch(() => ({})) };
@@ -260,21 +285,32 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
     else setManage((p) => ({ ...p, busy: false, err: body.error ?? 'The change could not go in' }));
   }, [post, vt]);
 
+  const replaceHurt = async (on: string | null) => {
+    if (!injury) return;
+    setPicked({ at: injury.t, err: null });
+    const { ok, body } = await post('injury_sub', { on });
+    if (!ok) setPicked({ at: injury.t, err: body.error ?? 'The substitution could not be made' });
+  };
+
   if (!m) return <Loader label="Loading match" />;
   const managingName = live.managing ? clubs[live.managing === 'home' ? 0 : 1].name : null;
   const row: MatchRow = {
     seed: Number(live.seed), engine_version: m.engine, home_sheet: live.home_sheet!, away_sheet: live.away_sheet!,
     home_score: 0, away_score: 0, home_pens: null, away_pens: null, stats: [{}, {}] as unknown as MatchRow['stats'], player_lines: [],
   };
+  const choosing = !!injury && injury.side === mySide && !injury.on && (!pickedNow || !!pickedNow.err);
   return (
+    <>
+    {choosing && <InjurySub m={m} injury={injury} left={injuryLeft} onPick={replaceHurt} err={pickedNow?.err ?? null} />}
     <Playback m={m} row={row} clubs={clubs} fixture={fixture} watchers={watchers}
       live={{
+        injury: injury ? { name: m.byId.get(injury.id)?.shortName ?? 'A player', on: injury.on ? m.byId.get(injury.on)?.shortName ?? null : null, club: clubs[injury.side === 'home' ? 0 : 1].name, left: injuryLeft } : null,
         vt, countdown, replay, speed: live.speed, halftime: live.phase === 'halftime',
         paused: live.paused && live.phase !== 'halftime',
-        playsOnAt: awaited && live.paused ? (movesOnAt(live) ?? 0) - offset : null,
+        playsOnAt: awaited && live.paused && !live.injury ? (movesOnAt(live) ?? 0) - offset : null,
         pausedBy: live.paused_by ? clubs[live.paused_by === 'home' ? 0 : 1].name : null,
         onSpeed: mySide ? (s) => act('speed', { speed: s, vt }, true) : undefined,
-        onPlay: mySide ? () => act('play', {}, true) : undefined,
+        onPlay: mySide && !live.injury ? () => act('play', {}, true) : undefined,
         onPause: mySide ? () => act('pause', { vt }, true) : undefined,
         onManage: manageable && !manage.open ? openManage : undefined,
         managing: live.paused ? (live.managing && live.managing === mySide ? 'you' : managingName) : null,
@@ -284,6 +320,7 @@ function LiveMatch({ live, clubs, fixture, mySide, offset, watchers, act, busy, 
             ? <TeamManagement key={manage.state?.at ?? 'loading'} m={m} state={manage.state} clubs={clubs} mySide={mySide} busy={manage.busy} err={manage.err} onConfirm={confirmManage} onCancel={closeManage} />
             : null,
       }} />
+    </>
   );
 }
 
@@ -303,6 +340,8 @@ export interface LiveControl {
   onManage?: () => void;
   /** Who has team management open while the match is held: 'you', a club name, or null. */
   managing?: string | null;
+  /** The match is held while a club replaces a hurt player: who, for whom, who is coming on, and the seconds left. */
+  injury?: { name: string; on: string | null; club: string; left: number } | null;
   panel: React.ReactNode;
 }
 
@@ -470,7 +509,7 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
   const ht = events.find((e) => e.kind === 'halftime');
   const minute = frames.length ? frames[fi][7] : 90;
   const second = ht ? vt > (ht.t ?? 0) : false;
-  const clockText = live?.countdown != null ? (vt > 0 ? `Back in ${live.countdown}` : `Kick-off in ${live.countdown}`) : live?.halftime ? 'Half-time' : live?.paused && vt > 0 ? 'Paused' : done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
+  const clockText = live?.countdown != null ? (vt > 0 ? `Back in ${live.countdown}` : `Kick-off in ${live.countdown}`) : live?.halftime ? 'Half-time' : live?.injury ? 'Injury' : live?.paused && vt > 0 ? 'Paused' : done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
   const big = (playing || (!!live && !live.halftime && !live.paused && live.countdown == null && !done)) && !!pacing && pacing.levels[fi] >= 4;
   const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
@@ -582,7 +621,15 @@ export function Playback({ m, row, clubs, fixture, startAtEnd, watchers, live, o
                 {live.halftime && <span style={{ position: 'absolute', bottom: 16, color: 'var(--ground)', fontWeight: 700 }}>Team talk below</span>}
               </div>
             )}
-            {live?.paused && live.countdown == null && !live.halftime && (
+            {live?.injury && (
+              <div className="stack" role="status" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', gap: 14, background: '#22201CAA', textAlign: 'center', padding: 16 }}>
+                <span className="px" style={{ fontSize: 'clamp(26px, 6vw, 44px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{live.injury.name} is injured</span>
+                <span style={{ color: 'var(--ground)', fontWeight: 700, fontSize: 14 }}>
+                  {live.injury.on ? `${live.injury.on} is coming on.` : <><span className="mono" style={{ color: 'var(--gold)' }}>{live.injury.left}</span> seconds for {live.injury.club} to choose who comes on.</>}
+                </span>
+              </div>
+            )}
+            {live?.paused && !live.injury && live.countdown == null && !live.halftime && (
               <div className="stack" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', gap: 14, background: '#22201CAA', textAlign: 'center', padding: 16 }}>
                 <span className="px" style={{ fontSize: kickoffWait || live.managing ? 'clamp(26px, 6vw, 44px)' : 'clamp(32px, 8vw, 56px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{live.managing ? 'Team changes' : kickoffWait ? 'Ready for kick-off' : 'Paused'}</span>
                 {live.managing === 'you' ? null : live.onPlay ? (

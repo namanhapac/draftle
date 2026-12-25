@@ -103,7 +103,7 @@ export async function startSecondHalf(admin: Admin, fixture: FixtureRef, live: L
   // the match, and the second half's replay (the whole match with the changes), from this run
   await Promise.all([storeMatch(admin, fixture, live, changes, sim.m), storeReplay(admin, fixture.game_id, fixture.id, input, sim, done?.file)]);
   await admin.from('live_matches').update({
-    phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null, managing: null,
+    phase: 'second_half', ht_changes: changes, anchor_vt: htT, anchor_at: new Date(now + 3000).toISOString(), paused: false, paused_by: null, managing: null, injury: null,
     phase_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(),
   }).eq('fixture_id', fixture.id).eq('phase', 'halftime');
 }
@@ -167,7 +167,7 @@ async function moveOnce(admin: Admin, fixture: FixtureRef, homeHuman: boolean, a
     if (error) throw error;
     return !!done?.length;
   };
-  if (live.phase !== 'halftime' && live.paused) return step({ paused: false, paused_by: null, managing: null, anchor_at: at });
+  if (live.phase !== 'halftime' && live.paused) return step({ paused: false, paused_by: null, managing: null, injury: null, anchor_at: at });
   if (live.phase === 'first_half') return step({ phase: 'halftime', phase_at: at });
   if (live.phase === 'second_half') return (await finishLive(admin, fixture, Date.now())) === true;
 
