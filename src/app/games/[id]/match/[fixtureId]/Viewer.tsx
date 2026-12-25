@@ -6,10 +6,11 @@ import { createClient } from '@/lib/supabase/client';
 import { type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { clock, Narrator, worthTelling } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
-import { buildPacing, goalReplays, HALFTIME_HOLD, MATCH_MINUTES, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
 import { holdsUpOthers, INJURY_GRACE, LIVE_COLUMNS, movesOnAt, openInjury, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
+import { buildPacing, HALFTIME_HOLD, isPenaltyView, matchCuts, MATCH_MINUTES, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { hexDist, Pitch } from './Pitch';
+import { PenaltyCut } from './PenaltyCut';
 import { Result } from './Result';
 import { MyMatch } from '../../MyMatch';
 import { Halftime, InjurySub, Lineups, makeTimeline, Pregame, TeamManagement, TopRatings, useInjuryClock, useLiveVt, useReplay, useWatchers, Watchers, type ManageState, type Watcher } from './live';
@@ -31,7 +32,7 @@ export interface MatchRow {
   stats: [Stat, Stat] & { shootout?: unknown }; player_lines: { id: string; name: string; team: 0 | 1; goals: number; assists: number; rating: number | null; minutes: number }[];
 }
 interface Stat { shots: number; onTarget: number; xg: number; corners: number; fouls: number; possession: number; yellows: number }
-interface Line { at: number; end: number; lead: string; tail?: string; e: MatchEvent; tag?: RowTag; label?: string }
+interface Line { at: number; lead: string; tail?: string; e: MatchEvent; tag?: RowTag; label?: string }
 type RowTag = 'card-y' | 'card-r' | 'setpiece';
 const TAG_LABEL: Record<RowTag, string> = { 'card-y': 'Yellow card', 'card-r': 'Red card', setpiece: 'Set piece' };
 
@@ -212,8 +213,8 @@ function LiveMatch({ live, clubs, mySide, offset, watchers, act, busy, actionErr
   const frames = useMemo(() => m?.frames ?? [], [m]);
   const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces, m.firstHalfOnly) : null), [m, frames]);
   const htT = m?.events.find((e) => e.kind === 'halftime')?.t ?? 0;
-  const replays = useMemo(() => (m ? goalReplays(m.events, frames, htT) : []), [m, frames, htT]);
-  const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing, replays) : null), [frames, pacing, replays]);
+  const cuts = useMemo(() => (m ? matchCuts(m, htT) : []), [m, htT]);
+  const timeline = useMemo(() => (pacing && frames.length ? makeTimeline(frames, pacing, cuts) : null), [frames, pacing, cuts]);
   const lastT = frames.length ? frames[frames.length - 1][0] : 0;
   // a hurt player whose manager has to choose who comes on: the clock stops there
   const down = useMemo(() => (m ? openInjury(m.events, live.anchor_vt) : null), [m, live.anchor_vt]);
@@ -326,7 +327,7 @@ function LiveMatch({ live, clubs, mySide, offset, watchers, act, busy, actionErr
 
 export interface LiveControl {
   vt: number; countdown: number | null; speed: Speed; halftime: boolean;
-  /** The goal replay on screen (same moment on every screen): index into goalReplays, real seconds into it. */
+  /** The goal replay or penalty on screen (same moment on every screen): index into matchCuts, real seconds into it. */
   replay: { k: number; s: number } | null;
   /** Held by a manager, or waiting for one to press play at kick-off. */
   paused: boolean; pausedBy: string | null;
@@ -360,7 +361,7 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
   const [tab, setTab] = useState<'commentary' | 'stats' | 'lineups' | 'watching'>('commentary');
   const [lineupTeam, setLineupTeam] = useState<0 | 1>(0);
   const vtRef = useRef(ownVt);
-  const vt = live ? live.vt : ownVt;
+  const clockVt = live ? live.vt : ownVt;
   const speed = live ? live.speed : ownSpeed;
 
   // Commentary lines, written once in ledger order so the wording is stable.
@@ -377,7 +378,7 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
       if (!raw) continue;
       const [lead, tail] = raw.split('|||');
       const t = e.t ?? 0;
-      out.push({ at: e.shot ? t - 1.2 : t, end: e.tEnd ?? t, lead: noEmoji(lead), tail: tail && noEmoji(tail), e, tag: rowTag(e), label: rowLabel(e, rowTag(e)) });
+      out.push({ at: e.shot ? t - 1.2 : t, lead: noEmoji(lead), tail: tail && noEmoji(tail), e, tag: rowTag(e), label: rowLabel(e, rowTag(e)) });
     }
     // The set-up of a penalty or a free kick near goal gets its own line, just before the kick.
     for (const sm of setPieceMoments(m.events, m.setPieces)) {
@@ -393,7 +394,7 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
           ? narrator.pick('set-shot', [`${tk} stands over it, ${yards} yards out. The wall is set.`, `${tk} lines up the free kick from ${yards} yards. The keeper organises his wall.`, `${yards} yards out, and ${tk} fancies this.`])
           : narrator.pick('set-cross', [`${tk} gets ready to swing it in. Bodies lined up on the edge of the box.`, `${tk} to deliver. The defence holds a line, the runners wait for the cue.`, `${tk} has his hand up. This is going into the box.`, `Everyone is forward for this one. ${tk} over the ball.`]);
       const at = Math.max(sp.t0 + 0.5, sp.at - 2.5);
-      out.push({ at, end: at, lead, e: { ...sm.foul, t: at, kind: 'foul' }, tag: 'setpiece', label: SP_LABEL[sp.kind] });
+      out.push({ at, lead, e: { ...sm.foul, t: at, tEnd: at, kind: 'foul' }, tag: 'setpiece', label: SP_LABEL[sp.kind] });
     }
     return out.sort((a, b) => a.at - b.at);
   }, [m, row.seed]);
@@ -423,9 +424,9 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
   // Fixed real length per speed (see pacing.ts); levels mark highlights.
   const pacing = useMemo(() => (m ? buildPacing(m.events, frames, m.setPieces, m.firstHalfOnly) : null), [m, frames]);
   const htT = useMemo(() => m?.events.find((e) => e.kind === 'halftime')?.t ?? null, [m]);
-  const replays = useMemo(() => (m ? goalReplays(m.events, frames, htT) : []), [m, frames, htT]);
+  const cuts = useMemo(() => (m ? matchCuts(m, htT) : []), [m, htT]);
   const holdRef = useRef(0);
-  // a goal replay playing on this screen (not live): which one, and real seconds into it
+  // a goal replay or penalty playing on this screen (not live): which one, and real seconds into it
   const [ownReplay, setOwnReplay] = useState<{ k: number; s: number } | null>(null);
   const replayRef = useRef<{ k: number; s: number } | null>(null);
   const setReplay = useCallback((r: { k: number; s: number } | null) => { replayRef.current = r; setOwnReplay(r); }, []);
@@ -442,14 +443,19 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
       const rp = replayRef.current;
       if (rp) {
         const s = rp.s + dt;
-        setReplay(s >= replays[rp.k].hold ? null : { k: rp.k, s });
+        const cut = cuts[rp.k];
+        if (s < cut.hold) setReplay({ k: rp.k, s });
+        else {
+          setReplay(null);
+          if (isPenaltyView(cut)) { vtRef.current = cut.back; setVt(cut.back); }
+        }
       } else if (holdRef.current > 0) {
         holdRef.current -= dt;
       } else {
         let next = Math.min(lastT, t + dt * pacing.rate(frameIndex(t), speed));
         if (htT != null && t < htT && next >= htT) { next = htT; holdRef.current = HALFTIME_HOLD; }
-        const k = replays.findIndex((r) => t < r.at && next >= r.at);
-        if (k >= 0) { next = replays[k].at; setReplay({ k, s: 0 }); }
+        const k = cuts.findIndex((r) => t < r.at && next >= r.at);
+        if (k >= 0) { next = cuts[k].at; setReplay({ k, s: 0 }); }
         vtRef.current = next;
         setVt(next);
         if (next >= lastT) { setPlaying(false); return; }
@@ -458,20 +464,29 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, pacing, frameIndex, lastT, htT, replays, setReplay]);
+  }, [playing, speed, pacing, frameIndex, lastT, htT, cuts, setReplay]);
 
+  const replay = live ? live.replay : ownReplay;
+  const cut = replay ? cuts[replay.k] ?? null : null;
+  const pen = isPenaltyView(cut) ? cut : null;
+  const rp = cut && !isPenaltyView(cut) ? cut : null;
+  // In the goal view the clock holds before the kick: the score, the commentary and the
+  // stats move on when the ball gets there, not when the view is over.
+  const vt = pen && replay!.s >= pen.hit ? pen.back : clockVt;
   const done = vt >= lastT;
   const started = vt > 0 || (!!live && live.countdown == null && !live.paused);
   const kickoffWait = !!live && live.paused && vt === 0;
   function skip() { holdRef.current = 0; setReplay(null); vtRef.current = lastT; setVt(lastT); setPlaying(false); }
   function restart() { vtRef.current = 0; holdRef.current = 0; setReplay(null); setVt(0); setPlaying(true); }
-  const replay = live ? live.replay : ownReplay;
-  const rp = replay && replays[replay.k] ? replays[replay.k] : null;
+  function skipCut() { if (pen) { vtRef.current = pen.back; setVt(pen.back); } setReplay(null); }
   const rvt = rp ? replayClock(rp, replay!.s) : vt;
 
   // ----- what is on screen at vt -----
   const events = m?.events ?? [];
-  const seen = (e: MatchEvent) => (e.tEnd ?? e.t ?? 0) <= vt;
+  // A saved penalty stays open in the ledger until somebody else plays the ball; here it is over with the save.
+  const penEnd = new Map(cuts.filter(isPenaltyView).map((c) => [c.pen, c.back]));
+  const endOf = (e: MatchEvent) => penEnd.get(e) ?? e.tEnd ?? e.t ?? 0;
+  const seen = (e: MatchEvent) => endOf(e) <= vt;
   const goals = m ? events.filter((e) => e.kind === 'goal' && seen(e)) : [];
   const score = m ? [goals.filter((g) => g.team === 0).length, goals.filter((g) => g.team === 1).length] : [row.home_score, row.away_score];
   // Flash GOAL only when a goal goes in on this screen. Goals already scored when the
@@ -515,7 +530,9 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
   const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
   // a second yellow comes with its red: list the sending-off once
   const keyMoments = events.filter((e) => ['goal', 'yellow', 'red', 'sub', 'injury'].includes(e.kind) && !(e.kind === 'yellow' && e.importance >= 3) && seen(e)).reverse();
-  const moment = started && !done ? moments.find((sm) => vt >= sm.from && vt <= sm.to) ?? null : null;
+  // A penalty is over as a set piece once the goal view has shown it.
+  const shownPens = [...penEnd.values()].filter((t) => t <= vt);
+  const moment = started && !done ? moments.find((sm) => vt >= sm.from && vt <= sm.to && !(sm.sp.kind === 'penalty' && shownPens.some((t) => t >= sm.sp.at))) ?? null : null;
   const shown = done && row.home_pens != null;
 
   return (
@@ -563,15 +580,15 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
                 live.paused ? (
                   <button className="btn primary" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
                 ) : (
-                  <button className="btn" onClick={live.onPause}><Icon name="pause" /> Pause</button>
+                  <button className="btn" disabled={!!pen} onClick={live.onPause}><Icon name="pause" /> Pause</button>
                 )
               )}
               {live.onManage && (
-                <button className="btn dark" onClick={live.onManage} title="Subs, shape, roles and game plan. The match is held while you decide."><Icon name="shirt" /> Team management</button>
+                <button className="btn dark" disabled={!!pen} onClick={live.onManage} title="Subs, shape, roles and game plan. The match is held while you decide."><Icon name="shirt" /> Team management</button>
               )}
               <div className="seg" role="group" aria-label="Speed">
                 {(['slow', 'normal', 'fast'] as const).map((s) => (
-                  <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
+                  <button key={s} aria-pressed={speed === s} disabled={!live.onSpeed || live.halftime || !!pen} onClick={() => live.onSpeed?.(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
                 ))}
               </div>
               </div>
@@ -588,7 +605,7 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
                     <Icon name={playing ? 'pause' : 'play'} /> {playing ? 'Pause' : started ? 'Resume' : 'Kick off'}
                   </button>
                 )}
-                {rp && !live && <button className="btn" onClick={() => setReplay(null)}><Icon name="skip" /> Skip replay</button>}
+                {cut && !live && <button className="btn" onClick={skipCut}><Icon name="skip" /> {pen ? 'Skip penalty' : 'Skip replay'}</button>}
                 <div className="seg" role="group" aria-label="Speed">
                   {(['slow', 'normal', 'fast'] as const).map((s) => (
                     <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)} title={`About ${MATCH_MINUTES[s]} min for the whole match`}>{s[0].toUpperCase() + s.slice(1)} · {MATCH_MINUTES[s]}m</button>
@@ -610,8 +627,9 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
             {rp && (
               <div className="replay-badge"><Icon name="play" size={12} /><span className="px">Replay</span></div>
             )}
-            {moment && !rp && <SetPieceBanner m={m!} sm={moment} vt={vt} clubs={clubs} />}
-            {big && !rp && (
+            {penEnd.size > 0 && <PenaltyCut view={pen} s={replay?.s ?? 0} home={[colours[0], home.secondary_color]} away={[colours[1], awayColour === away.primary_color ? away.secondary_color : away.primary_color]} />}
+            {moment && !cut && <SetPieceBanner m={m!} sm={moment} vt={vt} clubs={clubs} />}
+            {big && !cut && (
               <div style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', background: 'var(--red)', color: 'var(--on-red)', border: '2px solid var(--ink)', borderRadius: 4, padding: '6px 14px', boxShadow: '3px 3px 0 var(--ink)' }}>
                 <span className="px" style={{ fontSize: 18 }}>Big chance</span>
               </div>
@@ -647,12 +665,12 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
               </div>
             )}
             {flash != null && !done && !rp && (
-              <div key={flash} className="goal-flash">
+              <div key={flash} className={pen ? 'goal-flash pen' : 'goal-flash'}>
                 <span className="px" style={{ fontSize: 96, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>GOAL</span>
               </div>
             )}
           </div>
-          {m && <Caption line={rp ? null : feed[0] ?? null} vt={vt} replay={rp} m={m} clubs={clubs} />}
+          {m && <Caption line={rp ? null : feed[0] ?? null} ended={!!feed[0] && endOf(feed[0].e) <= vt} replay={rp} m={m} clubs={clubs} />}
           </div>
         </div>
           <section className="match-side" aria-label="Match details">
@@ -665,7 +683,7 @@ export function Playback({ m, row, clubs, startAtEnd, watchers, live, onContinue
             {tab === 'commentary' && (feed.length ? (
               <ol className="feed">
                 {feed.map((l, i) => {
-                  const ended = l.end <= vt;
+                  const ended = endOf(l.e) <= vt;
                   const goal = l.e.kind === 'goal' && ended;
                   return (
                     <li key={feed.length - i} className={goal ? 'goal' : KEY.includes(l.e.kind) ? 'key' : l.tag ?? (l.e.importance >= 2 ? 'big' : undefined)}>
@@ -761,7 +779,7 @@ function PlaysOn({ at }: { at: number }) {
 }
 
 /** The newest commentary line, large under the pitch, so nobody has to look away from the play. */
-function Caption({ line, vt, replay, m, clubs }: { line: Line | null; vt: number; replay: GoalReplay | null; m: MatchView; clubs: [Club, Club] }) {
+function Caption({ line, ended, replay, m, clubs }: { line: Line | null; ended: boolean; replay: GoalReplay | null; m: MatchView; clubs: [Club, Club] }) {
   if (replay) {
     const g = replay.goal;
     const club = clubs[g.team];
@@ -776,7 +794,6 @@ function Caption({ line, vt, replay, m, clubs }: { line: Line | null; vt: number
     );
   }
   if (!line) return <div className="caption" />;
-  const ended = line.end <= vt;
   const goal = line.e.kind === 'goal' && ended;
   return (
     <div key={line.at} className={`caption ${goal ? 'goal' : line.tag ?? ''}`} aria-live="polite">

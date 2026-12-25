@@ -7,6 +7,8 @@
 
 import type { MatchEvent } from './types.ts';
 import type { SetPiece } from './spatial.ts';
+import type { MatchView } from './match-view.ts';
+import { penaltyViews, type PenaltyView } from './penalty-view.ts';
 
 export type Speed = 'slow' | 'normal' | 'fast';
 
@@ -187,7 +189,7 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], s
   return { levels, rate: (i, speed) => k[speed] / (weights[speed][i] || WEIGHT.open) };
 }
 
-/** Action replay of each goal from play (a penalty was seen well enough the first time), shown once the ball is in the net. The match
+/** Action replay of each goal from play (a penalty has its own view), shown once the ball is in the net. The match
  * clock holds while it plays (on every screen of a live match at once), so a
  * match runs a few seconds longer per goal at every speed. */
 export interface GoalReplay {
@@ -226,6 +228,16 @@ export function goalReplays(events: MatchEvent[], frames: ArrayLike<number>[], h
     out.push({ goal: g, at, from: Math.max(0, from), slowFrom, to, hold });
   }
   return out;
+}
+
+/** Anything that holds the match clock while it plays: a goal replay, or the goal view of a
+ * penalty, after which the clock goes on from `back`, once the ball has got there. */
+export type Cut = GoalReplay | PenaltyView;
+export const isPenaltyView = (c: Cut | null | undefined): c is PenaltyView => !!c && 'back' in c;
+
+/** Every cut of a match, in order. */
+export function matchCuts(m: Pick<MatchView, 'events' | 'flights' | 'frames' | 'roster' | 'teamOf'>, htT?: number | null): Cut[] {
+  return [...goalReplays(m.events, m.frames, htT), ...penaltyViews(m)].sort((a, b) => a.at - b.at);
 }
 
 /** The match second a replay shows `s` real seconds after it starts. */
