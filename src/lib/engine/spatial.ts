@@ -453,6 +453,8 @@ export const SPATIAL = {
     /** Where corners go when the manager hasn't said. */
     corners: { mixed: 0.4, near: 0.25, far: 0.23, short: 0.12, pull: 3.5, wait: 7 },
   },
+  /** Longest (s) a half goes on after an attacking set piece is taken, while that side keeps the ball. */
+  playOut: 15,
   restartDelay: { kickoff: 4, goal: 45, throw: [10, 20], goalkick: [18, 30], corner: [22, 34], freekick: [16, 32], penalty: [35, 50] } as Record<string, number | [number, number]>,
 };
 
@@ -730,6 +732,8 @@ export class SpatialMatch {
   private minute = 0;
   private half: 1 | 2 = 1;
   private stoppage: [number, number];
+  /** The attack from the last set piece near goal: the half doesn't end in the middle of it (0.20). */
+  private playOut: { team: 0 | 1; until: number } | null = null;
   private subsUsed: [number, number] = [0, 0];
   private injuriesThisMatch: [number, number] = [0, 0];
   private finished = false;
@@ -1480,12 +1484,20 @@ export class SpatialMatch {
     }
   }
 
+  /** A free kick in the attacking half is waiting to be taken, or the attack from a set piece is still going. */
+  private setPieceOn(): boolean {
+    const r = this.restart;
+    if (this.bs === 'dead') return r?.kind === 'freekick' && fx(r.team, r.x) > W / 2;
+    return !!this.playOut && this.t < this.playOut.until && this.poss === this.playOut.team;
+  }
+
   private checkPeriodEnd(): boolean {
     const shotInAir = (this.bs === 'flight' && this.flight?.kind === 'shot') || (this.bs === 'free' && !!this.kick?.shot);
     const settingUp = this.bs === 'dead' && (this.restart?.kind === 'penalty' || this.restart?.kind === 'corner');
     if (shotInAir || settingUp) return false;
+    if (this.opts.whistle !== 1 && this.setPieceOn()) return false;
     if (this.half === 1 && this.minute >= 45 + this.stoppage[0]) {
-      this.push({ minute: 45, extra: this.stoppage[0], team: 0, kind: 'halftime', players: [], importance: 2, t: this.t });
+      this.push({ minute: 45, extra: this.addedTime(0), team: 0, kind: 'halftime', players: [], importance: 2, t: this.t });
       this.minute = 45;
       this.half = 2;
       for (const st of this.states.values()) if (st.slot) st.energy = Math.min(100, st.energy + 6);
@@ -1499,7 +1511,7 @@ export class SpatialMatch {
       return true;
     }
     if (this.half === 2 && this.minute >= 90 + this.stoppage[1]) {
-      this.push({ minute: 90, extra: this.stoppage[1], team: 0, kind: 'fulltime', players: [], importance: 2, t: this.t });
+      this.push({ minute: 90, extra: this.addedTime(1), team: 0, kind: 'fulltime', players: [], importance: 2, t: this.t });
       this.finished = true;
       return true;
     }
@@ -2841,6 +2853,8 @@ export class SpatialMatch {
     const t = r.team;
     const sp = this.setPieces[this.setPieces.length - 1];
     if (sp && sp.kind === r.kind && sp.at === r.at) { sp.at = this.t; sp.taker = tk.id; }
+    const nearGoal = r.kind === 'penalty' || r.kind === 'corner' || (r.kind === 'freekick' && fx(t, r.x) > W / 2);
+    this.playOut = nearGoal ? { team: t, until: this.t + SPATIAL.playOut } : null;
     this.restart = null;
     this.flight = null;
     this.bs = 'owned';
@@ -4305,6 +4319,12 @@ export class SpatialMatch {
   private clockMinute(): number {
     if (this.half === 1) return Math.min(45, Math.floor(this.minute) + 1);
     return Math.min(90, Math.floor(this.minute) + 1);
+  }
+
+  /** Minutes added to a half: what was shown, or more when a set piece was played out. */
+  private addedTime(half: 0 | 1): number {
+    const shown = this.stoppage[half];
+    return this.opts.whistle === 1 ? shown : Math.max(shown, Math.floor(this.minute) - (half === 0 ? 45 : 90));
   }
 
   private clockExtra(): number | undefined {
