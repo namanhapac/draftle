@@ -67,11 +67,13 @@ const viaTimed = runMatch(h, a, 7, [{ at: 'ht', side: 'home', change }]);
 check(viaHt.events.length === viaTimed.events.length && viaHt.score.join() === viaTimed.score.join(), 'half-time change as a timed change: same match');
 
 // 3. a change at 60 minutes: everything before it the same, the rest re-simulated
-const base = runLive(h, a, 7, null);
+// (away has a manager here: a bot would change its own plan again when the score calls for it)
+const away = { ...a, managed: true };
+const base = runLive(h, away, 7, null);
 const at = 60 * 60;
-const pre = runLive(h, a, 7, null, true); pre.runUntilTime(at); pre.runToDeadBall();
+const pre = runLive(h, away, 7, null, true); pre.runUntilTime(at); pre.runToDeadBall();
 const xi60 = currentXI(pre, 1), subs60 = availableSubs(pre, 1);
-const late = runMatch(h, a, 7, [{ at, side: 'away', change: { formation: '4-3-3', xi: [...xi60.slice(0, 10), subs60[0]], mentality: 'attacking', tactics: {} } }]);
+const late = runMatch(h, away, 7, [{ at, side: 'away', change: { formation: '4-3-3', xi: [...xi60.slice(0, 10), subs60[0]], mentality: 'attacking', tactics: {} } }]);
 const cut = base.frames.findIndex((f) => f[0] >= at);
 let samePrefix = true;
 for (let i = 0; i < cut; i++) for (let c = 0; c < base.frameStride; c++) {
@@ -84,7 +86,7 @@ check(!!subAt && (subAt.t ?? 0) >= at, `the sub goes in at the next stoppage (${
 check(late.mentalityOf(1) === 'attacking', 'the new game plan holds for the rest of the match');
 
 const built = buildReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: [] });
-check(unpackReplay(built).score.join() === base.score.join(), 'buildReplay simulates the same match');
+check(unpackReplay(built).score.join() === runLive(h, a, 7, null).score.join(), 'buildReplay simulates the same match');
 const one = unpackReplay(buildReplay({ home: h, away: a, seed, version: ENGINE_VERSION, changes: [], withHalftime: true }));
 const whistle = m.events.find((e) => e.kind === 'halftime')!.t!;
 const until = (x: { events: typeof m.events }) => JSON.stringify(x.events.filter((e) => (e.t ?? 0) <= whistle).map((e) => [e.t, e.kind, e.team, e.players]));
@@ -97,38 +99,39 @@ for (const speed of ['slow', 'normal', 'fast'] as const) {
   check(alone < whole * 1.35 && alone > whole * 0.65, `first half on ${speed}: ${alone.toFixed(0)} s on its own, ${whole.toFixed(0)} s inside the whole match`);
 }
 
-// 4. team management button: changes in either half, at any minute
+// 4. team management button: changes in either half, at any minute (in a match without injuries, which bring on subs of their own)
+const calm = 11;
 const at20 = 20 * 60;
-const st20 = runMatch(h, a, 7, [], undefined, { stopAt: at20 });
-const s20 = sideState(st20, 0, 7, false);
+const st20 = runMatch(h, a, calm, [], undefined, { stopAt: at20 });
+const s20 = sideState(st20, 0, calm, false);
 check(st20.currentMinute > 20 - 1e-6 && s20.xi.length === 11 && s20.available.length > 0 && s20.subsUsed === 0, `team at the next stoppage after 20' (${Math.ceil(st20.currentMinute)}')`);
 const first: TimedChange = { at: at20, half: 1, side: 'home', change: { formation: '4-4-2', xi: [...s20.xi.slice(0, 10), s20.available[0]], mentality: 'defensive', tactics: { line: 'deep' } } };
 const res1: (string | null)[] = [];
-const sim1 = simulateReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: [first], withHalftime: true }, res1);
+const sim1 = simulateReplay({ home: h, away: a, seed: calm, version: ENGINE_VERSION, changes: [first], withHalftime: true }, res1);
 check(res1[0] === null, 'first-half change goes in');
 check(!!sim1.ht && sim1.ht.sides[0].subsUsed === 1 && sim1.ht.sides[0].formation === '4-4-2' && sim1.ht.sides[0].mentality === 'defensive', 'half-time state shows the first-half change');
-const ht1 = runToHalftime(h, a, 7, [first]);
-check(JSON.stringify(halftimeState(ht1, 7)) === JSON.stringify(sim1.ht), 'half-time check run matches the replay');
+const ht1 = runToHalftime(h, a, calm, [first]);
+check(JSON.stringify(halftimeState(ht1, calm)) === JSON.stringify(sim1.ht), 'half-time check run matches the replay');
 // a second-half change after half-time changes, all from one list
 const htCh = { home: { talk: null, xi: sim1.ht!.sides[0].xi, formation: '4-4-2', mentality: 'balanced', tactics: {} } };
 const at70 = 70 * 60;
-const pre70 = runMatch(h, a, 7, allChanges([first], htCh), undefined, { stopAt: at70 });
-const s70 = sideState(pre70, 0, 7, false);
+const pre70 = runMatch(h, a, calm, allChanges([first], htCh), undefined, { stopAt: at70 });
+const s70 = sideState(pre70, 0, calm, false);
 check(s70.subsUsed === 1 && s70.mentality === 'balanced', 'team at 70\' carries the first-half and half-time changes');
 const second: TimedChange = { at: at70, half: 2, side: 'home', change: { formation: s70.formation, xi: [...s70.xi.slice(0, -1), s70.available[0]], mentality: 'attacking', tactics: {} } };
 const res2: (string | null)[] = [];
-const full = simulateReplay({ home: h, away: a, seed: 7, version: ENGINE_VERSION, changes: allChanges([first, second], htCh) }, res2);
+const full = simulateReplay({ home: h, away: a, seed: calm, version: ENGINE_VERSION, changes: allChanges([first, second], htCh) }, res2);
 check(res2.every((x) => x === null), 'every change goes in');
 check(full.m.events.filter((e) => e.kind === 'sub' && e.team === 0).length === 2 && full.m.mentalityOf(0) === 'attacking', 'two subs and the late game plan');
 // a stoppage-time first-half change still goes in before the half-time ones
-const late1: TimedChange = { at: 45 * 60 + 30, half: 1, side: 'away', change: { formation: '4-3-3', xi: currentXI(runToHalftime(h, a, 7, []), 1), mentality: 'attacking', tactics: {} } };
+const late1: TimedChange = { at: 45 * 60 + 30, half: 1, side: 'away', change: { formation: '4-3-3', xi: currentXI(runToHalftime(h, a, calm, []), 1), mentality: 'attacking', tactics: {} } };
 const res3: (string | null)[] = [];
-runMatch(h, a, 7, allChanges([late1], { away: { xi: currentXI(runToHalftime(h, a, 7, []), 1), formation: '4-3-3', mentality: 'defensive', tactics: {} } }), undefined, { results: res3 });
+runMatch(h, a, calm, allChanges([late1], { away: { xi: currentXI(runToHalftime(h, a, calm, []), 1), formation: '4-3-3', mentality: 'defensive', tactics: {} } }), undefined, { results: res3 });
 check(res3.every((x) => x === null), 'first-half stoppage-time change orders before half-time');
 // too many subs is refused
 const greedy: TimedChange = { at: at20, half: 1, side: 'home', change: { formation: '4-3-3', xi: [...s20.xi.slice(0, 5), ...s20.available.slice(0, 6)], mentality: 'balanced', tactics: {} } };
 const res4: (string | null)[] = [];
-runMatch(h, a, 7, [greedy], undefined, { results: res4 });
+runMatch(h, a, calm, [greedy], undefined, { results: res4 });
 check(!!res4[0], `six subs at once refused (${res4[0]})`);
 
 // the database hands objects back with their keys rearranged: still the same file, and the same remembered match
@@ -160,9 +163,9 @@ check(replayKey(asInput) === replayKey(shuffle(asInput) as typeof asInput) && ma
     }
   }
   check(!wrong.length && count.freeKicks > 0 && count.cornersLeft > 0 && count.cornersRight > 0, `named takers take their set pieces ${JSON.stringify(count)} ${wrong.join(', ')}`);
-  // penalties are rare: this seed has one after 5 minutes
+  // penalties are rare: this seed has one
   const kicker = { ...h, takers: { penalties: h.startingXI[3] } };
-  const pens = runMatch(kicker, a, 39, []).setPieces.filter((sp) => sp.kind === 'penalty' && sp.team === 0);
+  const pens = runMatch(kicker, a, 10, []).setPieces.filter((sp) => sp.kind === 'penalty' && sp.team === 0);
   check(pens.length > 0 && pens.every((sp) => sp.taker === h.startingXI[3]), `the named man takes the penalties (${pens.length})`);
   check(JSON.stringify(sideState(runMatch(home, a, 7, [], undefined, { stopAt: 600 }), 0, 7, false).takers) === JSON.stringify(home.takers), 'the team management panel gets the takers');
 }

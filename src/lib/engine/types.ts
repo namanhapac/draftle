@@ -145,6 +145,8 @@ export interface MatchOptions {
   brain?: 1 | 2 | 3 | 4 | 5 | 6;
   /** Ending a half (spatial-0.20): 1 = on the minute unless a penalty, corner or shot is on, for older matches; 2 = an attacking free kick is taken first too, and the attack from any set piece is played out (default). */
   whistle?: 1 | 2;
+  /** Taking a free kick, throw-in or goal kick (spatial-0.21): 1 = the taker could set off with the ball, for older matches; 2 = he has to pass, cross, shoot or clear it (default). */
+  restarts?: 1 | 2;
 }
 
 export type EventKind =
