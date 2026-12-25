@@ -7,7 +7,7 @@ import type { Match } from '../engine/engine.ts';
 import type { TeamSheet } from '../engine/types.ts';
 
 /** Bump when engine changes would change results for the same seed. */
-export const ENGINE_VERSION = 'spatial-0.19';
+export const ENGINE_VERSION = 'spatial-0.20';
 
 /**
  * The next engine, for staff to try in games marked test_engine (see engine-for.ts).
@@ -25,10 +25,11 @@ export const UNMARKED_LIVE_ENGINE = 'spatial-0.13';
  * up to 0.14 players off the ball took formula positions (0.15: every player decides); up to 0.15
  * tactics barely changed how much of the ball a side had, and up to 0.16 neither did the players' skill;
  * up to 0.17 midfield gave the ball away too soon, a deep side didn't protect its goal and keepers wandered;
- * up to 0.18 players had no good foot or traits, every foul stopped play and bots ignored the score.
+ * up to 0.18 players had no good foot or traits, every foul stopped play and bots ignored the score;
+ * up to 0.19 a half could end with an attacking free kick waiting to be taken.
  * No version means the live one.
  */
-export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 | 3 | 4 | 5 | 6 } {
+export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics: 1 | 2; ball: 1 | 2; brain: 1 | 2 | 3 | 4 | 5 | 6; whistle: 1 | 2 } {
   const version = v ?? ENGINE_VERSION;
   const old = version === 'spatial-0.11' || version === 'spatial-0.12';
   const drawnBall = old || version === 'spatial-0.13';
@@ -37,7 +38,8 @@ export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics:
   const before17 = before16 || version === 'spatial-0.16';
   const before18 = before17 || version === 'spatial-0.17';
   const before19 = before18 || version === 'spatial-0.18';
-  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : before16 ? 2 : before17 ? 3 : before18 ? 4 : before19 ? 5 : 6 };
+  const before20 = before19 || version === 'spatial-0.19';
+  return { setPieces: version === 'spatial-0.11' ? 1 : 2, tactics: old ? 1 : 2, ball: drawnBall ? 1 : 2, brain: formulaShape ? 1 : before16 ? 2 : before17 ? 3 : before18 ? 4 : before19 ? 5 : 6, whistle: before20 ? 1 : 2 };
 }
 
 /**
@@ -50,7 +52,7 @@ export function versionOpts(v: string | undefined): { setPieces: 1 | 2; tactics:
  */
 export function replayable(version: string, formations: string[]): boolean {
   void formations;
-  return version === ENGINE_VERSION || version === 'spatial-0.18' || version === 'spatial-0.17' || version === 'spatial-0.16' || version === 'spatial-0.15' || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
+  return version === ENGINE_VERSION || version === 'spatial-0.19' || version === 'spatial-0.18' || version === 'spatial-0.17' || version === 'spatial-0.16' || version === 'spatial-0.15' || version === 'spatial-0.13' || version === 'spatial-0.12' || version === 'spatial-0.11';
 }
 
 export function newSeed(): number {

@@ -17,7 +17,7 @@ export const MATCH_MINUTES: Record<Speed, number> = { slow: 10, normal: 5, fast:
 export const HALFTIME_HOLD = 3;
 
 /** Real time spent per match second, relative to open play. Higher is slower.
- * A big chance (a goal, a penalty or a shot worth 0.15 xG or more) slows right
+ * A big chance (a goal or a shot worth 0.15 xG or more, penalties aside) slows right
  * down from the start of the move that makes it, so the build-up can be
  * followed, and plays the shot itself close to real time (BIG_CHANCE_RATE). */
 const WEIGHT = { dead: 0.6, open: 1, minor: 2, shot: 4 };
@@ -46,8 +46,9 @@ const BUILD_MAX = 22;
 /** Set pieces as a segment of their own: real time per match second relative to
  * open play (like WEIGHT), while players walk into position and for the kick.
  * They follow the speed setting, so a match full of corners still fits Fast:
- * on Normal the set-up plays at about 7x and the kick at about 3x. */
-export const SET_PIECE_WEIGHT = { setup: 5, cornerSetup: 3.5, kick: 10 };
+ * on Normal the set-up plays at about 7x and the kick at about 3x. There are many
+ * corners and most come to nothing, so they slow down much less. */
+export const SET_PIECE_WEIGHT = { setup: 5, kick: 10, cornerSetup: 2.5, cornerKick: 6 };
 
 /** Match seconds of the set-up shown slowed before the kick (the rest of the wait runs at dead-ball pace). */
 const SETUP_SHOWN = 9;
@@ -74,8 +75,11 @@ export function setPieceMoments(events: MatchEvent[], setPieces: SetPiece[] | un
   return out;
 }
 
+const isPenalty = (e: MatchEvent) => e.shot?.chance === 'penalty';
+
+/** A goal or a shot worth 0.15 xG or more. Not a penalty: that is a set piece with its own segment, and nobody needs telling. */
 export const isBigChance = (e: MatchEvent) =>
-  !!e.shot && (e.shot.outcome === 'goal' || e.shot.chance === 'penalty' || e.shot.xg >= 0.15);
+  !!e.shot && !isPenalty(e) && (e.shot.outcome === 'goal' || e.shot.xg >= 0.15);
 
 /** 0 open play, 1 minor moment, 2 shot, at match time t (big chances are marked in buildPacing). */
 export function momentLevel(events: MatchEvent[], t: number): 0 | 1 | 2 {
@@ -92,7 +96,7 @@ export function momentLevel(events: MatchEvent[], t: number): 0 | 1 | 2 {
 }
 
 export interface Pacing {
-  /** Moment level of each frame: 0 open play, 1 minor, 2 shot, 3 big-chance build-up, 4 the big chance itself. */
+  /** Moment level of each frame: 0 open play, 1 minor, 2 shot (or a penalty kick), 3 big-chance build-up, 4 the big chance itself. */
   levels: Uint8Array;
   /** Match seconds per real second for frame i at the given speed. */
   rate(i: number, speed: Speed): number;
@@ -116,25 +120,32 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], s
     return lo;
   };
   for (const e of events) {
-    if (!isBigChance(e) || e.t == null) continue;
+    const pen = isPenalty(e);
+    if ((!isBigChance(e) && !pen) || e.t == null) continue;
     const shotAt = at(e.t);
     let j = shotAt;
     while (j > 0 && frames[j - 1][6] === e.team && e.t - frames[j - 1][0] <= BUILD_MAX) j--;
-    const from = Math.min(e.t - BUILD_MIN, Math.max(frames[j][0], e.t - BUILD_MAX));
+    let from = Math.min(e.t - BUILD_MIN, Math.max(frames[j][0], e.t - BUILD_MAX));
+    // From a corner, the move starts with the kick, not with everyone walking into the box.
+    for (const sp of setPieces ?? []) if (sp.kind === 'corner' && sp.at <= e.t) from = Math.max(from, sp.at - 1);
     const shotFrom = e.t - 2.5, to = (e.tEnd ?? e.t) + 2.5;
+    // A penalty has no move to build up: only the kick plays close to real time.
+    if (pen) from = shotFrom;
     for (let i = at(from); i < n && frames[i][0] <= to; i++) {
       const t = frames[i][0];
       // The strike itself plays a touch slower than real time: a beat to see it leave the boot.
       const strike = t >= e.t - STRIKE[0] && t <= e.t + STRIKE[1];
-      const [lvl, r] = t >= shotFrom ? [4, strike ? BIG_CHANCE_RATE.strike : BIG_CHANCE_RATE.shot] : [3, BIG_CHANCE_RATE.buildUp];
+      const [lvl, r] = t >= shotFrom ? [pen ? 2 : 4, strike ? BIG_CHANCE_RATE.strike : BIG_CHANCE_RATE.shot] : [3, BIG_CHANCE_RATE.buildUp];
       if (!fixed[i] || r < fixed[i]) { fixed[i] = r; levels[i] = Math.max(levels[i], lvl); }
     }
   }
   // Set pieces: the walk into position, then the kick (a big chance, if it is one, stays slower).
   for (const sm of setPieceMoments(events, setPieces)) {
-    const setup = sm.sp.kind === 'corner' ? SET_PIECE_WEIGHT.cornerSetup : SET_PIECE_WEIGHT.setup;
+    const corner = sm.sp.kind === 'corner';
+    const setup = corner ? SET_PIECE_WEIGHT.cornerSetup : SET_PIECE_WEIGHT.setup;
+    const kick = corner ? SET_PIECE_WEIGHT.cornerKick : SET_PIECE_WEIGHT.kick;
     for (let i = at(sm.slowFrom); i < n && frames[i][0] <= sm.to; i++) {
-      raw[i] = Math.max(raw[i], frames[i][0] < sm.sp.at - 1 ? setup : SET_PIECE_WEIGHT.kick);
+      raw[i] = Math.max(raw[i], frames[i][0] < sm.sp.at - 1 ? setup : kick);
     }
   }
   const speeds = Object.keys(MATCH_MINUTES) as Speed[];
@@ -176,7 +187,7 @@ export function buildPacing(events: MatchEvent[], frames: ArrayLike<number>[], s
   return { levels, rate: (i, speed) => k[speed] / (weights[speed][i] || WEIGHT.open) };
 }
 
-/** Action replay of each goal, shown once the ball is in the net. The match
+/** Action replay of each goal from play (a penalty was seen well enough the first time), shown once the ball is in the net. The match
  * clock holds while it plays (on every screen of a live match at once), so a
  * match runs a few seconds longer per goal at every speed. */
 export interface GoalReplay {
@@ -192,14 +203,14 @@ export interface GoalReplay {
 /** Match seconds per real second in a replay (move, slow), how much of the move it shows, and the real seconds it holds on the ball in the net (still). */
 export const REPLAY = { before: 8, minBefore: 4, slowBefore: 0.7, move: 1.5, slow: 0.45, still: 1.4, gap: 2.5 };
 
-/** One replay per goal. `htT` keeps a first-half goal's replay inside the first half. */
+/** One replay per goal that isn't a penalty. `htT` keeps a first-half goal's replay inside the first half. */
 export function goalReplays(events: MatchEvent[], frames: ArrayLike<number>[], htT?: number | null): GoalReplay[] {
   const n = frames.length;
   if (n < 2) return [];
   const lastT = frames[n - 1][0];
   const out: GoalReplay[] = [];
   for (const g of events) {
-    if (g.kind !== 'goal' || g.t == null) continue;
+    if (g.kind !== 'goal' || isPenalty(g) || g.t == null) continue;
     const end = g.tEnd ?? g.t;
     // the move: back to when the scoring side won the ball, within REPLAY.before seconds of the shot
     let j = 0;
