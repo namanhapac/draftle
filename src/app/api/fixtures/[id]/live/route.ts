@@ -6,9 +6,9 @@ import { addBotTalks, finishLive, kickOffMatch, startKickOffClock, startSecondHa
 import { UNMARKED_LIVE_ENGINE } from '@/lib/engine-server/run';
 import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
 import { prepareReplay, sideState, simulateReplay } from '@/lib/engine-server/replay';
-import { allChanges, LIVE_SERVER_COLUMNS, type TimedChange } from '@/lib/live-shared';
+import { allChanges, INJURY_GRACE, INJURY_LIMIT, LIVE_SERVER_COLUMNS, openInjury, type InjuryHold, type TimedChange } from '@/lib/live-shared';
 import {
-  applyChange, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, RESUME_COUNTDOWN, runMatch, runToHalftime,
+  applyChange, availableSubs, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, RESUME_COUNTDOWN, runMatch, runToHalftime,
   type HalftimeChange, type HalftimeChanges, type LiveRow,
 } from '@/lib/engine-server/live';
 
@@ -26,17 +26,21 @@ export const maxDuration = 300;
 // manager's team as it will be at the next stoppage; 'change' puts a change in
 // there, re-simulates the rest of the match and plays on; 'cancel' closes it.
 //
+// Injuries: a hurt player in a person's club is never replaced for them. 'injury' (from any screen whose
+// clock gets there) holds the match, 'injury_sub' is that manager's choice, and 'injury_over' plays on
+// without him when INJURY_LIMIT runs out.
+//
 // 'ht_prepare' plays the second half out with the changes a manager has on screen, so it is
 // ready when they press Ready. It saves nothing and tells the browser nothing.
 //
 // POST { action: 'ready' | 'unready' | 'play' | 'pause' | 'speed' | 'halftime' | 'ht_prepare' | 'ht_ready' | 'finish'
-//        | 'manage' | 'change' | 'cancel', ... }
+//        | 'manage' | 'change' | 'cancel' | 'injury' | 'injury_sub' | 'injury_over', ... }
 
 const err = (error: string, status = 409) => NextResponse.json({ error }, { status });
 
 export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/live'>) {
   const { id } = await ctx.params;
-  const body = (await req.json().catch(() => ({}))) as { action?: string; speed?: string; vt?: number; change?: HalftimeChange | null };
+  const body = (await req.json().catch(() => ({}))) as { action?: string; speed?: string; vt?: number; change?: HalftimeChange | null; on?: string | null };
 
   const supabase = await createClient();
   const { data: auth } = await supabase.auth.getClaims();
@@ -114,6 +118,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (!side) return err('Only the two managers can start the match', 403);
         if (!live || (live.phase !== 'first_half' && live.phase !== 'second_half')) return err('The match is not running');
         if (!live.paused) return NextResponse.json({ ok: true });
+        if (live.injury) return err('A substitution is being made');
         const wait = live.phase === 'first_half' && live.anchor_vt === 0 ? KICKOFF_COUNTDOWN : RESUME_COUNTDOWN;
         await update({ paused: false, paused_by: null, managing: null, anchor_at: iso(now + wait * 1000) }, { paused: true });
         return NextResponse.json({ ok: true });
@@ -203,6 +208,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
       case 'cancel': {
         if (!side) return err('Only the two managers can change their team', 403);
         if (!live || (live.phase !== 'first_half' && live.phase !== 'second_half')) return err('Team management is open while the match is being played. At half-time, use the team talk.');
+        if (live.injury && body.action !== 'cancel') return err('Wait for the substitution first');
         const startAt = live.anchor_at ? Date.parse(live.anchor_at) : now;
         // where the match stands: held at the anchor while paused or counting down, else where the screen is
         const vt = live.paused || now < startAt ? live.anchor_vt : Math.max(live.anchor_vt, Number(body.vt) || 0);
@@ -230,31 +236,71 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         const change = body.change;
         if (!change || !Array.isArray(change.xi)) return err('Nothing to change', 400);
         delete change.talk; // team talks are for half-time
+        delete change.forHurt;
         // hold every screen while the rest of the match is simulated again
         if (!live.paused) await update({ paused: true, paused_by: side, anchor_vt: vt, anchor_at: iso(now) }, { paused: false });
         const at = Math.max(vt, ...lastAts(live.changes, live.phase));
-        const half = live.phase === 'first_half' ? 1 : 2;
-        const list: TimedChange[] = [...(live.changes ?? []), { at, half, side, change }];
-        const next = { ...live, changes: list };
-        const input = inputFromLive(next, half === 1 ? 'first' : 'final')!;
-        const results: (string | null)[] = [];
-        const sim = simulateReplay(input, results, true);
-        // the new change is the last in-play one; in-play changes come first in the list
-        const problem = results[list.length - 1];
-        if (problem !== null && problem !== undefined) return err(problem, 400);
-        if (results.length < list.length) return err('The match is over', 400);
-        await Promise.all([
-          storeReplay(admin, fixture.game_id, id, input, sim),
-          half === 2 ? storeMatch(admin, fixture as FixtureRef, next, live.ht_changes ?? {}, sim.m) : null,
-        ]);
+        const made = await makeChange(admin, fixture as FixtureRef, live, { at, half: live.phase === 'first_half' ? 1 : 2, side, change });
+        if (typeof made === 'string') return err(made, 400);
         // play on, unless the other manager is holding the match
         const resume = !live.paused || live.paused_by === side || live.paused_by === null;
         const ok = await update({
-          changes: list, managing: live.managing === side ? null : live.managing, anchor_vt: at,
+          changes: made, managing: live.managing === side ? null : live.managing, anchor_vt: at,
           ...(resume ? { paused: false, paused_by: null, anchor_at: iso(Date.now() + RESUME_COUNTDOWN * 1000) } : { anchor_at: iso(Date.now()) }),
         }, { phase: live.phase });
         if (!ok) return err('The match moved on before the change went in');
         return NextResponse.json({ ok: true, at });
+      }
+
+      // A screen's clock reached a player going down whose manager has to choose a substitute.
+      case 'injury': {
+        if (!live || (live.phase !== 'first_half' && live.phase !== 'second_half') || live.injury) return NextResponse.json({ ok: true });
+        const vt = Number(body.vt) || 0;
+        const m = runMatch(live.home_sheet!, live.away_sheet!, Number(live.seed), allChanges(live.changes, live.ht_changes), live.engine_version ?? UNMARKED_LIVE_ENGINE, { stopAt: vt, cache: true });
+        const e = openInjury(m.events, live.anchor_vt);
+        if (!e || e.t! > vt) return NextResponse.json({ ok: true });
+        const injury: InjuryHold = { side: e.team === 0 ? 'home' : 'away', id: e.players[0], t: e.t!, until: iso(Date.now() + INJURY_LIMIT * 1000), bench: availableSubs(m, e.team) };
+        // just past the injury, so the clock doesn't stop for it again
+        await update({ injury, paused: true, paused_by: null, managing: null, anchor_vt: injury.t + 0.01, anchor_at: iso(Date.now()) }, { phase: live.phase, anchor_at: live.anchor_at });
+        return NextResponse.json({ ok: true });
+      }
+
+      // The manager's choice: who comes on, or nobody.
+      case 'injury_sub': {
+        const inj = live?.injury;
+        if (!live || !inj) return err('The match has moved on. Use Team management to make the change.');
+        if (side !== inj.side) return err('Only his manager can replace him', 403);
+        if (inj.on) return NextResponse.json({ ok: true });
+        const resumed = () => ({ injury: null, paused: false, paused_by: null, anchor_at: iso(Date.now() + RESUME_COUNTDOWN * 1000) });
+        if (!body.on) {
+          await update(resumed(), { anchor_at: live.anchor_at });
+          return NextResponse.json({ ok: true });
+        }
+        if (!inj.bench.includes(body.on)) return err('He cannot come on', 400);
+        // Claimed first, with time to play the rest of the match out, so the hold can't run out halfway.
+        const claimed = iso(now);
+        if (!(await update({ injury: { ...inj, on: body.on, until: iso(now + 30_000) }, anchor_at: claimed }, { anchor_at: live.anchor_at }))) return err('The match has moved on. Use Team management to make the change.');
+        let made: TimedChange[] | string;
+        try {
+          made = await makeChange(admin, fixture as FixtureRef, live, { at: inj.t, half: live.phase === 'first_half' ? 1 : 2, side, change: { forHurt: { out: inj.id, in: body.on } } });
+        } catch (e) {
+          await update({ injury: inj }, { anchor_at: claimed });
+          throw e;
+        }
+        if (typeof made === 'string') {
+          await update({ injury: inj }, { anchor_at: claimed });
+          return err(made, 400);
+        }
+        if (!(await update({ ...resumed(), changes: made }, { anchor_at: claimed }))) return err('The match moved on before the change went in');
+        return NextResponse.json({ ok: true });
+      }
+
+      // Time ran out: his team plays on without him. Any screen can say so; the server's clock decides.
+      case 'injury_over': {
+        if (!live?.injury) return NextResponse.json({ ok: true });
+        if (now < Date.parse(live.injury.until) + INJURY_GRACE * 1000) return err('There is still time to choose');
+        await update({ injury: null, paused: false, paused_by: null, anchor_at: iso(now + RESUME_COUNTDOWN * 1000) }, { anchor_at: live.anchor_at });
+        return NextResponse.json({ ok: true });
       }
 
       case 'finish': {
@@ -277,4 +323,25 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
 function lastAts(changes: TimedChange[] | null | undefined, phase: string): number[] {
   const half = phase === 'first_half' ? 1 : 2;
   return (changes ?? []).filter((c) => c.at !== 'ht' && (c.half ?? 2) === half).map((c) => c.at as number);
+}
+
+/**
+ * Adds a change to a match in play, plays the rest out again and stores its replay (and in the second
+ * half its result). Returns every change made in play, or why this one can't go in.
+ */
+async function makeChange(admin: ReturnType<typeof createAdminClient>, fixture: FixtureRef, live: LiveRow, change: TimedChange): Promise<TimedChange[] | string> {
+  const list = [...(live.changes ?? []), change];
+  const next = { ...live, changes: list };
+  const input = inputFromLive(next, change.half === 1 ? 'first' : 'final')!;
+  const results: (string | null)[] = [];
+  const sim = simulateReplay(input, results, true);
+  // the new change is the last in-play one; in-play changes come first in the list
+  const problem = results[list.length - 1];
+  if (problem) return problem;
+  if (results.length < list.length) return 'The match is over';
+  await Promise.all([
+    storeReplay(admin, fixture.game_id, fixture.id, input, sim),
+    change.half === 2 ? storeMatch(admin, fixture, next, live.ht_changes ?? {}, sim.m) : null,
+  ]);
+  return list;
 }

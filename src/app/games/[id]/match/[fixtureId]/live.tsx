@@ -4,13 +4,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
-import { roleFit, slotLabel } from '@/lib/engine/formations';
+import { roleFit, slotLabel, slotRating } from '@/lib/engine/formations';
 import type { GoalReplay, Pacing, Speed } from '@/lib/engine/pacing';
 import { liveRatings, ratingMoment, unpackReplay, type HalftimeSide, type HalftimeState, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
-import { HALFTIME_LIMIT, type HalftimeChange, type LiveRow } from '@/lib/live-shared';
+import { HALFTIME_LIMIT, INJURY_LIMIT, type HalftimeChange, type InjuryHold, type LiveRow } from '@/lib/live-shared';
 import type { MatchEvent } from '@/lib/engine/types';
 import { PHILOSOPHY_LABEL } from '@/lib/engine/talks';
-import { Crest, Icon } from '@/components/ui';
+import { Crest, Icon, PlayerFace } from '@/components/ui';
+import { portraitUrl } from '@/lib/portraits';
 import { Figurine } from '@/components/Figurine';
 import type { Look } from '@/lib/kit';
 import type { Club, SquadPlayer } from '../../types';
@@ -98,15 +99,18 @@ export function makeTimeline(frames: Float32Array[], pacing: Pacing, replays: Go
   };
 }
 
-/** The live match time on every screen: anchor + elapsed real time at the agreed speed (held at the anchor while paused). */
-export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof makeTimeline> | null, htT: number, lastT: number, offset: number) {
+/**
+ * The live match time on every screen: anchor + elapsed real time at the agreed speed (held at the anchor while paused).
+ * It goes no further than stopAt, an injury whose manager has to choose a substitute, until the server holds the match there.
+ */
+export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof makeTimeline> | null, htT: number, lastT: number, offset: number, stopAt: number) {
   const [state, setState] = useState({ vt: 0, countdown: null as number | null, replay: null as { k: number; s: number } | null });
   useEffect(() => {
     if (!live || !timeline) return;
     let raf = 0;
     const anchorAt = live.anchor_at ? Date.parse(live.anchor_at) : 0;
     const base = timeline.realOf(live.anchor_vt, live.speed);
-    const cap = live.phase === 'second_half' || live.phase === 'done' ? lastT : htT;
+    const cap = live.phase === 'done' ? lastT : Math.min(stopAt, live.phase === 'second_half' ? lastT : htT);
     const step = () => {
       const now = Date.now() + offset;
       let vt: number;
@@ -117,7 +121,7 @@ export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof make
       else {
         const at = timeline.at(base + Math.max(0, now - anchorAt) / 1000, live.speed);
         vt = Math.min(cap, at.vt);
-        replay = at.replay;
+        replay = at.vt > cap ? null : at.replay;
       }
       const countdown = live.phase !== 'halftime' && !live.paused && anchorAt > now ? Math.ceil((anchorAt - now) / 1000) : null;
       setState((p) => (p.vt === vt && p.countdown === countdown && p.replay?.s === replay?.s ? p : { vt, countdown, replay }));
@@ -125,7 +129,7 @@ export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof make
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [live, timeline, htT, lastT, offset]);
+  }, [live, timeline, htT, lastT, offset, stopAt]);
   return state;
 }
 
@@ -301,6 +305,80 @@ function useSquad(m: MatchView, team: 0 | 1) {
   })), [m, team, overalls]);
 }
 
+/** Below eleven after a red card, with a hurt player's place still empty too: pick who fills it. */
+function FillGap({ side, squad, xi, subsLeft, onPick }: { side: HalftimeSide | null; squad: SquadPlayer[]; xi: string[]; subsLeft: number; onPick: (xi: string[]) => void }) {
+  const gone = side?.hurt?.find((id) => xi.includes(id));
+  if (!side || !gone || subsLeft <= 0) return null;
+  const name = (id: string) => squad.find((p) => p.id === id)?.short_name ?? '';
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="lbl">{name(gone)} is injured. Bring someone on for him</span>
+      <div className="row" style={{ gap: 8 }}>
+        {side.available.filter((id) => !xi.includes(id)).map((id) => (
+          <button key={id} className="btn small" onClick={() => onPick(xi.map((x) => (x === gone ? id : x)))}>{name(id)}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- injuries
+
+/** Seconds left to replace a hurt player, on the server's clock. */
+export function useInjuryClock(injury: InjuryHold | null, offset: number) {
+  const [now, setNow] = useState(() => Date.now());
+  const on = !!injury;
+  useEffect(() => { if (!on) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [on]);
+  return injury ? Math.max(0, Math.min(INJURY_LIMIT, Math.ceil((Date.parse(injury.until) - now - offset) / 1000))) : 0;
+}
+
+/**
+ * A player of yours is hurt and the match is held: tap who comes on, best man for his position first.
+ * Nobody is sent on for you: when the time runs out the team plays on without him.
+ */
+export function InjurySub({ m, injury, left, onPick, err }: { m: MatchView; injury: InjuryHold; left: number; onPick: (id: string | null) => void; err: string | null }) {
+  const team = injury.side === 'away' ? 1 : 0;
+  const squad = useSquad(m, team);
+  const slot = m.slotAt(injury.id, injury.t).last;
+  const name = m.byId.get(injury.id)?.shortName ?? 'Your player';
+  const options = useMemo(() => squad.filter((p) => injury.bench.includes(p.id))
+    .map((p) => ({ p, now: slot ? slotRating(p.overall ?? 0, p.roles, slot.role) : p.overall ?? 0, fit: slot ? roleFit(p.roles, slot.role) : 1 }))
+    .sort((a, b) => b.now - a.now || b.fit - a.fit), [squad, injury.bench, slot]);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { box.current?.focus(); }, []);
+  const off = left === 0;
+  return (
+    <div className="modal-scrim">
+      <div className="modal" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`${name} is injured. Who comes on?`} style={{ ['--modal-w' as string]: '480px', outline: 'none' }}>
+        <div className="sheet-head">
+          <span className="px" style={{ fontSize: 24 }}>{name} is injured</span>
+          <span className="px" role="timer" aria-label={`${left} seconds left`} style={{ fontSize: 30, color: left <= 5 ? 'var(--red-l)' : 'var(--gold)' }}>{left}</span>
+        </div>
+        <div style={{ height: 8, background: 'var(--ground-2)', flexShrink: 0 }} aria-hidden="true"><div style={{ height: '100%', width: `${(100 * left) / INJURY_LIMIT}%`, background: left <= 5 ? 'var(--red)' : 'var(--gold)' }} /></div>
+        <div style={{ padding: '14px 24px', borderBottom: '2px solid var(--ink)' }}>
+          <b>Who comes on{slot ? ` at ${slotLabel(slot)}` : ''}?</b> <span className="muted" style={{ fontSize: 14 }}>The match is held. If you don&apos;t choose in time, you play on without him.</span>
+        </div>
+        <div className="lineup-list" style={{ overflowY: 'auto' }}>
+          {options.map(({ p, now, fit }) => (
+            <button key={p.id} type="button" className="lineup-row injury-pick" disabled={off} onClick={() => onPick(p.id)}>
+              <PlayerFace id={p.id} name={p.name} role={p.roles[0]} portrait={portraitUrl(p.id)} size={32} />
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span className="lineup-pname">{p.name}</span>
+                <span className="mono muted" style={{ fontSize: 11 }}>{p.roles.join(' ')}{fit < 0.9 ? ' · Out of position' : ''}</span>
+              </span>
+              <span className="px" style={{ fontSize: 20, color: fit < 0.9 ? '#a8700c' : undefined }}>{now || ''}</span>
+            </button>
+          ))}
+        </div>
+        {err && <p className="err" style={{ padding: '8px 24px', margin: 0 }}>{err}</p>}
+        <div style={{ padding: '14px 24px', borderTop: '2px solid var(--ink)' }}>
+          <button className="btn" disabled={off} onClick={() => onPick(null)}>Play on without him</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Half-time: both managers can make subs and change shape and plan, then ready up. */
 export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosing, err, busy, talksOn = true, look = null, awaited = false }: {
   /** Other managers wait for this match: it restarts when the clock runs out, with what is on screen. */
@@ -382,9 +460,12 @@ export function Halftime({ m, ht, live, clubs, mySide, offset, onReady, onChoosi
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {MAX_SUBS}</span>
           </div>
           {full ? (
-            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} familiarity={m.teams[team].familiarity} />
+            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} hurt={side?.hurt} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} familiarity={m.teams[team].familiarity} />
           ) : (
-            <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={cur.mentality} onChange={(v) => setPlan({ ...cur, mentality: v })} />
+            <>
+              <FillGap side={side} squad={squad} xi={cur.xi} subsLeft={subsLeft - incoming} onPick={(xi) => setPlan({ ...cur, xi })} />
+              <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={cur.mentality} onChange={(v) => setPlan({ ...cur, mentality: v })} />
+            </>
           )}
           {(!withTalk || plan) && (
             <div className="row" style={{ gap: 12 }}>
@@ -452,9 +533,12 @@ export function TeamManagement({ m, state, clubs, mySide, onConfirm, onCancel, b
             <span className="lbl" style={{ color: 'var(--ink)' }}>Subs left {Math.max(0, subsLeft - incoming)} of {MAX_SUBS}</span>
           </div>
           {full ? (
-            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} familiarity={m.teams[team].familiarity} />
+            <LineupEditor squad={squad} value={cur} onChange={setPlan} locked={locked} hurt={side?.hurt} maxSubs={subsLeft} baseXI={start!.xi} kitColor={clubs[team].primary_color} familiarity={m.teams[team].familiarity} />
           ) : (
-            <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={cur.mentality} onChange={(v) => setPlan({ ...cur, mentality: v })} />
+            <>
+              <FillGap side={side} squad={squad} xi={cur.xi} subsLeft={subsLeft - incoming} onPick={(xi) => setPlan({ ...cur, xi })} />
+              <PlanChoice kind="mentality" label="Mentality" options={MENTALITIES} value={cur.mentality} onChange={(v) => setPlan({ ...cur, mentality: v })} />
+            </>
           )}
           <div className="row" style={{ gap: 12 }}>
             <button className="btn primary" disabled={busy || !plan || incoming > subsLeft}

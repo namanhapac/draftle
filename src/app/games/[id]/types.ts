@@ -1,6 +1,7 @@
 // Shapes the game room reads from Supabase, plus small shared helpers.
 import type { Player } from '@/lib/engine/types';
 import type { Look } from '@/lib/kit';
+import type { InjuryHold } from '@/lib/live-shared';
 
 /** Who runs a club: a person (their manager figurine) or a bot. Keyed by club id. */
 export interface Manager { name: string; look: Look | null; bot: boolean; staff?: boolean }
@@ -30,8 +31,8 @@ export interface Fixture {
 export interface SquadPlayer { id: string; name: string; short_name: string; nation: string; roles: string[]; attrs: Player['attrs']; overall: number | null; kit_number: number | null; foot?: string | null; weak_foot?: number | null; traits?: string[] | null }
 
 /** The bits of a live match the game room needs (see live_matches). */
-export interface LiveLite { fixture_id: string; phase: 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done'; home_ready: boolean; away_ready: boolean; phase_at: string; paused: boolean; speed: 'slow' | 'normal' | 'fast'; anchor_at: string | null; starts_at: string | null }
-export const LIVE_LITE = 'fixture_id, phase, home_ready, away_ready, phase_at, paused, speed, anchor_at, starts_at';
+export interface LiveLite { fixture_id: string; phase: 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done'; home_ready: boolean; away_ready: boolean; phase_at: string; paused: boolean; speed: 'slow' | 'normal' | 'fast'; anchor_at: string | null; starts_at: string | null; injury?: InjuryHold | null }
+export const LIVE_LITE = 'fixture_id, phase, home_ready, away_ready, phase_at, paused, speed, anchor_at, starts_at, injury';
 export const isLive = (l?: LiveLite) => !!l && (l.phase === 'first_half' || l.phase === 'halftime' || l.phase === 'second_half');
 
 export const CLUB_COLUMNS =

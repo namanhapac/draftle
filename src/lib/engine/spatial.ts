@@ -740,6 +740,8 @@ export class SpatialMatch {
   private nextFiller = 6;
   private recentPoss: [number, number] = [0, 0];
   private lastAutoSub: [number, number] = [-99, -99];
+  /** Hurt players off the pitch whose place their manager can still fill. */
+  private hurt: { id: string; team: 0 | 1; slot: Slot; duty?: string; x: number; y: number; t: number }[] = [];
 
   // Ball
   private ball = { x: W / 2, y: H / 2, z: 0 };
@@ -889,7 +891,7 @@ export class SpatialMatch {
     this.tactics[team] = { ...this.tactics[team], ...t };
     this.plans[team] = null;
   }
-  /** An absent manager's assistant takes over (or hands back): tired players come off and the side reacts to the score. */
+  /** An absent manager's assistant takes over (or hands back): the side reacts to the score (before 0.22 tired players came off too). */
   setAssistant(team: 0 | 1, on: boolean) {
     if (this.b6) this.assistant[team] = on;
   }
@@ -931,10 +933,16 @@ export class SpatialMatch {
   setShape(team: 0 | 1, formation: string, ids: string[], duties?: (string | null | undefined)[]): boolean {
     const slots = FORMATIONS[formation];
     if (!slots) return false;
-    const on = new Set(this.onPitch(team).map((o) => o.player.id));
+    const on = new Set([...this.onPitch(team).map((o) => o.player.id), ...this.hurtOf(team).map((h) => h.id)]);
     if (ids.some((id) => !on.has(id)) || new Set(ids).size !== ids.length || ids.length !== on.size) return false;
     const use = slots.slice(0, ids.length);
     ids.forEach((id, i) => {
+      const gap = this.hurt.find((h) => h.id === id);
+      if (gap) {
+        gap.slot = use[i];
+        gap.duty = validDuty(use[i], duties ? duties[i] : gap.duty);
+        return;
+      }
       const st = this.states.get(id)!;
       st.slot = use[i];
       st.duty = validDuty(use[i], duties ? duties[i] : st.duty);
@@ -947,22 +955,37 @@ export class SpatialMatch {
     return true;
   }
 
+  /** Hurt players whose place is still empty, with the slot each left. */
+  hurtOf(team: 0 | 1): { id: string; slot: Slot; duty?: string }[] {
+    return this.hurt.filter((h) => h.team === team);
+  }
+
   substitute(team: 0 | 1, outId: string, inId: string): boolean {
     const out = this.states.get(outId);
     const inn = this.states.get(inId);
     if (!out || !inn || out.team !== team || inn.team !== team) return false;
-    if (!out.slot || inn.slot || inn.appeared || inn.sentOff || this.subsUsed[team] >= SPATIAL.maxSubs) return false;
-    inn.slot = out.slot;
-    inn.duty = out.duty;
+    const gap = this.hurt.find((h) => h.id === outId);
+    const slot = out.slot ?? gap?.slot;
+    if (!slot || inn.slot || inn.appeared || inn.sentOff || this.subsUsed[team] >= SPATIAL.maxSubs) return false;
+    inn.slot = slot;
+    inn.duty = gap ? gap.duty : out.duty;
     inn.appeared = true;
     inn.minutesOn = Math.floor(this.minute);
-    out.slot = null;
-    out.minutesOff = Math.floor(this.minute);
-    this.slotLog.push({ t: this.t, id: inId, slot: inn.slot }, { t: this.t, id: outId, slot: null });
+    this.slotLog.push({ t: this.t, id: inId, slot: inn.slot });
     this.subsUsed[team]++;
-    const ob = this.bodies.get(outId)!;
-    const nb = this.spawn(inId, ob.x, ob.y);
-    this.replaceBody(ob, nb);
+    if (gap) {
+      this.hurt = this.hurt.filter((h) => h !== gap);
+      // straight away he takes the place where the man went down, later he comes on from the touchline
+      this.spawn(inId, gap.x, this.t === gap.t ? gap.y : 0);
+      this.tfCache = null;
+    } else {
+      out.slot = null;
+      out.minutesOff = Math.floor(this.minute);
+      this.slotLog.push({ t: this.t, id: outId, slot: null });
+      const ob = this.bodies.get(outId)!;
+      const nb = this.spawn(inId, ob.x, ob.y);
+      this.replaceBody(ob, nb);
+    }
     // The change takes time: play waits for it (several made at the same stoppage share it).
     const r = this.restart;
     if (this.br && this.bs === 'dead' && r && r.kind !== 'kickoff') {
@@ -1474,8 +1497,11 @@ export class SpatialMatch {
       const games = this.rng.weighted([1, 2, 3, 4, 5, 6], (g) => ({ 1: 45, 2: 25, 3: 15, 4: 8, 5: 4, 6: 3 })[g]!);
       o.st.injured = true;
       this.injuriesThisMatch[t]++;
-      this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team: t, kind: 'injury', players: [o.id], importance: 2, injuryGames: games, t: this.t });
-      const sub = this.bestBenchFor(t, o.st.slot!.role);
+      // A person decides who comes on for him, if anyone still can.
+      const choice = this.byHand(t) && this.subsUsed[t] < SPATIAL.maxSubs && [...this.states.values()].some((s) => s.team === t && !s.slot && !s.appeared && !s.sentOff && !s.injured);
+      this.push({ minute: this.clockMinute(), extra: this.clockExtra(), team: t, kind: 'injury', players: [o.id], importance: 2, injuryGames: games, ...(choice ? { choice } : {}), t: this.t });
+      if (choice) this.hurt.push({ id: o.id, team: t, slot: o.st.slot!, duty: o.st.duty, x: o.x, y: o.y, t: this.t });
+      const sub = this.byHand(t) ? undefined : this.bestBenchFor(t, o.st.slot!.role);
       if (!sub || !this.substitute(t, o.id, sub)) {
         o.st.slot = null;
         o.st.minutesOff = Math.floor(this.minute);
@@ -4280,11 +4306,16 @@ export class SpatialMatch {
     }
   }
 
+  /** Every substitution of this side is its manager's to make (0.22), there or not. */
+  private byHand(t: 0 | 1): boolean {
+    return !!this.teams[t].managed && this.opts.injuries !== 1;
+  }
+
   private autoSubs() {
     if (this.minute < 58) return;
     for (const t of [0, 1] as const) {
-      // A person's club is theirs to change (half-time for now); only bots are managed by the engine.
-      if (this.teams[t].managed && !this.assistant[t]) continue;
+      // A person's club is theirs to change; only bots are managed by the engine.
+      if (this.byHand(t) || (this.teams[t].managed && !this.assistant[t])) continue;
       if (this.subsUsed[t] >= SPATIAL.maxSubs - 1) continue;
       if (this.minute - this.lastAutoSub[t] < 5) continue;
       // Chasing the game, he goes to his bench sooner, for the men up front first.
