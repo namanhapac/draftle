@@ -340,8 +340,13 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 
 /* ---------- match viewer ---------- */
 /* match screen: the pitch across the page (as tall as the screen allows), the latest line under it, then commentary + stats */
-.match-page { padding-top: 16px; }
-.match-page > * { width: min(100%, max(880px, calc((100vh - 250px) * 1.5))); margin-left: auto; margin-right: auto; }
+.match-page { --pitch-w: min(100%, 1184px, max(880px, calc((100vh - 250px) * 1.5))); padding-top: 16px; max-width: 1652px; }
+.match-page > * { width: min(100%, calc(var(--pitch-w) + 420px)); margin-left: auto; margin-right: auto; }
+/* the pitch keeps its size; the card beside it takes the room that is left (320 to 400px), or goes under it at the pitch's width */
+.match-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; }
+.match-stage { flex: 0 0 var(--pitch-w); min-width: 0; }
+.match-side { position: relative; flex: 1 1 320px; min-width: 0; min-height: 540px; max-width: min(var(--pitch-w), max(400px, calc((var(--pitch-w) + 340px - 100%) * 9999))); }
+.match-card { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
 .match-stage { display: flex; flex-direction: column; gap: 12px; }
 .match-screen { border: 2px solid var(--ink); border-radius: 4px; overflow: hidden; box-shadow: 4px 4px 0 var(--ink); }
 .pitch-box { position: relative; }
@@ -357,11 +362,8 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 .replay-badge { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--red); color: var(--on-red); border: 2px solid var(--ink); border-radius: 4px; box-shadow: 3px 3px 0 var(--ink); pointer-events: none; }
 .replay-badge .px { font-size: 18px; text-transform: uppercase; letter-spacing: .06em; }
 .pitch-box.replaying svg { filter: saturate(.8); }
-.match-below { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 20px; height: 540px; margin-top: 24px; }
-/* both cards are the same height and scroll inside, so nothing leaves a gap under the shorter one */
-.match-below > .panel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .deck-tabs { display: flex; border-bottom: 2px solid var(--ink); flex-shrink: 0; }
-.deck-tabs button { flex: 1; min-height: 50px; padding: 0 12px; border: 0; border-right: 2px solid var(--ink); background: var(--card); color: #6f6758; font-family: var(--label); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.deck-tabs button { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 50px; padding: 0 8px; border: 0; border-right: 2px solid var(--ink); background: var(--card); color: #6f6758; font-family: var(--label); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
 .deck-tabs button:last-child { border-right: 0; }
 .deck-tabs button[aria-selected='true'] { background: var(--ink); color: var(--ground); }
 .deck-tabs button:not([aria-selected='true']):hover { color: var(--ink); background: var(--ground-2); }
@@ -372,7 +374,7 @@ table.t th.num { text-align: right; font-family: var(--label); font-size: 10px; 
 .moment.goal { background: var(--ink); color: var(--ground); }
 .moment.goal .m { color: var(--gold); }
 .deck-teams .seg button { min-height: 36px; padding: 4px 12px; font-size: 13px; }
-@media (max-width: 820px) { .match-below { grid-template-columns: 1fr; height: auto; } .match-below > .panel { height: 440px; } .match-page > * { width: 100%; } .caption { font-size: 15px; min-height: 0; } }
+@media (max-width: 820px) { .match-page > *, .match-stage, .match-side { width: 100%; flex-basis: 100%; max-width: 100%; } .caption { font-size: 15px; min-height: 0; } }
 .feed { list-style: none; margin: 0; padding: 0; max-height: 640px; overflow-y: auto; }
 .feed li { display: flex; gap: 12px; padding: 10px 16px; border-bottom: 2px solid var(--ground-2); font-size: 14px; line-height: 1.4; }
 .feed li .m { font-family: var(--mono); font-size: 12px; font-weight: 700; width: 38px; flex-shrink: 0; padding-top: 1px; }
@@ -546,11 +548,11 @@ button.ng-seat:hover .ng-open { border-color: var(--red); color: var(--red); }
 
 /* ---------- live match ---------- */
 /* commentary stays as tall as the pitch column and scrolls inside */
-.match-feed .feed { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
-.match-feed .feed li { font-size: 16px; padding: 12px 18px; }
-.match-feed .feed li .m { font-size: 14px; width: 44px; }
+.match-card .feed { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
+.match-card .feed li { font-size: 15px; padding: 11px 16px; }
+.match-card .feed li .m { font-size: 14px; width: 44px; }
 .lineups { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 24px; }
-@media (max-width: 820px) { .lineups { grid-template-columns: 1fr; } .match-feed .feed { max-height: none; } }
+@media (max-width: 820px) { .lineups { grid-template-columns: 1fr; } }
 .seg button:disabled { cursor: default; opacity: .75; }
 .seg button[aria-pressed="true"]:disabled { opacity: 1; }
 
@@ -616,7 +618,7 @@ button.bar-chip { background: none; color: inherit; font: inherit; cursor: point
 .px-range input[type='range']:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--red); outline-offset: 2px; }
 
 /* Season room */
-.bar-home { display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 12px; border: 2px solid var(--ink-2); border-radius: 4px; color: var(--ground); text-decoration: none; flex-shrink: 0; }
+.bar-home { background: none; cursor: pointer; display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 12px; border: 2px solid var(--ink-2); border-radius: 4px; color: var(--ground); text-decoration: none; flex-shrink: 0; }
 .bar-home:hover { border-color: var(--ground); color: var(--ground); }
 .club-switch { display: inline-flex; align-items: center; gap: 14px; padding: 6px 12px 6px 6px; background: none; border: 2px solid transparent; border-radius: 4px; cursor: pointer; color: var(--ink); }
 .club-switch:hover, .club-switch[aria-expanded='true'] { border-color: var(--ink); background: var(--card); }

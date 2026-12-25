@@ -30,6 +30,9 @@ export const NO_FILTERS: Filters = {
   available: false, fits: false, hideOut: false, sort: 'price', asc: false,
 };
 
+/** Every filter off. The sorting stays, unless it sorted by the role that is now off. */
+export const clearFilters = (f: Filters): Filters => ({ ...NO_FILTERS, sort: f.sort === 'fit' ? 'price' : f.sort, asc: f.sort !== 'fit' && f.asc });
+
 /** How many filters differ from the defaults (shown on the Filter button). */
 export function activeCount(f: Filters) {
   return (f.lines.length ? 1 : 0) + (f.positions.length ? 1 : 0) + (f.role ? 1 : 0) + (f.price ? 1 : 0) + (f.ovr ? 1 : 0)
