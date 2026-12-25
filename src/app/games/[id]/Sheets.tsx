@@ -7,19 +7,20 @@ import { asClubLook, kitColours, legacyLook, type ClubDraft } from '@/lib/club-l
 import type { Club, Game } from './types';
 import { DemoMode } from './demo';
 
-/** A panel that slides over the right of the game room. Esc or the scrim closes it. */
-export function Sheet({ title, onClose, width = 520, children }: { title: string; onClose: () => void; width?: number; children: React.ReactNode }) {
+/** A panel that slides over the right of the game room. Esc or the scrim closes it, unless `firm`: then only the buttons inside it do. */
+export function Sheet({ title, onClose, width = 520, firm, children }: { title: string; onClose: () => void; width?: number; firm?: boolean; children: React.ReactNode }) {
   useEffect(() => {
+    if (firm) return;
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  }, [onClose, firm]);
   return (
-    <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="sheet-scrim" onClick={(e) => { if (!firm && e.target === e.currentTarget) onClose(); }}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label={title} style={{ ['--sheet-w' as string]: `${width}px` }}>
         <div className="sheet-head">
           <span className="px" style={{ fontSize: 24 }}>{title}</span>
-          <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={12} /></button>
+          {!firm && <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={12} /></button>}
         </div>
         <div style={{ padding: 24 }}>{children}</div>
       </div>

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { clock, Narrator, worthTelling } from '@/lib/engine/commentary';
@@ -56,6 +57,7 @@ export interface DemoMatch { fixture: Fixture; clubs: [Club, Club]; row: MatchRo
 
 export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fixtureId: string; userId: string; demo?: DemoMatch }) {
   const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
   const [fixture, setFixture] = useState<Fixture | null>(demo?.fixture ?? null);
   const [clubs, setClubs] = useState<[Club, Club] | null>(demo?.clubs ?? null);
   const [row, setRow] = useState<MatchRow | null>(demo?.row ?? null);
@@ -149,8 +151,12 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     </>
   );
 
+  // Before kick-off, a manager's place is the Kick-off tab: ready, lineup and waiting are all there.
+  const early = !isDemo && !!mySide && fixture?.status === 'scheduled' && (!live || live.phase === 'pregame');
+  useEffect(() => { if (loaded && early) router.replace(`/games/${gameId}`); }, [loaded, early, router, gameId]);
+
   if (err && !fixture) return <>{appbar}<div className="narrow"><div className="empty">{err}</div></div></>;
-  if (!loaded || !fixture || !clubs) return <>{appbar}<Loader /></>;
+  if (!loaded || !fixture || !clubs || early) return <>{appbar}<Loader /></>;
 
   const phase = live?.phase;
   const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
@@ -160,15 +166,13 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   }
 
   if (fixture.status !== 'played') {
-    const myClub = mySide === 'home' ? clubs[0] : mySide === 'away' ? clubs[1] : null;
     return (
       <>
         {appbar}
         <div className="page" style={{ maxWidth: 980 }}>
           <div style={{ textAlign: 'center', marginBottom: 24 }}><span className="lbl">{stageLabel(fixture)}</span></div>
           <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) 280px' }}>
-            <Pregame clubs={clubs} live={live} mySide={mySide} myLineupSet={(myClub?.starting_xi?.length ?? 0) === 11} busy={busy || fixture.status === 'playing'}
-              onReady={() => act('ready')} onUnready={() => act('unready')} err={actionErr} />
+            <Pregame clubs={clubs} live={live} />
             <Watchers list={watchers} clubs={clubs} />
           </div>
         </div>

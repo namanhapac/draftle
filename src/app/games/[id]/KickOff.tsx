@@ -49,10 +49,10 @@ function useNow(until: number) {
   return now;
 }
 
-export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, onTab, onKickOff, onStartClock }: {
+export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, onLineup, onTheirSquad, onKickOff, onStartClock }: {
   game: Game; clubs: Club[]; fixtures: Fixture[]; lives: LiveLite[]; picks: Pick[]; byId: Map<string, Footballer>;
   managers: Map<string, Manager>; myClub?: Club; userId: string; squadSize: number;
-  onTab: (t: 'squad' | 'table') => void; onKickOff: (fixtureId: string) => Promise<void>; onStartClock: () => Promise<void>;
+  onLineup: () => void; onTheirSquad: (clubId: string) => void; onKickOff: (fixtureId: string) => Promise<void>; onStartClock: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const again = useRematch(game, clubs, userId, useContext(DemoMode));
@@ -210,17 +210,22 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
                 <>
                   <p style={{ margin: 0 }}>Kick-off opens when {others.length === 1 ? 'the match above is' : 'the matches above are'} finished.</p>
                   {clock}
-                  {!lineupSet && <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>}
+                  {!lineupSet && <button className="btn primary ko-cta" onClick={onLineup} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>}
                 </>
               ) : meReady ? (
-                <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="clock" size={16} /> {them?.is_bot ? 'Starting the match…' : `Waiting for ${them?.name}`}</Link>
+                <p className="ko-wait" role="status"><span className="flick"><Icon name="clock" size={16} /></span> {them?.is_bot ? 'Starting the match…' : `Waiting for ${them?.name}`}</p>
               ) : !lineupSet ? (
-                <button className="btn primary ko-cta" onClick={() => onTab('squad')} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
+                <button className="btn primary ko-cta" onClick={onLineup} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
               ) : (
                 <button className="btn primary ko-cta" onClick={ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
               )}
               {startsAt && !live && counting == null && <p role="status" style={{ margin: 0 }}><StartsWithout at={startsAt} me meReady={meReady} lineupSet={lineupSet} them={them?.name} /></p>}
-              {lineupSet && !live && counting == null && <button className="btn small" onClick={() => onTab('squad')}><Icon name="list" size={12} /> Change lineup</button>}
+              {!live && counting == null && (
+                <div className="ko-more">
+                  {them && <button className="btn small" onClick={() => onTheirSquad(them.id)}><Icon name="shirt" size={12} /> See their squad</button>}
+                  {lineupSet && <button className="btn small" onClick={onLineup}><Icon name="list" size={12} /> Change lineup</button>}
+                </div>
+              )}
             </>
           ) : done && again.can ? (
             <>
