@@ -1,8 +1,8 @@
-// Signed-in home: turns rows from Supabase into what the home page shows.
+// Signed-in home: your past games, stats and trophies from the rows in Supabase. What is still going on comes from next-steps.ts.
 import type { ResultCard } from '@/lib/first/card';
 import type { DailyRow } from '@/lib/first/daily';
 import { asLook, shortName, type Look } from '@/lib/kit';
-import { snake, tableFor, type Club as RoomClub, type Fixture as RoomFixture } from './[id]/types';
+import { tableFor, type Club as RoomClub, type Fixture as RoomFixture } from './[id]/types';
 
 export interface HGame { id: string; name: string; mode: 'league' | 'tournament' | 'quick'; status: 'lobby' | 'drafting' | 'in_season' | 'finished' | 'cancelled'; lobby_code: string; max_players: number; squad_size: number; pick_no: number; pick_deadline: string | null; created_at: string; started_at: string | null; rematch_id?: string | null }
 export interface HClub { id: string; game_id: string; name: string; short_code: string; owner_id: string | null; is_bot: boolean; manager_name: string | null; manager_look: unknown; draft_position: number | null; primary_color: string; secondary_color: string; club_look?: unknown; formation: string; mentality: string; tactics: Record<string, string> | null; created_at: string }
@@ -17,25 +17,30 @@ export interface HProfile { id: string; display_name: string; manager_look: unkn
 /** A friend's match against one of your saved teams (my_dares). */
 export interface HDare { code: string; card: ResultCard }
 
-export interface Mgr { name: string; look: Look | null; me: boolean; bot: boolean; onClock?: boolean }
-export interface Row {
-  gameId: string; game: string; mode: HGame['mode']; kind: 'live' | 'lobby' | 'done';
-  club: HClub; home: string; away?: string; score?: string; suffix?: string;
-  managers: Mgr[]; when: string; pos: string; champion: boolean; sort: number;
+export interface Mgr { name: string; look: Look | null }
+/** A game that is over. */
+export interface Past {
+  gameId: string; game: string; mode: HGame['mode']; club: HClub; managers: Mgr[];
+  /** Played head to head: both clubs and the score, and its match to watch again. */
+  home?: string; away?: string; score?: string; matchId?: string;
+  /** A season: where you ended. */
+  place?: string;
+  result: string; date: string; sort: number;
 }
-export interface UpNext {
-  href: string; game: string; tag: string; title: string; managers: Mgr[];
-  /** A dare: the friend's club, and its code to remember that you opened it. */
-  dare?: { code: string; club: ResultCard['clubs'][0] };
-  deadline: string | null; big?: string; cta: string; icon: 'play' | 'clock' | 'shirt' | 'user' | 'ball';
+/** Something another manager started for you: a rematch waiting, or a friend's match against your saved team. */
+export interface Offer {
+  href: string; tag: 'rematch' | 'dare'; title: string; sub: string; cta: string;
+  /** The finished game whose rematch this is. */
+  again?: string;
+  look?: Look | null; club?: ResultCard['clubs'][0]; code?: string;
 }
 export interface Stats { played: number; won: number; titles: number; formation: string; tactic: string; possession: number | null; xg: number | null; xga: number | null }
 /** Today's draft (UTC day), and your place once you have played it. */
 export interface HDaily { day: string; played: { place: string; players: number } | null }
-export interface HomeModel { daily: HDaily; rows: Row[]; upNext: UpNext | null; stats: Stats; trophies: { game: string }[] }
+export interface HomeModel { daily: HDaily; history: Past[]; rematch: Offer | null; dare: Offer | null; stats: Stats; trophies: { game: string }[] }
 
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
-const isToday = (iso: string | null) => !!iso && new Date(iso).toDateString() === new Date().toDateString();
+const dayOrToday = (iso: string | null) => (iso && new Date(iso).toDateString() === new Date().toDateString() ? 'Today' : day(iso));
 const ord = (n: number) => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
 const mostCommon = (xs: string[]) => {
   const m = new Map<string, number>();
@@ -57,16 +62,13 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
   const prof = new Map(profiles.map((p) => [p.id, p]));
   const gameById = new Map(games.map((g) => [g.id, g]));
   const mgr = (c: HClub): Mgr => c.is_bot || !c.owner_id
-    ? { name: c.manager_name ?? 'Bot', look: asLook(c.manager_look), me: false, bot: true }
-    : { name: c.owner_id === userId ? 'You' : shortName(prof.get(c.owner_id)?.display_name ?? 'Manager'), look: asLook(prof.get(c.owner_id)?.manager_look), me: c.owner_id === userId, bot: false };
+    ? { name: c.manager_name ?? 'Bot', look: asLook(c.manager_look) }
+    : { name: shortName(prof.get(c.owner_id)?.display_name ?? 'Manager'), look: asLook(prof.get(c.owner_id)?.manager_look) };
   const statsBy = new Map(matches.map((m) => [m.fixture_id, m.stats]));
   const matchBy = new Map(matches.map((m) => [m.fixture_id, m]));
 
-  const rows: Row[] = [];
-  // what waits for you, first things first: your pick, a draft, a match, a friend's dare, a lobby.
-  // With none of these, home deals the first cards of a new match.
-  let upNext: (UpNext & { rank: number }) | null = null;
-  const offer = (u: UpNext, rank: number) => { if (!upNext || rank < upNext.rank) upNext = { ...u, rank }; };
+  const history: Past[] = [];
+  let rematch: Offer | null = null;
   let played = 0, won = 0;
   const poss: number[] = [], xg: number[] = [], xga: number[] = [];
   const shapes: string[] = [], plans: string[] = [];
@@ -79,7 +81,6 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
     const fx = fixtures.filter((f) => f.game_id === g.id);
     const mineFx = fx.filter((f) => f.home_club_id === me.id || f.away_club_id === me.id);
     const name = (id: string) => inGame.find((c) => c.id === id)?.name ?? '?';
-    const managers = inGame.map(mgr);
 
     for (const f of mineFx) {
       if (f.status !== 'played') continue;
@@ -124,57 +125,35 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
       if (g.status === 'finished' && champion) trophies.push({ game: g.name });
     }
 
-    const lastPlayed = [...mineFx].filter((f) => f.status === 'played').sort((a, b) => (b.played_at ?? '').localeCompare(a.played_at ?? '') || b.matchday - a.matchday)[0];
-    const nextFx = [...mineFx].filter((f) => f.status !== 'played').sort((a, b) => a.matchday - b.matchday)[0];
-    const totalDays = new Set(fx.map((f) => f.matchday)).size;
-    const base = { gameId: g.id, game: g.name, mode: g.mode, club: me, managers, champion };
-
-    if (g.status === 'lobby') {
-      rows.push({ ...base, kind: 'lobby', home: me.name, suffix: 'lobby', when: `${inGame.length} / ${g.max_players} seats`, pos: '–', sort: 2e13 + Date.parse(g.created_at) });
-      // a lobby nobody has started in two days no longer comes first
-      if (Date.now() - Date.parse(g.created_at) < 2 * 86400_000) offer({ href: `/games/${g.id}`, game: g.name, tag: 'Lobby', title: `${inGame.length} / ${g.max_players} seats`, managers, deadline: null, big: g.lobby_code, cta: 'Open lobby', icon: 'user' }, 4);
-    } else if (g.status === 'drafting') {
-      const n = inGame.length || 1;
-      const onClock = inGame.find((c) => c.draft_position === snake(g.pick_no, n));
-      const myPick = onClock?.id === me.id;
-      const total = n * g.squad_size;
-      rows.push({ ...base, kind: 'live', home: me.name, suffix: 'draft', when: myPick ? 'Your pick' : `${isToday(g.started_at) ? 'Today, ' : ''}pick ${g.pick_no + 1}`, pos: '–', sort: 3e13 + Date.parse(g.started_at ?? g.created_at) });
-      offer({
-        href: `/games/${g.id}`, game: g.name, tag: `Draft live · pick ${g.pick_no + 1} / ${total}`, title: myPick ? 'Your pick' : `${onClock?.name ?? ''} on the clock`,
-        managers: managers.map((m, i) => ({ ...m, onClock: inGame[i].id === onClock?.id })), deadline: g.pick_deadline, cta: myPick ? 'Pick now' : 'Open draft', icon: myPick ? 'play' : 'clock',
-      }, myPick ? 0 : 1);
-    } else {
-      const f = lastPlayed ?? nextFx;
-      const head = f ? { home: name(f.home_club_id), away: name(f.away_club_id), score: f.status === 'played' ? `${f.home_score}-${f.away_score}` : undefined } : { home: me.name };
-      const over = g.status === 'finished' || g.status === 'cancelled';
-      const when = g.status === 'cancelled' ? 'Cancelled, nobody was ready' : g.status === 'finished'
-        ? day(lastPlayed?.played_at ?? null)
-        : nextFx ? `Next: ${nextFx.stage === 'final' ? 'Final' : nextFx.stage === 'semi' ? 'Semi' : `matchday ${nextFx.matchday} of ${totalDays}`}` : 'Waiting on other games';
-      rows.push({ ...base, kind: over ? 'done' : 'live', ...head, when, pos, sort: (over ? 1e13 : 3e13) + Date.parse(lastPlayed?.played_at ?? g.started_at ?? g.created_at) });
+    const over = g.status === 'finished' || g.status === 'cancelled';
+    const last = [...mineFx].sort((a, b) => (b.played_at ?? '').localeCompare(a.played_at ?? '') || b.matchday - a.matchday)[0];
+    const at = last?.played_at ?? g.started_at ?? g.created_at;
+    if (over) {
+      const duel = g.mode === 'quick' && last;
+      const mineScore = duel ? (last.home_club_id === me.id ? last.home_score : last.away_score) ?? 0 : 0;
+      const theirs = duel ? (last.home_club_id === me.id ? last.away_score : last.home_score) ?? 0 : 0;
+      const cancelled = g.status === 'cancelled';
+      history.push({
+        gameId: g.id, game: g.name, mode: g.mode, club: me, managers: inGame.map(mgr), date: dayOrToday(at), sort: Date.parse(at),
+        ...(duel ? { home: name(last.home_club_id), away: name(last.away_club_id), score: cancelled ? undefined : `${last.home_score} – ${last.away_score}`, matchId: cancelled ? undefined : last.id } : { place: champion ? 'Champions' : pos === 'SF' ? 'Semi-finals' : /^\d/.test(pos) ? `${pos} place` : me.name }),
+        result: cancelled ? 'Cancelled' : duel ? (mineScore > theirs || last.winner_club_id === me.id ? 'Won' : mineScore < theirs || last.winner_club_id ? 'Lost' : 'Drew') : pos === 'SF' || /^\d/.test(pos) ? pos : 'Finished',
+      });
       // another manager is waiting in the lobby of the next one
-      if (again.includes(g.id) && Date.now() - Date.parse(lastPlayed?.played_at ?? g.created_at) < 2 * 86400_000) {
-        const them = inGame.find((c) => c.id !== me.id);
-        if (g.mode !== 'quick') offer({ href: `/games/${g.id}`, game: g.name, tag: 'Play again', title: 'The next one is waiting for you', managers, deadline: null, cta: 'Open', icon: 'ball' }, 1.5);
-        else if (them) offer({ href: `/games/${g.id}`, game: g.name, tag: 'Rematch', title: `${them.name} want a rematch`, managers, deadline: null, cta: 'Open', icon: 'ball' }, 1.5);
-      }
-      if (g.status === 'in_season' && nextFx) {
-        offer({
-          href: `/games/${g.id}`, game: g.name, tag: nextFx.stage === 'final' ? 'Final' : nextFx.stage === 'semi' ? 'Semi-final' : `Matchday ${nextFx.matchday}`,
-          title: `${name(nextFx.home_club_id)} vs ${name(nextFx.away_club_id)}`,
-          managers: inGame.filter((c) => c.id === nextFx.home_club_id || c.id === nextFx.away_club_id).map(mgr), deadline: null, cta: 'Set lineup', icon: 'shirt',
-        }, 2);
+      const them = inGame.find((c) => c.id !== me.id);
+      if (!rematch && them && again.includes(g.id) && Date.now() - Date.parse(at) < 2 * 86400_000) {
+        rematch = { again: g.id, href: `/games/${g.id}`, tag: 'rematch', title: g.mode === 'quick' ? `${mgr(them).name} wants a rematch` : 'The next one is waiting for you', sub: g.name, cta: g.mode === 'quick' ? 'Accept rematch' : 'Join the next one', look: mgr(them).look };
       }
     }
   }
 
+  let dare: Offer | null = null;
   if (dares[0]) {
     const { code, card } = dares[0];
     const [them, you] = card.clubs, [a, b] = card.score;
-    offer({
-      href: `/r/${code}`, game: you.name, tag: 'Dare', managers: [], deadline: null, dare: { code, club: them },
+    dare = {
+      href: `/r/${code}`, tag: 'dare', code, club: them, sub: you.name, cta: 'Take them on',
       title: a > b ? `${them.name} beat you ${a}-${b}` : a < b ? `You beat ${them.name} ${b}-${a}` : `${them.name} drew ${a}-${b} with you`,
-      cta: 'Take them on', icon: 'play',
-    }, 3);
+    };
   }
 
   const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -186,9 +165,7 @@ export function buildHome(userId: string, mine: HClub[], games: HGame[], clubs: 
     tactic: mostCommon(plans) ?? mostCommon(active.map(tacticName)) ?? 'Balanced',
     possession: avg(poss), xg: avg(xg), xga: avg(xga),
   };
-  rows.sort((a, b) => b.sort - a.sort);
-  const u = upNext as (UpNext & { rank?: number }) | null;
-  if (u) delete u.rank;
+  history.sort((a, b) => b.sort - a.sort);
   const mineToday = table.find((r) => r.me);
-  return { rows, upNext: u, stats, trophies, daily: { day: today, played: mineToday ? { place: ord(mineToday.place), players: mineToday.players } : null } };
+  return { history, rematch, dare, stats, trophies, daily: { day: today, played: mineToday ? { place: ord(mineToday.place), players: mineToday.players } : null } };
 }

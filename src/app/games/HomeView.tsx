@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { createClient } from '@/lib/supabase/client';
+import { useMemo, useState, type ReactNode } from 'react';
 import { TopBar } from '@/components/shell';
 import { SiteFooter } from '@/components/legal';
 import { FirstPick } from '@/components/first/FirstPick';
@@ -13,24 +14,15 @@ import { ProfileMenu } from '@/components/ProfileMenu';
 import { Crest, Icon, Sprite } from '@/components/ui';
 import { philosophyName, shortName, type Look } from '@/lib/kit';
 import { opened } from './opened';
-import type { HomeModel, Mgr, Row } from './home-model';
+import { useStepText } from '@/components/NextBanner';
+import { useLiveScore } from '@/lib/hooks/useLiveScore';
+import { nextSteps, type ActiveGames, type GameState, type Step } from '@/lib/next-steps';
+import type { HomeModel, Mgr, Offer, Past } from './home-model';
 
 const MODE: Record<string, [string, string]> = { league: ['League', 'var(--ink)'], tournament: ['Tournament', 'var(--pitch)'], quick: ['Quick game', 'var(--navy)'] };
-const KIND: Record<Row['kind'], [string, string]> = { live: ['Live', 'var(--red)'], lobby: ['Lobby', 'var(--navy)'], done: ['Done', 'var(--ink-2)'] };
-
 function greeting() {
   const h = new Date().getHours();
   return h < 5 ? 'Late one' : h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening';
-}
-
-function Countdown({ deadline }: { deadline: string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, []);
-  const s = Math.max(0, Math.ceil((Date.parse(deadline) - now) / 1000));
-  return <span>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span>;
 }
 
 function Strip({ managers, size = 24, max = 4 }: { managers: Mgr[]; size?: number; max?: number }) {
@@ -45,36 +37,50 @@ function Strip({ managers, size = 24, max = 4 }: { managers: Mgr[]; size?: numbe
   );
 }
 
-function UpNextCard({ u }: { u: NonNullable<HomeModel['upNext']> }) {
+type Tone = Step['tone'];
+function TopCard({ tone, fig, title, sub, clock, children }: { tone: Tone; fig: ReactNode; title: string; sub?: string; clock?: ReactNode; children: ReactNode }) {
   return (
-    <section aria-labelledby="up-next" className="stack" style={{ gap: 10 }}>
-      <h2 id="up-next" className="lbl" style={{ margin: 0 }}>Up next</h2>
-      <div className="panel dark home-next">
-        <div className="stack" style={{ gap: 8, minWidth: 0 }}>
-          <span className="row" style={{ gap: 10 }}><span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>{u.tag}</span></span>
-          <span className="px" style={{ fontSize: 34, lineHeight: 1.05 }}>{u.title}</span>
-          <span style={{ color: 'var(--muted)' }}>{u.game}</span>
-        </div>
-        <div className="row home-next-mgrs" style={{ gap: 14, flexWrap: 'nowrap' }}>
-          {u.dare && <Crest primary={u.dare.club.primary} secondary={u.dare.club.secondary} look={u.dare.club.look} size={72} />}
-          {u.managers.slice(0, 6).map((m, i) => (
-            <span key={i} className="stack" style={{ gap: 6, alignItems: 'center' }}>
-              <Figurine look={m.look} size={48} frame={false} label={m.name}
-                style={{ boxShadow: m.onClock ? '0 0 0 3px var(--gold)' : m.me ? '0 0 0 2px var(--card)' : '0 0 0 2px #3a3e40' }} />
-              <span className="lbl" style={{ fontSize: 9, color: m.onClock ? 'var(--gold)' : 'var(--muted)', maxWidth: 64, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
-            </span>
-          ))}
-        </div>
-        <div className="stack" style={{ gap: 12, alignItems: 'stretch', minWidth: 200 }}>
-          {u.deadline ? (
-            <span className="px" style={{ fontSize: 56, lineHeight: 1, color: 'var(--gold)', textAlign: 'center' }}><Countdown deadline={u.deadline} /></span>
-          ) : u.big ? (
-            <span className="px" style={{ fontSize: 34, lineHeight: 1, color: 'var(--gold)', textAlign: 'center' }}>{u.big}</span>
-          ) : null}
-          <Link href={u.href} onClick={() => { if (u.dare) opened.add(u.dare.code); }} className="btn primary large" style={{ justifyContent: 'center' }}><Icon name={u.icon} size={14} /> {u.cta}</Link>
-        </div>
+    <section aria-labelledby="up-next" className="panel home-next" data-tone={tone}>
+      {fig}
+      <div className="stack" style={{ gap: 8, minWidth: 0 }}>
+        <h2 id="up-next" className="px" style={{ fontSize: 38, lineHeight: 1, margin: 0, overflowWrap: 'anywhere' }}>{title}</h2>
+        <span className="next-sub" style={{ fontSize: 15, fontWeight: 700 }}>{sub}</span>
+      </div>
+      <div className="stack" style={{ gap: 12, minWidth: 200 }}>
+        {clock && <span className="px" style={{ fontSize: 56, lineHeight: 1, textAlign: 'center' }}>{clock}</span>}
+        {children}
       </div>
     </section>
+  );
+}
+
+function StepCard({ s }: { s: Step }) {
+  const { sub, clock } = useStepText(s);
+  return (
+    <TopCard tone={s.tone} title={s.title} sub={sub} clock={clock}
+      fig={s.look !== undefined ? <Figurine look={s.look} size={96} /> : <Crest primary={s.crest.primary_color} secondary={s.crest.secondary_color} look={s.crest.club_look} size={88} />}>
+      <Link href={s.href} className="btn large next-go"><Icon name={s.icon} size={14} /> {s.cta}</Link>
+    </TopCard>
+  );
+}
+
+function OfferCard({ o }: { o: Offer }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  // straight into the next lobby; its old game says why if that can't be done
+  const join = async () => {
+    setBusy(true);
+    const { data, error } = await createClient().rpc('rematch', { p_game_id: o.again });
+    router.push(error ? o.href : `/games/${(data as { id: string }).id}`);
+  };
+  const icon = <Icon name={o.tag === 'rematch' ? 'ball' : 'play'} size={14} />;
+  return (
+    <TopCard tone={o.tag === 'rematch' ? 'gold' : 'ink'} title={o.title} sub={o.sub}
+      fig={o.club ? <Crest primary={o.club.primary} secondary={o.club.secondary} look={o.club.look} size={88} /> : <Figurine look={o.look ?? null} size={96} />}>
+      {o.again
+        ? <button className="btn large next-go" onClick={join} disabled={busy}>{icon} {o.cta}</button>
+        : <Link href={o.href} onClick={() => { if (o.code) opened.add(o.code); }} className="btn large next-go">{icon} {o.cta}</Link>}
+    </TopCard>
   );
 }
 
@@ -82,36 +88,84 @@ function UpNextCard({ u }: { u: NonNullable<HomeModel['upNext']> }) {
 function NextDraft({ daily }: { daily: string | null }) {
   const [random] = useState(newSeed);
   return (
-    <section aria-labelledby="up-next" className="stack" style={{ gap: 10 }}>
-      <h2 id="up-next" className="lbl" style={{ margin: 0 }}>Up next</h2>
-      <div className="panel dark home-deal">
+    <section aria-labelledby="up-next" className="panel dark home-deal">
         <div className="stack" style={{ gap: 12, alignItems: 'flex-start' }}>
           <span className="tag" style={{ background: 'var(--red)', color: 'var(--on-red)' }}>{daily ? 'Today\'s draft · one try' : 'New match'}</span>
-          <span className="px" style={{ fontSize: 40, lineHeight: 1.05 }}>Pick your {ROUNDS[0].ask}</span>
+          <h2 id="up-next" className="px" style={{ fontSize: 40, lineHeight: 1.05, margin: 0 }}>Pick your {ROUNDS[0].ask}</h2>
         </div>
         <FirstPick key={daily ?? random} seed={daily ? dailySeed(daily) : random} daily={daily ?? undefined} />
-      </div>
     </section>
   );
 }
 
-function Headline({ r }: { r: Row }) {
-  if (r.away) {
-    return (
-      <span className="px home-head">
-        {r.home} <span style={{ color: r.score ? 'var(--ink)' : 'var(--ink-2)', fontSize: r.score ? undefined : 16 }}>{r.score ?? 'vs'}</span> {r.away}
-      </span>
-    );
-  }
-  return <span className="px home-head">{r.home} {r.suffix && <span className="mono muted" style={{ fontSize: 15, fontWeight: 400 }}>{r.suffix}</span>}</span>;
+const GROUPS = {
+  turn: ['Your turn', 'ball', 'gold'], live: ['Live now', 'play', 'red'], wait: ['Waiting', 'clock', 'navy'], past: ['History', 'list', 'ink'],
+} as const;
+
+function Group({ k, n, children }: { k: keyof typeof GROUPS; n: number; children: ReactNode }) {
+  const [title, icon, tone] = GROUPS[k];
+  if (!n) return null;
+  return (
+    <section aria-label={title}>
+      <div className="home-group" data-tone={tone}>
+        <Icon name={icon} size={16} />
+        <h2 className="px">{title}</h2>
+        <span className="px home-count">{n}</span>
+      </div>
+      {children}
+    </section>
+  );
 }
 
-export function HomeView({ name, look, philosophy, model, staff }: { name: string; look: Look | null; philosophy: string | null; model: HomeModel | null; staff?: boolean }) {
-  const router = useRouter();
-  const [filter, setFilter] = useState<'all' | Row['kind']>('all');
-  const rows = model?.rows ?? [];
-  const shown = filter === 'all' ? rows : rows.filter((r) => r.kind === filter);
-  const count = (k: Row['kind']) => rows.filter((r) => r.kind === k).length;
+function GameRow({ crest, head, mode, game, managers, state, quiet, children }: { crest: { primary_color: string; secondary_color: string; club_look?: unknown }; head: ReactNode; mode: string; game: string; managers?: Mgr[]; state: ReactNode; quiet?: boolean; children?: ReactNode }) {
+  const [modeName, modeBg] = MODE[mode] ?? [mode, 'var(--ink)'];
+  return (
+    <div className="home-row" data-quiet={quiet || undefined}>
+      <Crest primary={crest.primary_color} secondary={crest.secondary_color} look={crest.club_look} size={40} />
+      <div className="stack" style={{ gap: 6, minWidth: 0 }}>
+        <span className="px home-head">{head}</span>
+        <span className="row" style={{ gap: 10 }}>
+          <span className="tag" style={{ background: modeBg }}>{modeName}</span>
+          <span className="muted">{game}</span>
+          {managers && <Strip managers={managers} />}
+        </span>
+      </div>
+      <span className="home-state">{state}</span>
+      <span className="home-act">{children}</span>
+    </div>
+  );
+}
+
+function ActiveRow({ g }: { g: GameState }) {
+  const live = useLiveScore(g.live);
+  return (
+    <GameRow crest={g.me} mode={g.game.mode} game={g.game.name} managers={g.managers}
+      head={g.away ? <>{g.home} {live ? `${live.score[0]} – ${live.score[1]}` : 'v'} {g.away}</> : g.home}
+      state={g.live ? <span className="live-dot lbl">{live?.minute ?? 'Live'}</span> : g.text}>
+      <Link href={g.href} className={`btn small${g.strong ? ' dark' : ''}`}><Icon name={g.icon} size={12} /> {g.cta}</Link>
+    </GameRow>
+  );
+}
+
+function PastRow({ r }: { r: Past }) {
+  return (
+    <GameRow quiet crest={r.club} mode={r.mode} game={r.game} managers={r.home ? undefined : r.managers}
+      head={r.home ? <>{r.home} {r.score ?? 'v'} {r.away}</> : r.place} state={`${r.result} · ${r.date}`}>
+      {r.result === 'Cancelled' ? null : r.matchId
+        ? <Link href={`/games/${r.gameId}/match/${r.matchId}`} className="btn small"><Icon name="play" size={12} /> Watch again</Link>
+        : <Link href={`/games/${r.gameId}`} className="btn small"><Icon name="chart" size={12} /> View</Link>}
+    </GameRow>
+  );
+}
+
+export function HomeView({ name, look, philosophy, model, active, userId, staff }: { name: string; look: Look | null; philosophy: string | null; model: HomeModel | null; active: ActiveGames | null; userId: string; staff?: boolean }) {
+  const { steps, states } = useMemo(() => (active ? nextSteps(userId, active) : { steps: [], states: [] }), [active, userId]);
+  const past = model?.history ?? [];
+  // the most urgent thing on top; a rematch comes after a match that waits for you, a dare when nothing else does
+  const offer = model?.rematch && !(steps[0]?.rank <= 2) ? model.rematch : steps.length ? null : model?.dare ?? null;
+  const step = offer ? undefined : steps[0];
+  const rest = states.filter((g) => g.game.id !== step?.gameId);
+  const ready = !!model && !!active;
   const s = model?.stats;
   const fmt = (v: number | null | undefined, d = 2) => (v == null ? '–' : v.toFixed(d));
 
@@ -120,74 +174,28 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
     <div className="home-wrap">
       <TopBar right={<ProfileMenu name={name} look={look} staff={staff} />} />
       <main className="page" style={{ paddingTop: 44 }}>
-        <h1 className="title" style={{ fontSize: 56, marginBottom: 28, overflowWrap: 'anywhere' }}>{greeting()}, {shortName(name)}</h1>
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 28 }}>
+          <h1 className="title" style={{ fontSize: 56, overflowWrap: 'anywhere' }}>{greeting()}, {shortName(name)}</h1>
+          <span className="row">
+            <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join</Link>
+            <Link href="/games/new?tab=new" className="btn"><Icon name="plus" size={14} /> New game</Link>
+          </span>
+        </div>
 
         <div className="grid-main home-cols">
-          <div className="stack" style={{ gap: 36, minWidth: 0 }}>
-            {!model ? <div className="panel dark home-wait" aria-hidden="true" /> : model.upNext ? <UpNextCard u={model.upNext} /> : <NextDraft daily={model.daily.played ? null : model.daily.day} />}
-
-            <section className="stack" style={{ gap: 14 }}>
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <h2 className="title" style={{ fontSize: 30 }}>My games</h2>
-                <div className="row" style={{ gap: 10 }}>
-                  {rows.length > 0 && (
-                    <div className="seg" role="group" aria-label="Filter games">
-                      {([['all', `All ${rows.length}`], ['live', `Live ${count('live')}`], ['lobby', `Lobby ${count('lobby')}`], ['done', `Done ${count('done')}`]] as const).map(([k, l]) => (
-                        <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}</button>
-                      ))}
-                    </div>
-                  )}
-                  <Link href="/games/new" className="btn"><Icon name="hash" size={14} /> Join</Link>
-                  <Link href="/games/new?tab=new" className="btn"><Icon name="plus" size={14} /> New game</Link>
+          <div className="home-left">
+            {!ready ? <div className="panel dark home-wait" aria-hidden="true" /> : offer ? <OfferCard o={offer} /> : step ? <StepCard s={step} /> : <NextDraft daily={model.daily.played ? null : model.daily.day} />}
+            {ready && (rest.length + past.length > 0 ? (
+              <div className="home-games">
+                <div className="panel shadow home-scroll" tabIndex={0} role="region" aria-label="My games">
+                  {(['turn', 'live', 'wait'] as const).map((k) => {
+                    const mine = rest.filter((g) => g.group === k);
+                    return <Group key={k} k={k} n={mine.length}>{mine.map((g) => <ActiveRow key={g.game.id} g={g} />)}</Group>;
+                  })}
+                  <Group k="past" n={past.length}>{past.map((r) => <PastRow key={r.gameId} r={r} />)}</Group>
                 </div>
               </div>
-
-              {model === null ? null : rows.length === 0 ? (
-                <div className="empty">No games yet</div>
-              ) : (
-                <div className="panel shadow" style={{ overflow: 'hidden' }}>
-                  <table className="t home-table">
-                    <thead><tr><th style={{ width: 64 }}>Club</th><th>Game</th><th style={{ width: 170 }}>Status</th><th style={{ width: 70, textAlign: 'center' }}>Pos</th><th style={{ width: 110 }} /></tr></thead>
-                    <tbody>
-                      {shown.map((r) => {
-                        const [modeName, modeBg] = MODE[r.mode] ?? [r.mode, 'var(--ink)'];
-                        const [kName, kBg] = KIND[r.kind];
-                        return (
-                          <tr key={r.club.id} className="home-row" style={{ background: r.kind === 'done' ? 'var(--ground)' : undefined }}
-                            onClick={(e) => { if (!(e.target as HTMLElement).closest('a, button')) router.push(`/games/${r.gameId}`); }}>
-                            <td><Crest primary={r.club.primary_color} secondary={r.club.secondary_color} look={r.club.club_look} size={40} /></td>
-                            <td>
-                              <div className="stack" style={{ gap: 6 }}>
-                                <Headline r={r} />
-                                <span className="row" style={{ gap: 10 }}>
-                                  <span className="tag" style={{ background: modeBg }}>{modeName}</span>
-                                  <span className="muted">{r.game}</span>
-                                  <Strip managers={r.managers} />
-                                </span>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="stack" style={{ gap: 4, alignItems: 'flex-start' }}>
-                                <span className="tag" style={{ background: kBg }}>{kName}</span>
-                                <span className="muted" style={{ fontSize: 14 }}>{r.when}</span>
-                              </div>
-                            </td>
-                            <td style={{ textAlign: 'center' }}>
-                              <span className="px row" style={{ fontSize: 22, gap: 6, justifyContent: 'center', flexWrap: 'nowrap' }}>
-                                {r.champion && <Icon name="trophy" size={14} color="var(--gold)" label="Champions" />}{r.pos}
-                              </span>
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <Link href={`/games/${r.gameId}`} className="btn small"><Icon name="arrow" size={12} /> View</Link>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
+            ) : !step && <div className="empty">No games yet</div>)}
           </div>
 
           <aside className="stack" style={{ gap: 24 }}>
@@ -212,7 +220,7 @@ export function HomeView({ name, look, philosophy, model, staff }: { name: strin
               </div>
             </section>
 
-            {model && (model.daily.played || model.upNext) && (
+            {model && (model.daily.played || step || offer) && (
               <section className="panel shadow">
                 <div className="panel-head"><h2 className="title" style={{ fontSize: 22 }}>Today&apos;s draft</h2></div>
                 <div className="stack" style={{ gap: 14, padding: 18 }}>

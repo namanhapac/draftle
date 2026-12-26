@@ -19,6 +19,8 @@ export interface Club {
   id: string; name: string; short_code: string; owner_id: string | null; draft_position: number | null; budget_left_m: number;
   is_bot: boolean; manager_name: string | null; manager_look: unknown; philosophy: string | null;
   primary_color: string; secondary_color: string; club_look?: unknown; nickname?: string | null; founded?: number | null; home_ground: string | null; formation: string; starting_xi: string[]; bench: string[];
+  /** The manager who left this club to a bot. */
+  left_by?: { name: string | null; look: unknown } | null;
   mentality: string; tactics: Record<string, string> | null; xi_roles?: string[] | null; set_pieces?: Record<string, string> | null;
 }
 export interface Pick { id: number; club_id: string; footballer_id: string; pick_no: number; price_m: number; auto: boolean }
@@ -33,12 +35,12 @@ export interface Fixture {
 export interface SquadPlayer { id: string; name: string; short_name: string; nation: string; roles: string[]; attrs: Player['attrs']; overall: number | null; kit_number: number | null; foot?: string | null; weak_foot?: number | null; traits?: string[] | null }
 
 /** The bits of a live match the game room needs (see live_matches). */
-export interface LiveLite { fixture_id: string; phase: 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done'; home_ready: boolean; away_ready: boolean; phase_at: string; paused: boolean; speed: 'slow' | 'normal' | 'fast'; anchor_at: string | null; starts_at: string | null; injury?: InjuryHold | null }
-export const LIVE_LITE = 'fixture_id, phase, home_ready, away_ready, phase_at, paused, speed, anchor_at, starts_at, injury';
+export interface LiveLite { fixture_id: string; phase: 'pregame' | 'first_half' | 'halftime' | 'second_half' | 'done'; home_ready: boolean; away_ready: boolean; phase_at: string; paused: boolean; speed: 'slow' | 'normal' | 'fast'; anchor_at: string | null; starts_at: string | null; held_left?: number | null; injury?: InjuryHold | null }
+export const LIVE_LITE = 'fixture_id, phase, home_ready, away_ready, phase_at, paused, speed, anchor_at, starts_at, held_left, injury';
 export const isLive = (l?: LiveLite) => !!l && (l.phase === 'first_half' || l.phase === 'halftime' || l.phase === 'second_half');
 
 export const CLUB_COLUMNS =
-  'id, name, short_code, owner_id, is_bot, manager_name, manager_look, philosophy, draft_position, budget_left_m, primary_color, secondary_color, club_look, nickname, founded, home_ground, formation, starting_xi, bench, mentality, tactics, xi_roles, set_pieces';
+  'id, name, short_code, owner_id, is_bot, manager_name, manager_look, philosophy, draft_position, budget_left_m, primary_color, secondary_color, club_look, nickname, founded, home_ground, formation, starting_xi, bench, mentality, tactics, xi_roles, set_pieces, left_by';
 export const FIXTURE_COLUMNS =
   'id, matchday, home_club_id, away_club_id, status, home_score, away_score, stage, group_label, home_pens, away_pens, winner_club_id';
 

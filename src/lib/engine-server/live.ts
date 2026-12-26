@@ -13,7 +13,7 @@ import { matchKey, recall, remember, stableJson } from './match-cache.ts';
 import { versionOpts } from './run.ts';
 
 export {
-  HALFTIME_LIMIT, KICKOFF_COUNTDOWN, LIVE_COLUMNS, RESUME_COUNTDOWN,
+  HALFTIME_LIMIT, LIVE_COLUMNS, RESUME_COUNTDOWN,
   timedFromHalftime, type HalftimeChange, type HalftimeChanges, type LiveRow, type LiveSpeed, type Phase, type TimedChange,
 } from '../live-shared.ts';
 import { timedFromHalftime, type HalftimeChange, type HalftimeChanges, type TimedChange } from '../live-shared.ts';

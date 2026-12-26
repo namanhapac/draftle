@@ -268,7 +268,7 @@ export function buildRoom(o: Opts, pool: Footballer[], me: Me): DemoRoom {
     const home = mine.home_club_id === myClub?.id;
     if (o.state === 'ready') lives.push({ fixture_id: mine.id, phase: 'pregame', home_ready: home || !myClub, away_ready: !home || !myClub, phase_at: iso(now), paused: false, speed: 'normal', anchor_at: null, starts_at: null });
     if (o.state === 'notready' && !myClub) lives.push({ fixture_id: mine.id, phase: 'pregame', home_ready: true, away_ready: false, phase_at: iso(now), paused: false, speed: 'normal', anchor_at: null, starts_at: null });
-    if (o.state === 'countdown') lives.push({ fixture_id: mine.id, phase: 'first_half', home_ready: true, away_ready: true, phase_at: iso(now), paused: false, speed: 'normal', anchor_at: null, starts_at: null });
+    if (o.state === 'countdown') lives.push({ fixture_id: mine.id, phase: 'first_half', home_ready: true, away_ready: true, phase_at: iso(now), paused: false, speed: 'normal', anchor_at: iso(now + 5500), starts_at: null });
     if (o.state === 'live') { mine.status = 'playing'; lives.push({ fixture_id: mine.id, phase: 'first_half', home_ready: true, away_ready: true, phase_at: iso(now - 90_000), paused: false, speed: 'normal', anchor_at: null, starts_at: null }); }
     if (o.state === 'others' || o.state === 'waiting') {
       fixtures.filter((f) => f.matchday === mine.matchday && f.id !== mine.id).forEach((f) => {

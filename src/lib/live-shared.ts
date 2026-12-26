@@ -43,7 +43,9 @@ export interface LiveRow {
   speed: LiveSpeed; anchor_vt: number; anchor_at: string | null; phase_at: string;
   /** Before kick-off: when the match starts without whoever isn't ready (null: it waits for both). */
   starts_at: string | null;
-  /** The clock holds at anchor_vt while paused; paused_by is the side that paused (null at kick-off). */
+  /** Seconds left on that clock while it is on hold: a manager is in another match. */
+  held_left?: number | null;
+  /** The clock holds at anchor_vt while paused; paused_by is the side that paused. */
   paused: boolean; paused_by: 'home' | 'away' | null;
   /** Changes made during play from the team management button (half-time ones are in ht_changes). */
   changes: TimedChange[];
@@ -55,14 +57,16 @@ export interface LiveRow {
   engine_version?: string | null;
 }
 export const LIVE_COLUMNS =
-  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by, changes, managing, starts_at, injury';
+  'fixture_id, game_id, phase, home_ready, away_ready, seed, home_sheet, away_sheet, ht_changes, ht_home_ready, ht_away_ready, speed, anchor_vt, anchor_at, phase_at, paused, paused_by, changes, managing, starts_at, held_left, injury';
 /** What the server reads: the same, plus the engine the match runs on. */
 export const LIVE_SERVER_COLUMNS = `${LIVE_COLUMNS}, engine_version` as const;
 
 /** Seconds managers get at half-time before either of them can restart the match. */
 export const HALFTIME_LIMIT = 120;
-/** Real seconds between a manager pressing play at 0' and the kick-off. */
-export const KICKOFF_COUNTDOWN = 3;
+/** Real seconds from both managers being ready to the kick-off: a 3-2-1 on the kick-off screen, then the pitch comes up. */
+export const KICKOFF_LEAD = 6;
+/** How long before the kick-off the screens go from the countdown to the pitch. */
+export const KICKOFF_PITCH = 2.5;
 /** Real seconds between a manager pressing play after a pause and the match going again. */
 export const RESUME_COUNTDOWN = 2;
 /** Seconds a manager gets to replace a hurt player. After that the team plays on without him; nobody is sent on for them. */

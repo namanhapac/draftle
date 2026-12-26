@@ -3,7 +3,8 @@ import { after } from 'next/server';
 import type { createAdminClient } from '@/lib/supabase/admin';
 import { SPATIAL } from '../engine/spatial.ts';
 import { botTalk, type TalkTone } from '../engine/talks.ts';
-import { holdsUpOthers, LIVE_SERVER_COLUMNS, movesOnAt, READY_LIMIT, READY_STALE } from '../live-shared.ts';
+import { holdsUpOthers, KICKOFF_LEAD, LIVE_SERVER_COLUMNS, movesOnAt, READY_LIMIT, READY_STALE } from '../live-shared.ts';
+import { liveState } from './live-state.ts';
 import { engineFor } from './engine-for.ts';
 import { finishFixture, loadSheets, playBotFixtures, type FixtureRef } from './play-fixture.ts';
 import { resultOf, runToHalftime, type HalftimeChanges, type LiveRow } from './live.ts';
@@ -19,7 +20,7 @@ type Admin = ReturnType<typeof createAdminClient>;
 
 /**
  * Kicks the match off with both clubs as they are saved now (a club with no saved lineup gets the
- * best one from its squad). It opens paused for a manager to press play. False when it has already started.
+ * best one from its squad). It starts by itself KICKOFF_LEAD seconds later. False when it has already started.
  */
 export async function kickOffMatch(admin: Admin, fixture: FixtureRef): Promise<boolean> {
   return claimed(admin, fixture, async (sheets, engine, seed) => {
@@ -27,11 +28,11 @@ export async function kickOffMatch(admin: Admin, fixture: FixtureRef): Promise<b
     const input = inputFromLive({ seed, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {}, phase: 'first_half', engine_version: engine }, 'first')!;
     await storeReplay(admin, fixture.game_id, fixture.id, input, simulateReplay(input, undefined, true));
     // from now, not from when Ready was pressed: with other matches kicking off, this can take a while
-    const at = new Date().toISOString();
+    const now = Date.now(), at = new Date(now).toISOString();
     const { error } = await admin.from('live_matches').update({
       phase: 'first_half', seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: {},
       ht_home_ready: false, ht_away_ready: false, speed: 'normal', anchor_vt: 0,
-      anchor_at: at, phase_at: at, paused: true, paused_by: null, starts_at: null, updated_at: at,
+      anchor_at: new Date(now + KICKOFF_LEAD * 1000).toISOString(), phase_at: at, paused: false, paused_by: null, starts_at: null, held_left: null, updated_at: at,
     }).eq('fixture_id', fixture.id).eq('phase', 'pregame');
     if (error) throw error;
   });
@@ -57,7 +58,7 @@ async function simulateUnready(admin: Admin, fixture: FixtureRef, before: LiveRo
     const at = new Date().toISOString();
     const { error } = await admin.from('live_matches').update({
       phase: 'done', seed, engine_version: engine, home_sheet: sheets[0], away_sheet: sheets[1], ht_changes: changes,
-      home_ready: false, away_ready: false, phase_at: at, starts_at: null, updated_at: at,
+      home_ready: false, away_ready: false, phase_at: at, starts_at: null, held_left: null, updated_at: at,
     }).eq('fixture_id', fixture.id).eq('phase', 'pregame');
     if (error) throw error;
   });
@@ -90,14 +91,14 @@ export async function startKickOffClock(admin: Admin, gameId: string, fixtures: 
   const { error: e1 } = await admin.from('live_matches').upsert(ids.map((id) => ({ fixture_id: id, game_id: gameId })), { onConflict: 'fixture_id', ignoreDuplicates: true });
   if (e1) throw e1;
   const { error: e2 } = await admin.from('live_matches').update({ starts_at: new Date(Date.now() + READY_LIMIT * 1000).toISOString() })
-    .in('fixture_id', ids).eq('phase', 'pregame').is('starts_at', null);
+    .in('fixture_id', ids).eq('phase', 'pregame').is('starts_at', null).is('held_left', null);
   if (e2) throw e2;
 }
 
-/** Puts every match of the matchday that a person plays in, and that hasn't kicked off, on the clock. */
+/** Puts every match of the matchday that a person plays in, and that hasn't kicked off, on the clock. A final waits for both finalists. */
 export async function startMatchdayClock(admin: Admin, gameId: string, matchday: number) {
   const [{ data: day, error }, { data: clubs, error: e2 }] = await Promise.all([
-    admin.from('fixtures').select('id, home_club_id, away_club_id').eq('game_id', gameId).eq('matchday', matchday).eq('status', 'scheduled'),
+    admin.from('fixtures').select('id, home_club_id, away_club_id').eq('game_id', gameId).eq('matchday', matchday).eq('status', 'scheduled').neq('stage', 'final'),
     admin.from('clubs').select('id, owner_id, is_bot').eq('game_id', gameId),
   ]);
   if (error ?? e2) throw error ?? e2;
@@ -165,36 +166,65 @@ export async function finishLive(admin: Admin, fixture: FixtureRef, now: number)
   return true;
 }
 
+/** Seconds since a manager's screen last showed the match after which they are away (a hidden tab reports once a minute). */
+const AWAY_AFTER = 90;
+
 /**
- * Moves on the game's matches that have stood still for too long while other managers wait
- * (movesOnAt): a match starts without a manager who isn't ready, or is simulated when neither is, a pause ends, half-time restarts, an unwatched half reaches its whistle. Each step
- * counts from when it was due, so a match everyone walked away from an hour ago goes straight to
- * its result. Safe to call from several screens at once: every step only applies to the row it read.
+ * Moves on live matches that have stood still for too long (movesOnAt) while other managers wait: a match
+ * starts without a manager who isn't ready, or is simulated when neither is, a pause ends, half-time
+ * restarts, an unwatched half reaches its whistle. A match none of its managers has on screen any more
+ * moves on the same way whoever waits, so leaving one always ends in a result. Each step counts from when
+ * it was due, so a match everyone walked away from an hour ago goes straight to its result. Safe to call
+ * from several screens at once: every step only applies to the row it read.
+ * With a game: its matches. Without: every match in play (the move-on job).
  */
-export async function moveOn(admin: Admin, gameId: string): Promise<number> {
-  const [{ data: clubs }, { data: lives }] = await Promise.all([
-    admin.from('clubs').select('id, owner_id, is_bot').eq('game_id', gameId),
-    admin.from('live_matches').select('fixture_id').eq('game_id', gameId).in('phase', ['pregame', 'first_half', 'halftime', 'second_half']),
+export async function moveOn(admin: Admin, gameId?: string): Promise<number> {
+  const base = admin.from('live_matches').select('fixture_id, game_id, phase');
+  const { data: lives } = await (gameId
+    ? base.eq('game_id', gameId).in('phase', ['pregame', 'first_half', 'halftime', 'second_half'])
+    : base.in('phase', ['first_half', 'halftime', 'second_half']).limit(500));
+  if (!lives?.length) return 0;
+  const games = [...new Set(lives.map((l) => l.game_id as string))], ids = lives.map((l) => l.fixture_id as string);
+  const [{ data: clubs }, { data: fixtures }, { data: seen }] = await Promise.all([
+    admin.from('clubs').select('id, game_id, owner_id, is_bot').in('game_id', games),
+    admin.from('fixtures').select('id, game_id, matchday, home_club_id, away_club_id, stage').in('id', ids),
+    admin.from('match_seen').select('fixture_id').in('fixture_id', ids).gt('seen_at', new Date(Date.now() - AWAY_AFTER * 1000).toISOString()),
   ]);
-  if (!clubs || !lives?.length) return 0;
-  const { data: fixtures } = await admin.from('fixtures').select('id, game_id, matchday, home_club_id, away_club_id, stage').in('id', lives.map((l) => l.fixture_id));
+  if (!clubs || !fixtures || !seen) return 0;
   const human = (id: string) => clubs.some((c) => c.id === id && !c.is_bot && !!c.owner_id);
-  const steps = await Promise.all((fixtures ?? []).filter((f) => holdsUpOthers(clubs, f)).map(async (f) => {
+  const steps = await Promise.all(fixtures.map(async (f) => {
+    const away = !seen.some((x) => x.fixture_id === f.id);
+    const waited = holdsUpOthers(clubs.filter((c) => c.game_id === f.game_id), f) || (await holdsUpAnotherGame(admin, clubs, f));
+    if (!waited && (!away || lives.find((l) => l.fixture_id === f.id)?.phase === 'pregame')) return 0;
     let n = 0;
     // kick-off, paused, first half, half-time, second half, done
-    for (; n < 7; n++) if (!(await moveOnce(admin, f as FixtureRef, human(f.home_club_id), human(f.away_club_id)))) break;
+    for (; n < 7; n++) if (!(await moveOnce(admin, f as FixtureRef, human(f.home_club_id), human(f.away_club_id), away))) break;
     return n;
   }));
   return steps.reduce((a, b) => a + b, 0);
 }
 
+/** Whether a kick-off clock in another game is on hold until one of this match's managers is back. */
+async function holdsUpAnotherGame(admin: Admin, clubs: { id: string; owner_id: string | null; is_bot: boolean }[], f: { game_id: string; home_club_id: string; away_club_id: string }): Promise<boolean> {
+  const owners = clubs.filter((c) => (c.id === f.home_club_id || c.id === f.away_club_id) && c.owner_id && !c.is_bot).map((c) => c.owner_id!);
+  if (!owners.length) return false;
+  const { data } = await admin.from('live_matches').select('game_id, games!inner(clubs!inner(owner_id))').not('held_left', 'is', null).neq('game_id', f.game_id).in('games.clubs.owner_id', owners).limit(1);
+  return !!data?.length;
+}
+
 /** One step for one match, if it is due. */
-async function moveOnce(admin: Admin, fixture: FixtureRef, homeHuman: boolean, awayHuman: boolean): Promise<boolean> {
+async function moveOnce(admin: Admin, fixture: FixtureRef, homeHuman: boolean, awayHuman: boolean, away: boolean): Promise<boolean> {
   const { data } = await admin.from('live_matches').select(LIVE_SERVER_COLUMNS).eq('fixture_id', fixture.id).maybeSingle();
   const live = data as LiveRow | null;
-  const due = live ? movesOnAt(live) : null;
-  if (!live || due === null || Date.now() < due) return false;
+  let due = live ? movesOnAt(live) : null;
+  if (!live || due === null) return false;
+  if (Date.now() < due) {
+    // nobody's screen reports the whistle of a match its managers have left
+    if (!away || live.paused || (live.phase !== 'first_half' && live.phase !== 'second_half') || !(await liveState(admin, live))?.whistle) return false;
+    due = Date.now();
+  }
   if (live.phase === 'pregame') {
+    if (fixture.stage === 'final') return false; // it waits for both finalists
     if (Date.now() - due > READY_STALE * 1000) {
       const again = new Date(Date.now() + READY_LIMIT * 1000).toISOString();
       await admin.from('live_matches').update({ starts_at: again }).eq('fixture_id', fixture.id).eq('phase', 'pregame').eq('starts_at', live.starts_at!);

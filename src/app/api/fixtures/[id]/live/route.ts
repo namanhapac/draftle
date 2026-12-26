@@ -8,7 +8,7 @@ import { inputFromLive, storeReplay } from '@/lib/engine-server/replay-store';
 import { prepareReplay, sideState, simulateReplay } from '@/lib/engine-server/replay';
 import { allChanges, INJURY_GRACE, INJURY_LIMIT, LIVE_SERVER_COLUMNS, openInjury, type InjuryHold, type TimedChange } from '@/lib/live-shared';
 import {
-  applyChange, availableSubs, HALFTIME_LIMIT, KICKOFF_COUNTDOWN, RESUME_COUNTDOWN, runMatch, runToHalftime,
+  applyChange, availableSubs, HALFTIME_LIMIT, RESUME_COUNTDOWN, runMatch, runToHalftime,
   type HalftimeChange, type HalftimeChanges, type LiveRow,
 } from '@/lib/engine-server/live';
 
@@ -17,7 +17,7 @@ export const maxDuration = 300;
 
 // Live match control. Managers ready up (kick-off needs both, or READY_LIMIT to run out while
 // others in the game wait); the match then
-// opens paused at 0' until either manager presses play. Either manager can
+// starts by itself. A manager is in one live match at a time, across all their games. Either manager can
 // pause, play, change the speed and make half-time changes; any member's screen reports half-time and
 // full-time when its clock gets there. All writes go through here.
 // Every match of a matchday can be live at the same time; the next matchday waits for all of them.
@@ -90,6 +90,8 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (game?.status === 'cancelled') return err('This game was cancelled');
         const mine = side === 'home' ? home : away;
         if ((mine.starting_xi ?? []).length !== 11) return err('Set your lineup first');
+        const { data: busy } = await supabase.rpc('managers_elsewhere', { p_game_id: fixture.game_id });
+        if ((busy as string[] | null)?.includes(uid)) return err('You are in another match. Finish it first');
         // earlier matchdays first (bot-only ones play themselves)
         await playBotFixtures(admin, fixture.game_id);
         const { count: earlier } = await admin.from('fixtures').select('id', { count: 'exact', head: true })
@@ -118,8 +120,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (!live || (live.phase !== 'first_half' && live.phase !== 'second_half')) return err('The match is not running');
         if (!live.paused) return NextResponse.json({ ok: true });
         if (live.injury) return err('A substitution is being made');
-        const wait = live.phase === 'first_half' && live.anchor_vt === 0 ? KICKOFF_COUNTDOWN : RESUME_COUNTDOWN;
-        await update({ paused: false, paused_by: null, managing: null, anchor_at: iso(now + wait * 1000) }, { paused: true });
+        await update({ paused: false, paused_by: null, managing: null, anchor_at: iso(now + RESUME_COUNTDOWN * 1000) }, { paused: true });
         return NextResponse.json({ ok: true });
       }
 
@@ -198,6 +199,9 @@ export async function POST(req: Request, ctx: RouteContext<'/api/fixtures/[id]/l
         if (!saved) return err('Could not save your changes. Try again.');
         if (!(homeOk && awayOk) && !expired) return NextResponse.json({ ok: true, waiting: true });
         if (talksOn) addBotTalks(live, changes, human(home), human(away));
+        // time ran out on a manager who isn't here: an assistant looks after their side
+        if (!homeOk) changes.home = { ...(changes.home ?? {}), assistant: true };
+        if (!awayOk) changes.away = { ...(changes.away ?? {}), assistant: true };
         await startSecondHalf(admin, fixture as FixtureRef, live, changes, now);
         return NextResponse.json({ ok: true, resumed: true });
       }

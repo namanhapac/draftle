@@ -1,19 +1,24 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { clock, Narrator, worthTelling } from '@/lib/engine/commentary';
 import { Rng } from '@/lib/engine/rng';
 import { holdsUpOthers, INJURY_GRACE, LIVE_COLUMNS, movesOnAt, openInjury, type HalftimeChanges, type LiveRow } from '@/lib/live-shared';
 import { buildPacing, HALFTIME_HOLD, isBigChance, isPenaltyView, matchCuts, MATCH_MINUTES, quietSpells, replayClock, setPieceMoments, type GoalReplay, type SetPieceMoment, type Speed } from '@/lib/engine/pacing';
+import { makeTimeline } from '@/lib/engine/timeline';
 import { asLook, shortName, type Look } from '@/lib/kit';
 import { hexDist, Pitch } from './Pitch';
 import { PenaltyCut } from './PenaltyCut';
 import { Result } from './Result';
 import { MyMatch } from '../../MyMatch';
-import { Halftime, InjurySub, Lineups, makeTimeline, Pregame, TeamManagement, TopRatings, useInjuryClock, useLiveVt, useReplay, useWatchers, Watchers, type ManageState, type Watcher } from './live';
+import { useWatchers, type Watcher } from '../../watchers';
+import { LeaveDialog } from '../../Sheets';
+import { useStayOnBack } from '../../staying';
+import { useHere } from '@/components/here';
+import { Halftime, InjurySub, Lineups, Pregame, TeamManagement, TopRatings, useInjuryClock, useLiveVt, useReplay, Watchers, type ManageState } from './live';
 import { useServerOffset } from '../../useServerOffset';
 import type { HalftimeChange } from '@/lib/live-shared';
 import type { MatchEvent, TeamSheet } from '@/lib/engine/types';
@@ -72,7 +77,12 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   const [talksOn, setTalksOn] = useState(true);
   /** Another manager in the game waits for this match, so it can't stand still for ever. */
   const [awaited, setAwaited] = useState(false);
-  const [showResult, setShowResult] = useState(false);
+  // ?end=1: straight to the result (the season has just ended)
+  const atResult = useSearchParams().get('end') === '1';
+  const [showResult, setShowResult] = useState(atResult);
+  const [rewound, setRewound] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [game, setGame] = useState<{ name: string; mode: string; status: string } | null>(null);
   const offset = useServerOffset();
 
   const load = useCallback(async () => {
@@ -82,10 +92,14 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     const [{ data: cs }, { data: lv }, { data: g }, { data: all }] = await Promise.all([
       supabase.from('clubs').select(CLUB_COLUMNS).in('id', [f.home_club_id, f.away_club_id]),
       supabase.from('live_matches').select(LIVE_COLUMNS).eq('fixture_id', fixtureId).maybeSingle(),
-      supabase.from('games').select('team_talks').eq('id', gameId).maybeSingle(),
+      supabase.from('games').select('team_talks, name, mode, status').eq('id', gameId).maybeSingle(),
       supabase.from('clubs').select('id, owner_id, is_bot').eq('game_id', gameId),
     ]);
-    setAwaited(holdsUpOthers(all ?? [], f));
+    // a clock in another of my games is on hold until this match is over: it can't stand still either
+    const own = (cs ?? []).some((c) => c.owner_id === userId);
+    const { data: held } = own ? await supabase.from('live_matches').select('fixture_id').not('held_left', 'is', null).neq('game_id', gameId).limit(1) : { data: null };
+    setAwaited(holdsUpOthers(all ?? [], f) || !!held?.length);
+    if (g) setGame(g);
     setTalksOn(g?.team_talks !== false);
     const h = cs?.find((c) => c.id === f.home_club_id);
     const a = cs?.find((c) => c.id === f.away_club_id);
@@ -96,7 +110,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
       if (data) setRow(data as MatchRow);
     }
     setLoaded(true);
-  }, [supabase, fixtureId, gameId]);
+  }, [supabase, fixtureId, gameId, userId]);
 
   const isDemo = !!demo;
   useEffect(() => {
@@ -141,14 +155,39 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
     return res.ok;
   }, [fixtureId, isDemo]);
 
-  const back = <Link href={`/games/${gameId}`} className="bar-home"><Icon name="back" size={12} /> <Logo size={15} /></Link>;
-  const stage = fixture ? stageLabel(fixture) : 'Match';
-  const myMatch = !isDemo && <MyMatch gameId={gameId} fixtureId={fixtureId} userId={userId} ownPage={!!mySide} />;
+  // My match, from the kick-off to the result: every way out asks first, and it plays on without me.
+  const phase = live?.phase;
+  const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
+  const mineOn = inPlay && !!mySide;
+  useHere(null, mineOn || !loaded);
+  useStayOnBack(isDemo || !loaded ? null : mineOn, () => setLeaving(true));
+  useEffect(() => {
+    if (!mineOn || isDemo) return;
+    const here = () => { supabase.rpc('seen_match', { p_fixture_id: fixtureId }).then(() => {}); };
+    here();
+    const t = setInterval(here, 20_000);
+    return () => clearInterval(t);
+  }, [supabase, fixtureId, mineOn, isDemo]);
+  const goHome = () => {
+    if (isDemo || !live || !mySide) return;
+    supabase.rpc('seen_match', { p_fixture_id: fixtureId, p_here: false }).then(() => {});
+    if (phase === 'halftime') act('ht_ready', { change: { assistant: true } }, true);
+    else if (live.managing === mySide) act('cancel', {}, true);
+    else if (live.paused && live.paused_by === mySide && !live.injury) act('play', {}, true);
+  };
+
+  const over = !!game && (game.status === 'finished' || game.mode === 'quick');
+  const backMark = <><Icon name="back" size={12} /> <Logo size={15} /></>;
+  const back = mineOn
+    ? <button type="button" className="bar-home" aria-label="Leave the match" onClick={() => setLeaving(true)}>{backMark}</button>
+    : <Link href={over ? '/games' : `/games/${gameId}`} className="bar-home" aria-label={over ? 'Home' : 'Back to the game'}>{backMark}</Link>;
+  const stage = game?.mode === 'quick' ? 'Quick game' : fixture ? stageLabel(fixture) : 'Match';
+  const myMatch = !isDemo && <MyMatch gameId={gameId} fixtureId={fixtureId} userId={userId} />;
   const appbar = (
     <>
     <header className="appbar">
       {back}
-      <span style={{ fontWeight: 700 }}>{stage}</span>
+      <span style={{ fontWeight: 700 }}>{showResult && game ? game.name : stage}</span>
       {live && ['first_half', 'halftime', 'second_half'].includes(live.phase) && <span className="tag" style={{ marginLeft: 'auto', background: 'var(--red)' }}>Live</span>}
     </header>
     {myMatch}
@@ -164,11 +203,11 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   if (err && !fixture) return <>{appbar}<div className="narrow"><div className="empty">{err}</div></div></>;
   if (!loaded || !fixture || !clubs || early) return <>{appbar}<Loader /></>;
 
-  const phase = live?.phase;
-  const inPlay = phase === 'first_half' || phase === 'halftime' || phase === 'second_half';
-
   if (inPlay && live?.seed != null) {
-    return <LiveMatch top={top} live={live} clubs={clubs} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} awaited={awaited} />;
+    return <>
+      <LiveMatch top={top} live={live} clubs={clubs} mySide={mySide} offset={offset} watchers={watchers} act={act} busy={busy} actionErr={actionErr} talksOn={talksOn} look={myLook} awaited={awaited} />
+      {leaving && mineOn && <LeaveDialog stage="match" onStay={() => setLeaving(false)} onHome={goHome} />}
+    </>;
   }
 
   if (fixture.status !== 'played') {
@@ -176,7 +215,7 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
       <>
         {appbar}
         <div className="page" style={{ maxWidth: 980 }}>
-          <div style={{ textAlign: 'center', marginBottom: 24 }}><span className="lbl">{stageLabel(fixture)}</span></div>
+          <div style={{ textAlign: 'center', marginBottom: 24 }}><span className="lbl">{stage}</span></div>
           <div className="grid-main" style={{ gridTemplateColumns: 'minmax(0, 1fr) 280px' }}>
             <Pregame clubs={clubs} live={live} />
             <Watchers list={watchers} clubs={clubs} />
@@ -187,8 +226,8 @@ export function Viewer({ gameId, fixtureId, userId, demo }: { gameId: string; fi
   }
 
   if (!row) return <>{appbar}<Loader label="Loading match" /></>;
-  if (showResult) return <>{appbar}<Result gameId={gameId} fixture={fixture} pair={clubs} userId={userId} onBack={() => setShowResult(false)} /></>;
-  return <Replay top={top} row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done'} watchers={watchers} onContinue={isDemo ? undefined : () => { setShowResult(true); window.scrollTo(0, 0); }} />;
+  if (showResult) return <>{appbar}<Result gameId={gameId} fixture={fixture} pair={clubs} userId={userId} onBack={() => { setRewound(true); setShowResult(false); }} /></>;
+  return <Replay top={top} row={row} clubs={clubs} fixture={fixture} atEnd={phase === 'done' && !rewound} watchers={watchers} onContinue={isDemo ? undefined : () => { setShowResult(true); window.scrollTo(0, 0); }} />;
 }
 
 /** The top bar: `plain` while a match loads; with a match on screen, its parts sit around the score. */
@@ -337,7 +376,7 @@ export interface LiveControl {
   vt: number; countdown: number | null; speed: Speed; halftime: boolean;
   /** The goal replay or penalty on screen (same moment on every screen): index into matchCuts, real seconds into it. */
   replay: { k: number; s: number } | null;
-  /** Held by a manager, or waiting for one to press play at kick-off. */
+  /** Held by a manager. */
   paused: boolean; pausedBy: string | null;
   /** While paused with others waiting for the match: when it plays on by itself (this device's clock, ms). */
   playsOnAt?: number | null;
@@ -485,7 +524,7 @@ export function Playback({ top, m, row, clubs, startAtEnd, watchers, live, onCon
   const vt = pen && replay!.s >= pen.hit ? pen.back : clockVt;
   const done = vt >= lastT;
   const started = vt > 0 || (!!live && live.countdown == null && !live.paused);
-  const kickoffWait = !!live && live.paused && vt === 0;
+  const kickingOff = !!live && live.countdown != null && vt < 1;
   function skip() { holdRef.current = 0; setReplay(null); vtRef.current = lastT; setVt(lastT); setPlaying(false); }
   function restart() { vtRef.current = 0; holdRef.current = 0; setReplay(null); setVt(0); setPlaying(true); }
   function skipCut() { if (pen) { vtRef.current = pen.back; setVt(pen.back); } setReplay(null); }
@@ -534,12 +573,12 @@ export function Playback({ top, m, row, clubs, startAtEnd, watchers, live, onCon
   const ht = events.find((e) => e.kind === 'halftime');
   const minute = frames.length ? frames[fi][7] : 90;
   const second = ht ? vt > (ht.t ?? 0) : false;
-  const clockText = live?.countdown != null ? (vt > 0 ? `Back in ${live.countdown}` : `Kick-off in ${live.countdown}`) : live?.halftime ? 'Half-time' : live?.injury ? 'Injury' : live?.paused && vt > 0 ? 'Paused' : done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
+  const clockText = live?.countdown != null ? (vt >= 1 ? `Back in ${live.countdown}` : 'Kick-off') : live?.halftime ? 'Half-time' : live?.injury ? 'Injury' : live?.paused ? 'Paused' : done ? 'Full-time' : !started ? 'Kick-off' : ht && vt >= (ht.t ?? 0) && vt < (ht.t ?? 0) + 1 ? 'Half-time'
     : !second && minute > 45 ? `45+${Math.max(1, Math.ceil(minute - 45))}'` : second && minute > 90 ? `90+${Math.max(1, Math.ceil(minute - 90))}'` : `${Math.max(1, Math.ceil(minute))}'`;
   const running = playing || (!!live && !live.halftime && !live.paused && !live.injury && live.countdown == null && !done);
   const big = running && !!pacing && pacing.levels[fi] >= 4;
   const spell = running && started && !cut && flash == null ? quiet.find((q) => vt >= q.from && vt <= q.to) ?? null : null;
-  const feed = kickoffWait ? [] : lines.filter((l) => l.at <= vt).reverse();
+  const feed = kickingOff ? [] : lines.filter((l) => l.at <= vt).reverse();
   // a second yellow comes with its red: list the sending-off once
   const keyMoments = events.filter((e) => ['goal', 'yellow', 'red', 'sub', 'injury'].includes(e.kind) && !(e.kind === 'yellow' && e.importance >= 3) && seen(e)).reverse();
   // A penalty is over as a set piece once the goal view has shown it.
@@ -590,7 +629,7 @@ export function Playback({ top, m, row, clubs, startAtEnd, watchers, live, onCon
             )}
             {(live?.countdown != null || live?.halftime) && (
               <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#22201C88' }}>
-                <span className="px" style={{ fontSize: live.halftime ? 56 : 120, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>{live.halftime ? 'Half-time' : live.countdown}</span>
+                <span className="px" style={{ fontSize: live.halftime ? 56 : kickingOff ? 80 : 120, color: 'var(--gold)', textShadow: '5px 5px 0 var(--ink)' }}>{live.halftime ? 'Half-time' : kickingOff ? 'Kick-off' : live.countdown}</span>
                 {live.halftime && <span style={{ position: 'absolute', bottom: 16, color: 'var(--ground)', fontWeight: 700 }}>Team talk below</span>}
               </div>
             )}
@@ -604,15 +643,13 @@ export function Playback({ top, m, row, clubs, startAtEnd, watchers, live, onCon
             )}
             {live?.paused && !live.injury && live.countdown == null && !live.halftime && (
               <div className="stack" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', gap: 14, background: '#22201CAA', textAlign: 'center', padding: 16 }}>
-                <span className="px" style={{ fontSize: kickoffWait || live.managing ? 'clamp(26px, 6vw, 44px)' : 'clamp(32px, 8vw, 56px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{live.managing ? 'Team changes' : kickoffWait ? 'Ready for kick-off' : 'Paused'}</span>
+                <span className="px" style={{ fontSize: live.managing ? 'clamp(26px, 6vw, 44px)' : 'clamp(32px, 8vw, 56px)', color: 'var(--gold)', textShadow: '4px 4px 0 var(--ink)' }}>{live.managing ? 'Team changes' : 'Paused'}</span>
                 {live.managing === 'you' ? null : live.onPlay ? (
-                  <button className="btn primary large" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
+                  <button className="btn primary large" onClick={live.onPlay}><Icon name="play" /> Resume</button>
                 ) : null}
                 <span style={{ color: 'var(--ground)', fontWeight: 700, fontSize: 14 }}>
                   {live.managing === 'you' ? 'The match is held for everyone while you make your changes below.'
                     : live.managing ? `${live.managing} is making changes. The match is held until they are done.`
-                    : kickoffWait
-                    ? live.onPlay ? 'Either manager can press play. It starts on every screen at once.' : 'Waiting for a manager to press play'
                     : `${live.pausedBy ?? 'A manager'} paused the match${live.onPlay ? '' : '. Waiting for a manager to resume.'}`}
                 </span>
                 {live.playsOnAt != null && <PlaysOn at={live.playsOnAt} />}
@@ -631,7 +668,7 @@ export function Playback({ top, m, row, clubs, startAtEnd, watchers, live, onCon
               <div className="row">
               {live.onPlay && !live.halftime && !done && (
                 live.paused ? (
-                  <button className="btn primary" onClick={live.onPlay}><Icon name="play" /> {kickoffWait ? 'Kick off' : 'Resume'}</button>
+                  <button className="btn primary" onClick={live.onPlay}><Icon name="play" /> Resume</button>
                 ) : (
                   <button className="btn" disabled={!!pen} onClick={live.onPause}><Icon name="pause" /> Pause</button>
                 )

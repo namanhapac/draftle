@@ -1,19 +1,23 @@
 'use client';
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Crest, Icon, Sprite, lineOf } from '@/components/ui';
 import { Figurine } from '@/components/Figurine';
 import { FORMATIONS, xiRating } from '@/lib/engine/formations';
 import { FixtureRow, MatchList } from './Hub';
-import { StartsIn, StartsWithout } from './StartsIn';
+import { minutes, StartsIn } from './StartsIn';
+import { useServerOffset } from './useServerOffset';
+import { useWatchers } from './watchers';
 import { useRematch } from './useRematch';
 import { DemoMode } from './demo';
+import { asLook, shortName } from '@/lib/kit';
+import { KICKOFF_PITCH } from '@/lib/live-shared';
+import { createClient } from '@/lib/supabase/client';
+import { useLiveScore } from '@/lib/hooks/useLiveScore';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Footballer, type Game, type LiveLite, type Manager, type Pick } from './types';
 
 // The Kick-off tab: a face-off between the two managers of the match that's
-// up next (yours if you have one), with ready lamps and a short GO once both are ready.
-
-const COUNTDOWN_MS = 1000; // a short "GO", then the match page waits for a manager to press play
+// up next (yours if you have one), with ready lamps and a 3-2-1 once both are ready.
 
 interface Tape { ovr: number; att: number; mid: number; def: number; value: number }
 
@@ -33,6 +37,27 @@ function tapeFor(club: Club, picks: Pick[], byId: Map<string, Footballer>): Tape
   };
 }
 
+/** One line of a kick-off clock: what happens, and when. */
+function Clock({ label, icon, children }: { label: string; icon?: 'pause'; children: React.ReactNode }) {
+  return (
+    <div className="ko-clock" role="status"><span>{label}</span><span className="px row" style={{ gap: 8, flexWrap: 'nowrap' }}>{icon && <Icon name={icon} size={14} />}{children}</span></div>
+  );
+}
+
+/** Who has someone else's match open: the managers of this game among them. */
+function WatchingNow({ fixtureId, clubs, managers }: { fixtureId: string; clubs: Club[]; managers: Map<string, Manager> }) {
+  const supabase = useMemo(() => createClient(), []);
+  const list = useWatchers(supabase, fixtureId, null, true);
+  const here = list.map((w) => clubs.find((c) => c.owner_id === w.uid)).filter((c): c is Club => !!c);
+  if (!here.length) return null;
+  return (
+    <div className="row" style={{ justifyContent: 'space-between' }}>
+      <span className="lbl">Watching now</span>
+      <span className="row" style={{ gap: 8 }}>{here.slice(0, 5).map((c) => <Figurine key={c.id} look={managers.get(c.id)?.look} size={48} label={managers.get(c.id)?.name} />)}</span>
+    </div>
+  );
+}
+
 /** The current time, ticking only until `until` has passed. */
 function useNow(until: number) {
   const [now, setNow] = useState(() => Date.now());
@@ -48,13 +73,17 @@ function useNow(until: number) {
   return now;
 }
 
-export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, onLineup, onTheirSquad, onKickOff }: {
+export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, myClub, userId, squadSize, elsewhere, onLineup, onTheirSquad, onKickOff }: {
   game: Game; clubs: Club[]; fixtures: Fixture[]; lives: LiveLite[]; picks: Pick[]; byId: Map<string, Footballer>;
   managers: Map<string, Manager>; myClub?: Club; userId: string; squadSize: number;
+  /** Managers (user ids) who are in a match of another game. */
+  elsewhere: string[];
   onLineup: () => void; onTheirSquad: (clubId: string) => void; onKickOff: (fixtureId: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
-  const again = useRematch(game, clubs, userId, useContext(DemoMode));
+  const demo = useContext(DemoMode);
+  const again = useRematch(game, clubs, userId, demo);
+  const offset = useServerOffset();
   const quick = game.mode === 'quick';
   const clubById = new Map(clubs.map((c) => [c.id, c]));
   const liveBy = new Map(lives.map((l) => [l.fixture_id, l]));
@@ -64,8 +93,10 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   const played = fixtures.filter((f) => f.status === 'played');
   const f = open.find(mineF) ?? open.find((x) => isLive(liveBy.get(x.id))) ?? open[0] ?? [...played].reverse().find(mineF) ?? played[played.length - 1];
   const lv = f ? liveBy.get(f.id) : undefined;
-  const countingTo = lv?.phase === 'first_half' ? Date.parse(lv.phase_at) + COUNTDOWN_MS : 0;
+  const countingTo = lv?.phase === 'first_half' && lv.anchor_at && Date.parse(lv.anchor_at) - Date.parse(lv.phase_at) > KICKOFF_PITCH * 1000 && !lv.paused ? Date.parse(lv.anchor_at) - offset - KICKOFF_PITCH * 1000 : 0;
   const now = useNow(countingTo);
+
+  const watched = useLiveScore(f && !mineF(f) && isLive(lv) ? f.id : null, demo);
 
   const final = fixtures.find((x) => x.stage === 'final' && x.status === 'played');
   const champion = game.status === 'finished' && !quick ? (final ? clubById.get(final.winner_club_id ?? '') : tablesFor(clubs, fixtures)[0]?.rows[0]?.club) : undefined;
@@ -76,7 +107,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   const mine = mineF(f);
   const flip = mine && a.id === myClub?.id; // you are always on the left
   const [L, R] = flip ? [a, h] : [h, a];
-    const done = f.status === 'played';
+  const done = f.status === 'played';
   const live = isLive(lv);
   const up = !done && f.matchday === nextDay;
   const readyOf = (c: Club) => c.is_bot || (!!lv && (c.id === f.home_club_id ? lv.home_ready : lv.away_ready));
@@ -89,6 +120,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   const idle = free ? open.filter((x) => x.matchday === nextDay && x.status === 'scheduled' && !(clubById.get(x.home_club_id)?.is_bot && clubById.get(x.away_club_id)?.is_bot)) : [];
   const clocks = idle.map((x) => liveBy.get(x.id)?.starts_at).filter((t): t is string => !!t).sort();
   const startsAt = mine && up && lv?.phase === 'pregame' ? lv.starts_at : null;
+  const heldLeft = mine && up && lv?.phase === 'pregame' ? lv.held_left ?? null : null;
   const cancelsAt = mine && up && game.status === 'in_season' ? game.cancel_at : null;
   // my last match, when it was simulated because neither of us was ready
   const last = [...played].reverse().find(mineF);
@@ -96,14 +128,19 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
   const simulated = last && !done && !live && lastLive?.phase === 'done' && !lastLive.home_ready && !lastLive.away_ready ? last : undefined;
   const meReady = mine && !!myClub && readyOf(myClub);
   const them = mine ? (L.id === myClub?.id ? R : L) : undefined;
-  const counting = countingTo > now ? Math.ceil((countingTo - now) / 1000) - 1 : null;
+  // 3-2-1, then GO until the match page is there
+  const counting = countingTo && now < countingTo + 1500 ? Math.max(0, Math.min(3, Math.ceil((countingTo - now) / 1000))) : null;
+  const awayFrom = (c?: Club) => !!c?.owner_id && !c.is_bot && elsewhere.includes(c.owner_id);
+  // a bot is always ready, but the match doesn't start without you for its sake: it is simulated
+  const themReady = !!them && !them.is_bot && readyOf(them);
   const score = (c: Club) => (c.id === f.home_club_id ? f.home_score : f.away_score);
 
   const lamp = (c: Club) => {
     if (done || game.status === 'cancelled') return null;
-    if (live) return { text: 'Live', on: true };
+    if (live && counting == null) return { text: 'Live', on: true };
     if (!up) return { text: 'Not yet', on: false };
-    if (readyOf(c)) return { text: 'Ready', on: true };
+    if (live || readyOf(c)) return { text: 'Ready', on: true };
+    if (awayFrom(c)) return { text: 'In another match', on: false };
     if (c.id === myClub?.id && !lineupSet) return { text: 'Lineup not set', on: false };
     return { text: 'Not ready', on: false };
   };
@@ -126,9 +163,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
     try { await onKickOff(f!.id); } finally { setBusy(false); }
   }
 
-  const clock = clocks.length > 0 && (
-    <p role="status" style={{ margin: 0 }}>{idle.length === 1 ? 'It goes' : 'The next one goes'} ahead in <StartsIn at={clocks[0]} />, ready or not.</p>
-  );
+  const clock = clocks.length > 0 && <Clock label={idle.length === 1 ? 'Starts by' : 'Next one starts by'}><StartsIn at={clocks[0]} bare /></Clock>;
 
   return (
     <div className="ko">
@@ -146,6 +181,12 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
         <section className="panel" style={{ overflow: 'hidden' }} aria-label="Your last match">
           <div className="panel-head"><span className="lbl">Simulated: nobody was ready</span></div>
           <FixtureRow game={game} f={simulated} clubs={clubById} myClub={myClub} />
+        </section>
+      )}
+      {mine && !done && them?.left_by && (
+        <section className="panel ko-left" role="status">
+          <Figurine look={asLook(them.left_by.look)} size={48} />
+          <span className="px" style={{ fontSize: 22 }}>{shortName(them.left_by.name ?? 'Your opponent')} left the game. {managers.get(them.id)?.name ?? 'A bot'} takes over {them.name}.</span>
         </section>
       )}
       {others.length > 0 && <MatchList title={waiting ? `Still to finish · ${stageLabel(others[0])}` : 'Live now'} game={game} clubs={clubs} list={others} myClub={myClub} lives={lives} />}
@@ -183,6 +224,11 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
                 <span className="px ko-score">{score(L)}–{score(R)}</span>
                 <span className="lbl" style={{ color: 'var(--gold)' }}>Full time</span>
               </>
+            ) : watched ? (
+              <>
+                <span className="px ko-score">{watched.score[flip ? 1 : 0]}–{watched.score[flip ? 0 : 1]}</span>
+                <span className="px" style={{ fontSize: 24, color: 'var(--gold)' }}>{watched.minute}</span>
+              </>
             ) : counting != null ? (
               <span key={counting} className="px ko-count">{counting > 0 ? counting : 'GO'}</span>
             ) : (
@@ -197,7 +243,7 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
               <span className="px" style={{ fontSize: 22 }}>Game cancelled</span>
               <p role="status" style={{ margin: 0 }}>Neither of you pressed Ready in time.</p>
               <Link className="btn primary ko-cta" href="/games/new"><Icon name="ball" size={16} /> New game</Link>
-              <Link className="btn small" href="/games"><Icon name="home" size={12} /> My games</Link>
+              <Link className="btn small" href="/games"><Icon name="home" size={12} /> Home</Link>
             </>
           ) : mine && !done ? (
             <>
@@ -206,25 +252,28 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
                 <span className="tag" style={{ background: lineupSet ? 'var(--pitch)' : 'var(--gold)', color: lineupSet ? 'var(--on-red)' : 'var(--ink)' }}>{lineupSet ? 'Saved' : 'Not set'}</span>
               </div>
               <span className="px" style={{ fontSize: 22 }}>{myClub?.formation ?? '4-3-3'}</span>
-              {live ? (
-                <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Into the match</Link>
-              ) : counting != null ? (
-                <button className="btn dark ko-cta" disabled><Icon name="clock" size={16} /> <span className="flick">Kicking off</span></button>
+              {counting != null ? (
+                <p className="ko-wait" role="status"><Icon name="ball" size={16} /> Kicking off</p>
+              ) : live ? (
+                <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Back to the match</Link>
               ) : waiting ? (
                 <>
                   <p style={{ margin: 0 }}>Kick-off opens when {others.length === 1 ? 'the match above is' : 'the matches above are'} finished.</p>
                   {clock}
                   {!lineupSet && <button className="btn primary ko-cta" onClick={onLineup} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>}
                 </>
+              ) : awayFrom(myClub) ? (
+                <p className="ko-wait" role="status"><Icon name="clock" size={16} /> You are in another match</p>
               ) : meReady ? (
-                <p className="ko-wait" role="status"><span className="flick"><Icon name="clock" size={16} /></span> {them?.is_bot ? 'Starting the match…' : `Waiting for ${them?.name}`}</p>
+                <p className="ko-wait" role="status"><span className="flick"><Icon name="clock" size={16} /></span> {them?.is_bot || themReady ? 'Kicking off' : awayFrom(them) ? `${managers.get(them!.id)?.name} is in another match` : `Waiting for ${them && managers.get(them.id)?.name}`}</p>
               ) : !lineupSet ? (
                 <button className="btn primary ko-cta" onClick={onLineup} disabled={squadSize < 11}><Icon name="shirt" size={16} /> Set lineup</button>
               ) : (
                 <button className="btn primary ko-cta" onClick={ready} disabled={busy}><Icon name="ball" size={16} /> {busy ? 'Getting ready…' : 'Ready up'}</button>
               )}
-              {startsAt && !live && counting == null && <p role="status" style={{ margin: 0 }}><StartsWithout at={startsAt} me meReady={meReady} themReady={!!them && readyOf(them)} lineupSet={lineupSet} them={them?.name} /></p>}
-              {cancelsAt && counting == null && <p role="status" style={{ margin: 0 }}>If neither of you is ready in <StartsIn at={cancelsAt} />, this game is cancelled.</p>}
+              {startsAt && !live && <Clock label={meReady ? 'Starts in' : themReady ? 'Starts without you in' : 'Simulated in'}><StartsIn at={startsAt} bare /></Clock>}
+              {heldLeft != null && !live && <Clock label="Clock on hold" icon="pause">{minutes(heldLeft)}</Clock>}
+              {cancelsAt && !live && <Clock label="Cancelled in"><StartsIn at={cancelsAt} bare /></Clock>}
               {!live && counting == null && (
                 <div className="ko-more">
                   {them && <button className="btn small" onClick={() => onTheirSquad(them.id)}><Icon name="shirt" size={12} /> See their squad</button>}
@@ -237,13 +286,21 @@ export function KickOff({ game, clubs, fixtures, lives, picks, byId, managers, m
               <span className="lbl" role="status">{!again.asked ? 'Same clubs, new draft' : quick ? `${them?.name} want a rematch` : 'The next one is waiting for you'}</span>
               <button className="btn primary ko-cta" onClick={again.go} disabled={again.busy}><Icon name="ball" size={16} /> {quick ? (again.asked ? 'Accept rematch' : 'Rematch') : again.asked ? 'Join the next one' : 'Play again'}</button>
               {again.error && <span role="alert" style={{ color: 'var(--red)' }}>{again.error}</span>}
-              <Link className="btn small" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch again</Link>
+              <div className="ko-more">
+                <Link className="btn small" href="/games"><Icon name="home" size={12} /> Home</Link>
+                <Link className="btn small" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={12} /> Watch again</Link>
+              </div>
             </>
           ) : done ? (
             <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> Watch again</Link>
+          ) : live ? (
+            <>
+              {!demo && <WatchingNow fixtureId={f.id} clubs={clubs} managers={managers} />}
+              <Link className="btn primary ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name="play" size={16} /> {f.stage === 'final' ? 'Watch the final' : 'Watch live'}</Link>
+            </>
           ) : (
             <>
-              <Link className="btn ko-cta" href={`/games/${game.id}/match/${f.id}`}><Icon name={live ? 'play' : 'ball'} size={16} /> {live ? 'Watch live' : 'Watch'}</Link>
+              <p className="ko-wait" role="status"><Icon name="clock" size={16} /> {f.stage === 'final' ? 'Waiting for the finalists' : 'Not started'}</p>
               {clock}
             </>
           )}

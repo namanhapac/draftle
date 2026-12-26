@@ -11,12 +11,20 @@ export function waitingToPlay(game: Game, clubId: string, fixtures: Fixture[], l
   return game.mode === 'quick' || !!(lv && (next.home_club_id === clubId ? lv.home_ready : lv.away_ready));
 }
 
+/** My match is being played. */
+export function myMatchOn(game: Game, clubId: string, fixtures: Fixture[], lives: LiveLite[]) {
+  if (game.status !== 'in_season') return undefined;
+  return fixtures.find((f) => f.status !== 'played' && (f.home_club_id === clubId || f.away_club_id === clubId) && isLive(lives.find((l) => l.fixture_id === f.id)));
+}
+
 /** While `on`, the browser's Back stays on this page and calls `onBack` instead.
- *  An extra history entry for this page sits on top; Back uses it up, and it is put back. */
-export function useStayOnBack(on: boolean, onBack: () => void) {
+ *  An extra history entry for this page sits on top; Back uses it up, and it is put back.
+ *  Once off, that entry goes, so the next Back really leaves. `on` is null until it is known. */
+export function useStayOnBack(on: boolean | null, onBack: () => void) {
   const cb = useRef(onBack);
   useEffect(() => { cb.current = onBack; });
   useEffect(() => {
+    if (on === false && window.history.state?.held) window.history.back();
     if (!on) return;
     const here = window.location.pathname;
     const hold = () => { if (!window.history.state?.held) window.history.pushState({ held: true }, '', window.location.href); };
