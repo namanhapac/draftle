@@ -21,9 +21,10 @@ export function LegalPage({ title, children }: { title: string; children: React.
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({ about }: { about?: string }) {
   return (
-    <footer className="row" style={{ justifyContent: 'center', gap: 24, padding: '16px 24px', borderTop: '2px solid var(--ink)', background: 'var(--ground-2)' }}>
+    <footer className="row" style={{ justifyContent: 'center', flexWrap: 'wrap', gap: '8px 24px', padding: '16px 24px', borderTop: '2px solid var(--ink)', background: 'var(--ground-2)' }}>
+      {about && <p style={{ flexBasis: '100%', margin: 0, textAlign: 'center', fontSize: 14 }}>{about}</p>}
       <span className="lbl">© 2026 DRAF-TLE</span>
       <Link href="/privacy" className="lbl" style={{ color: 'var(--ink)' }}>Privacy</Link>
       <Link href="/terms" className="lbl" style={{ color: 'var(--ink)' }}>Terms</Link>
