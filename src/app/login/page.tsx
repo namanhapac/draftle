@@ -7,6 +7,7 @@ import { Steps, TopBar } from '@/components/shell';
 import { Icon } from '@/components/ui';
 import { ShareCard } from '@/components/first/ShareCard';
 import { useRun } from '@/lib/first/store';
+import { startGoogle } from '@/lib/google';
 import { tidyCode } from '@/components/CodeBox';
 
 const BUST = ['....####....', '...######...', '...######...', '...######...', '...######...', '....####....', '.....##.....', '.....##.....', '..########..', '.##########.', '############', '############', '############', '############'];
@@ -37,7 +38,8 @@ function LoginForm() {
   const club = keep ? run?.result?.card.clubs[0] ?? null : null;
   const router = useRouter();
   const linkFailed = params.get('error') === 'auth';
-  const [mode, setMode] = useState<'signin' | 'signup'>(params.get('mode') === 'signin' || linkFailed ? 'signin' : 'signup');
+  const googleFailed = params.get('error') === 'google';
+  const [mode, setMode] = useState<'signin' | 'signup'>(params.get('mode') === 'signin' || linkFailed || googleFailed ? 'signin' : 'signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [sent, setSent] = useState(false);
@@ -45,7 +47,8 @@ function LoginForm() {
   // An email link opened in a different browser can't finish the sign-in, but the
   // email is confirmed by then, so signing in with the password works.
   const [err, setErr] = useState<string | null>(
-    linkFailed ? 'That link could not sign you in here, but your email is confirmed. Sign in with your password.' : null,
+    linkFailed ? 'That link could not sign you in here, but your email is confirmed. Sign in with your password.'
+      : googleFailed ? 'Google sign-in did not finish. Try again.' : null,
   );
   const supabase = createClient();
   // already signed in (e.g. sent here by a hiccup, or by an old link): carry on
@@ -79,8 +82,7 @@ function LoginForm() {
   }
 
   async function google() {
-    const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callback() } });
-    if (error) setErr(error.message);
+    await startGoogle(next);
   }
 
   async function forgot() {

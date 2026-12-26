@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { afterSignIn } from '@/lib/first/after-sign-in';
 
-// Google sign-in and email confirmation links land here with ?code=...
+// Email confirmation links land here with ?code=...
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const code = url.searchParams.get('code');
