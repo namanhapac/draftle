@@ -8,6 +8,13 @@
           "type": "schedule/v1beta"
         }
       ]
+    },
+    "src/app/api/jobs/move-on/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
     }
   },
   "schedules": {
@@ -15,6 +22,11 @@
       "schedule": "0 4 * * *",
       "timezone": "UTC",
       "function": "api/jobs/import-ratings"
+    },
+    "move-on": {
+      "schedule": "* * * * *",
+      "timezone": "UTC",
+      "function": "api/jobs/move-on"
     }
   }
 }

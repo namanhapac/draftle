@@ -40,7 +40,6 @@ function matchDemo(o: Opts, s: Sample, me: Me): DemoMatch {
   const playing = { ...s.fixture, status: 'playing', home_score: null, away_score: null };
   switch (o.state) {
     case 'pregame': return { fixture: { ...playing, status: 'scheduled' }, clubs, row: null, live: base, watchers };
-    case 'kickoff': return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 0, anchor_at: at(0), paused: true }, watchers };
     case 'paused': return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 1200, anchor_at: at(0), paused: true, paused_by: 'home' }, watchers };
     case 'injury': { const { startingXI, bench } = s.row.home_sheet; return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 1200, anchor_at: at(0), paused: true, injury: { side: 'home', id: startingXI[8], t: 1200, until: at(20_000), bench } }, watchers }; }
     case 'countdown': return { fixture: playing, clubs, row: null, live: { ...base, phase: 'first_half', home_ready: true, anchor_vt: 0, anchor_at: at(4000) }, watchers };

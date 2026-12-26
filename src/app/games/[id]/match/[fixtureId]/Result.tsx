@@ -87,12 +87,14 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
   const myId = clubs.find((c) => c.owner_id === userId)?.id;
   const them = clubs.find((c) => c.id !== myId);
   const playing = fixtures.filter((f) => f.id !== fixture.id && isLive(d.lives?.find((l) => l.fixture_id === f.id)));
+  const over = game.status === 'finished' || game.status === 'cancelled';
+  const nextUp = fixtures.find((f) => f.status !== 'played' && (f.home_club_id === myId || f.away_club_id === myId));
   const showTable = table && tBefore && tAfter && clubs.length > 2;
 
   return (
     <div className="page res" style={{ maxWidth: 980 }}>
       <div className="res-score">
-        <span className="lbl" style={{ color: 'var(--gold)' }}>{stageLabel(fixture)} · Full-time</span>
+        <span className="lbl" style={{ color: 'var(--gold)' }}>{quick ? '' : `${stageLabel(fixture)} · `}Full-time</span>
         <div className="res-line">
           <span className="row res-side" style={{ justifyContent: 'flex-end' }}>
             <span className="px res-name">{home.name}</span>
@@ -114,10 +116,11 @@ export function Result({ gameId, fixture, pair, userId, onBack, demo }: { gameId
 
       {quick && again.asked && them && <p style={{ textAlign: 'center', fontWeight: 700, margin: 0 }} role="status">{them.name} want a rematch</p>}
       <div className="row" style={{ justifyContent: 'center', gap: 12 }}>
-        <button className="btn" onClick={onBack}><Icon name="play" /> Match</button>
-        <Link className={canAgain ? 'btn' : 'btn primary'} href={`/games/${gameId}`}><Icon name="arrow" /> Back to game</Link>
-        {canAgain && <button className="btn primary" onClick={again.go} disabled={again.busy}><Icon name="ball" /> {quick ? (again.asked ? 'Accept rematch' : 'Rematch') : again.asked ? 'Join the next one' : 'Play again'}</button>}
+        <Link className={canAgain || !over ? 'btn large' : 'btn primary large'} href="/games"><Icon name="home" /> Home</Link>
+        {canAgain && <button className="btn primary large" onClick={again.go} disabled={again.busy}><Icon name="ball" /> {quick ? (again.asked ? 'Accept rematch' : 'Rematch') : again.asked ? 'Join the next one' : 'Play again'}</button>}
+        {!canAgain && !over && !quick && <Link className="btn primary large" href={`/games/${gameId}`}><Icon name="ball" /> {nextUp ? 'Next match' : game.mode === 'tournament' ? 'See the tournament' : 'See the table'}</Link>}
       </div>
+      <div className="row" style={{ justifyContent: 'center' }}><button className="btn small ghost" onClick={onBack}><Icon name="play" size={12} /> Watch again</button></div>
       {again.error && <p role="alert" style={{ textAlign: 'center', color: 'var(--red)', margin: 0 }}>{again.error}</p>}
     </div>
   );

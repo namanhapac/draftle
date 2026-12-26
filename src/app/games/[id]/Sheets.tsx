@@ -30,34 +30,45 @@ export function Sheet({ title, onClose, width = 520, firm, children }: { title: 
 }
 
 const LEAVING = {
-  lobby: { title: 'Leave the lobby?', line: 'My games keeps your seat. Leaving gives it up.', leave: 'Leave lobby' },
-  drafting: { title: 'Leave the draft?', line: 'It goes on without you, and the clock picks for you.', leave: 'Leave game' },
-  kickoff: { title: 'Leave before kick-off?', line: 'The match can start while you are away.', leave: 'Leave game' },
+  lobby: ['Leave the lobby?', 'Your seat is kept.'],
+  drafting: ['Leave the draft?', 'The clock picks for you while you are away.'],
+  kickoff: ['Leave before kick-off?', 'The match can start while you are away.'],
+  match: ['Leave the match?', 'The game will be simulated without you.'],
 } as const;
+export type Stage = keyof typeof LEAVING;
 
-/** The one way out of the lobby, the draft and the wait for kick-off. */
-export function LeaveDialog({ stage, onStay, onLeave }: { stage: keyof typeof LEAVING; onStay: () => void; onLeave: () => void }) {
+function Ask({ title, line, onStay, children }: { title: string; line: string; onStay: () => void; children: React.ReactNode }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onStay(); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [onStay]);
-  const t = LEAVING[stage];
   return (
     <div className="modal-scrim" onClick={(e) => { if (e.target === e.currentTarget) onStay(); }}>
-      <div className="modal" role="alertdialog" aria-modal="true" aria-label={t.title} style={{ ['--modal-w' as string]: '480px' }}>
-        <div className="sheet-head"><span className="px" style={{ fontSize: 24 }}>{t.title}</span></div>
-        <div style={{ padding: 24, fontWeight: 700 }}>{t.line}</div>
+      <div className="modal" role="alertdialog" aria-modal="true" aria-label={title} style={{ ['--modal-w' as string]: '480px' }}>
+        <div className="sheet-head"><span className="px" style={{ fontSize: 24 }}>{title}</span></div>
+        <div style={{ padding: 24, fontWeight: 700, fontSize: 17 }}>{line}</div>
         <div className="row" style={{ justifyContent: 'space-between', gap: 10, padding: '14px 24px', borderTop: '2px solid var(--ink)', background: 'var(--card)' }}>
-          <span className="row" style={{ gap: 10 }}>
-            <button className="btn" style={{ color: 'var(--red)' }} onClick={onLeave}><Icon name="out" size={12} /> {t.leave}</button>
-            <Link className="btn" href="/games"><Icon name="home" size={12} /> My games</Link>
-          </span>
+          {children}
           <button className="btn primary" autoFocus onClick={onStay}><Icon name="check" size={12} /> Stay</button>
         </div>
       </div>
     </div>
   );
+}
+
+/** The one way out of the lobby, the draft, the wait for kick-off and a match. You can come back. */
+export function LeaveDialog({ stage, onStay, onHome }: { stage: Stage; onStay: () => void; onHome?: () => void }) {
+  const [title, line] = LEAVING[stage];
+  return <Ask title={title} line={line} onStay={onStay}><Link className="btn" href="/games" onClick={onHome}><Icon name="home" size={12} /> Home</Link></Ask>;
+}
+
+/** Leaving the game itself, from its menu. */
+export function LeaveForGood({ status, onStay, onLeave }: { status: Game['status']; onStay: () => void; onLeave: () => void }) {
+  const [title, line, cta] = status === 'lobby' ? ['Leave this lobby?', 'Your seat opens up for someone else.', 'Leave lobby']
+    : status === 'finished' || status === 'cancelled' ? ['Remove this game?', 'It goes from your history.', 'Remove']
+    : ['Leave this game for good?', 'A bot takes over and you can’t come back.', 'Leave for good'];
+  return <Ask title={title} line={line} onStay={onStay}><button className="btn" style={{ color: 'var(--red)' }} onClick={onLeave}><Icon name="out" size={12} /> {cta}</button></Ask>;
 }
 
 export function InviteSheet({ game, onClose }: { game: Game; onClose: () => void }) {

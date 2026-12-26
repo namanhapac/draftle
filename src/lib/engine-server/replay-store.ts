@@ -46,6 +46,12 @@ export async function replayLink(admin: Admin, gameId: string, fixtureId: string
   return data.signedUrl;
 }
 
+/** The replay file itself, for the server's own use (the score of a live match). */
+export async function readReplay(admin: Admin, gameId: string, fixtureId: string, input: ReplayInput): Promise<Uint8Array> {
+  const { data } = await admin.storage.from(BUCKET).download(pathOf(gameId, fixtureId, replayKey(input)));
+  return data ? new Uint8Array(await data.arrayBuffer()) : buildReplay(input);
+}
+
 interface MatchSource {
   seed: number; engine_version: string; home_sheet: ReplayInput['home']; away_sheet: ReplayInput['away'];
   ht_changes?: HalftimeChanges | null;

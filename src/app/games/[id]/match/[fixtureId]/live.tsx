@@ -2,10 +2,10 @@
 // Pieces of the live match page: the shared clock, who is watching, the
 // pre-match ready-up, the half-time team talk and the two line-ups.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
+import type { Watcher } from '../../watchers';
 import { roleFit, slotLabel, slotRating } from '@/lib/engine/formations';
-import { isPenaltyView, type Cut, type Pacing, type Speed } from '@/lib/engine/pacing';
+import { type makeTimeline } from '@/lib/engine/timeline';
 import { liveRatings, ratingMoment, unpackReplay, type HalftimeSide, type HalftimeState, type MatchView, type ReplayMatch } from '@/lib/engine/match-view';
 import { HALFTIME_LIMIT, INJURY_LIMIT, type HalftimeChange, type InjuryHold, type LiveRow } from '@/lib/live-shared';
 import type { MatchEvent } from '@/lib/engine/types';
@@ -60,53 +60,6 @@ export function useReplay(fixtureId: string, part: 'first' | 'final', key: strin
 
 // ---------------------------------------------------------------- clock
 
-/** Real seconds from kick-off to each frame, per speed, so match time and real time convert both ways. */
-export function makeTimeline(frames: Float32Array[], pacing: Pacing, cuts: Cut[] = []) {
-  const idxByVt = (vt: number) => {
-    let lo = 0, hi = frames.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (frames[mid][0] <= vt) lo = mid; else hi = mid - 1; }
-    return lo;
-  };
-  // Goal replays and penalties hold the clock on one frame for their real length: the hold
-  // comes first in that frame's slot, then play goes on. A penalty has shown the kick by
-  // then, so the frames up to `back` take no time.
-  const hold = new Float64Array(frames.length);
-  const replayAt = new Map<number, number>();
-  const shown = new Uint8Array(frames.length);
-  cuts.forEach((r, k) => {
-    const i = idxByVt(r.at);
-    hold[i] += r.hold;
-    replayAt.set(i, k);
-    if (isPenaltyView(r)) shown.fill(1, i, idxByVt(r.back));
-  });
-  const cache = new Map<Speed, Float64Array>();
-  const cum = (s: Speed) => {
-    let c = cache.get(s);
-    if (!c) {
-      c = new Float64Array(frames.length);
-      for (let i = 1; i < frames.length; i++) c[i] = c[i - 1] + hold[i - 1] + (shown[i - 1] ? 0 : (frames[i][0] - frames[i - 1][0]) / pacing.rate(i - 1, s));
-      cache.set(s, c);
-    }
-    return c;
-  };
-  const at = (real: number, s: Speed): { vt: number; replay: { k: number; s: number } | null } => {
-    const c = cum(s);
-    let lo = 0, hi = c.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (c[mid] <= real) lo = mid; else hi = mid - 1; }
-    const into = real - c[lo];
-    if (into < hold[lo]) return { vt: frames[lo][0], replay: { k: replayAt.get(lo)!, s: into } };
-    if (shown[lo]) return { vt: frames[lo + 1][0], replay: null };
-    return { vt: Math.min(frames[frames.length - 1][0], frames[lo][0] + (into - hold[lo]) * pacing.rate(lo, s)), replay: null };
-  };
-  return {
-    /** Real seconds from kick-off to vt. A vt on a cut's frame counts as after the cut. */
-    realOf(vt: number, s: Speed) { const i = idxByVt(vt); return cum(s)[i] + hold[i] + (shown[i] ? 0 : (vt - frames[i][0]) / pacing.rate(i, s)); },
-    vtOf(real: number, s: Speed) { return at(real, s).vt; },
-    /** Match time at a real time, and the cut playing then (index into cuts, real seconds into it). */
-    at,
-  };
-}
-
 /**
  * The live match time on every screen: anchor + elapsed real time at the agreed speed (held at the anchor while paused).
  * It goes no further than stopAt, an injury whose manager has to choose a substitute, until the server holds the match there.
@@ -142,29 +95,6 @@ export function useLiveVt(live: LiveRow | null, timeline: ReturnType<typeof make
 }
 
 // ---------------------------------------------------------------- presence
-
-export interface Watcher { uid: string; name: string; role: 'home' | 'away' | 'spectator' }
-
-/** Everyone with this match open, shared over a Realtime presence channel. */
-export function useWatchers(supabase: SupabaseClient, fixtureId: string, me: Watcher | null) {
-  const [list, setList] = useState<Watcher[]>([]);
-  const meKey = me ? `${me.uid}|${me.name}|${me.role}` : '';
-  useEffect(() => {
-    if (!meKey) return;
-    const [uid, name, role] = meKey.split('|');
-    const ch = supabase.channel(`watch:${fixtureId}`, { config: { presence: { key: uid } } });
-    ch.on('presence', { event: 'sync' }, () => {
-      const state = ch.presenceState<Watcher>();
-      const seen = new Map<string, Watcher>();
-      for (const metas of Object.values(state)) for (const w of metas) if (w.uid) seen.set(w.uid, { uid: w.uid, name: w.name, role: w.role });
-      setList([...seen.values()].sort((a, b) => (a.role === 'spectator' ? 1 : 0) - (b.role === 'spectator' ? 1 : 0) || a.name.localeCompare(b.name)));
-    }).subscribe((status) => {
-      if (status === 'SUBSCRIBED') ch.track({ uid, name, role });
-    });
-    return () => { supabase.removeChannel(ch); };
-  }, [supabase, fixtureId, meKey]);
-  return list;
-}
 
 export function Watchers({ list, clubs, bare }: { list: Watcher[]; clubs: [Club, Club]; bare?: boolean }) {
   return (

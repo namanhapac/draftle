@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Crest, Icon } from '@/components/ui';
 import { isLive, stageLabel, tablesFor, type Club, type Fixture, type Game, type LiveLite, type TableRow } from './types';
 import type { MatchLines } from './GameRoom';
+import { useLiveScore } from '@/lib/hooks/useLiveScore';
 
 const FORM_BG = { W: 'var(--pitch)', D: 'var(--ink-2)', L: 'var(--red)' } as const;
 
@@ -59,6 +60,7 @@ export function FixtureRow({ game, f, clubs, next, myClub, live, onKickOff }: {
   const playable = f.status === 'scheduled' && f.matchday === next;
   const mine = !!myClub && (f.home_club_id === myClub.id || f.away_club_id === myClub.id);
   const onAir = isLive(live);
+  const now = useLiveScore(onAir ? f.id : null, game.id === 'demo-game');
   const won = (id: string) => played && f.winner_club_id === id;
   const href = `/games/${game.id}/match/${f.id}`;
   const cls = ['fx-row', mine && 'mine', onAir && 'live'].filter(Boolean).join(' ');
@@ -79,7 +81,12 @@ export function FixtureRow({ game, f, clubs, next, myClub, live, onKickOff }: {
             <span className="px" style={{ fontSize: 20 }}>{f.home_score} – {f.away_score}</span>
             {f.home_pens != null && <span className="mono muted" style={{ display: 'block', fontSize: 10 }}>{f.home_pens}–{f.away_pens} pens</span>}
           </>
-        ) : onAir ? <span className="live-dot lbl">Live</span>
+        ) : onAir ? (
+          <>
+            {now && <span className="px" style={{ display: 'block', fontSize: 20 }}>{now.score[0]} – {now.score[1]}</span>}
+            <span className="live-dot lbl">{now?.minute ?? 'Live'}</span>
+          </>
+        )
           : <span className="lbl">{f.status === 'playing' ? 'Playing' : 'v'}</span>}
       </span>
       {side(a, f.away_club_id, false)}
@@ -88,7 +95,7 @@ export function FixtureRow({ game, f, clubs, next, myClub, live, onKickOff }: {
         {onAir && <Link className="btn primary small" href={href}><Icon name="play" size={12} /> Watch live</Link>}
         {playable && !onAir && (mine && onKickOff
           ? <button className="btn dark small" onClick={onKickOff}><Icon name="ball" size={12} /> Kick-off</button>
-          : <Link className="btn small" href={href}><Icon name="ball" size={12} /> Watch</Link>)}
+          : <span className="lbl">Not started</span>)}
       </span>
     </div>
   );
